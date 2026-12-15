@@ -1,0 +1,114 @@
+release/listener.exe 144896 bytes SHA256 B9C4D1EEC4F0C102B5DF030C7493F80F732A543B6315B5471145CA3751094D9C
+recheck/release/listener.exe 144896 bytes SHA256 97FE9915C4755514C104EAC32D417D8488277D7F51159BBC1FE3AE15CC6BE785
+8664 machine (x64)
+22 characteristics
+28000 size of image
+0 checksum
+2 subsystem (Windows GUI)
+8160 DLL characteristics
+High Entropy Virtual Addresses
+Dynamic base
+NX compatible
+user32.dll
+0 GetMessageW
+0 PeekMessageW
+0 UnregisterHotKey
+0 RegisterHotKey
+kernel32.dll
+0 GetCurrentThreadId
+0 QueryPerformanceCounter
+0 IsProcessorFeaturePresent
+KERNEL32.dll
+1CB FlsSetValue
+600 UnhandledExceptionFilter
+3B5 IsDebuggerPresent
+39F InitializeSListHead
+31F GetSystemTimeAsFileTime
+292 GetLastError
+A2 CloseHandle
+2E9 GetProcessHeap
+385 HeapFree
+62A WaitForSingleObject
+57D SetLastError
+308 GetStdHandle
+246 GetCurrentProcess
+388 HeapReAlloc
+247 GetCurrentProcessId
+50E RtlCaptureContext
+516 RtlLookupFunctionEntry
+51D RtlVirtualUnwind
+14 AddVectoredExceptionHandler
+5B0 SetThreadStackGuarantee
+24A GetCurrentThread
+23F GetCurrentDirectoryW
+205 GetCommandLineW
+693 lstrlenW
+2E2 GetProcAddress
+651 WideCharToMultiByte
+62B WaitForSingleObjectEx
+3F9 LoadLibraryA
+F8 CreateMutexA
+4EB ReleaseMutex
+269 GetEnvironmentVariableW
+381 HeapAlloc
+2A6 GetModuleFileNameW
+428 MultiByteToWideChar
+664 WriteConsoleW
+22A GetConsoleMode
+22E GetConsoleOutputCP
+1C8 FlsFree
+1C7 FlsAlloc
+2A9 GetModuleHandleExW
+2AA GetModuleHandleW
+3BF IsThreadAFiber
+5BD SetUnhandledExceptionFilter
+1D5 FormatMessageW
+2A7 GetModuleHandleA
+ntdll.dll
+2A7 NtWriteFile
+52C RtlNtStatusToDosError
+api-ms-win-core-synch-l1-2-0.dll
+3A WakeByAddressAll
+3B WakeByAddressSingle
+38 WaitOnAddress
+VCRUNTIME140.dll
+1B __current_exception
+1C __current_exception_context
+8 __C_specific_handler
+1 _CxxThrowException
+3B memcmp
+3D memmove
+3C memcpy
+E __CxxFrameHandler3
+3E memset
+api-ms-win-crt-string-l1-1-0.dll
+A3 wcslen
+api-ms-win-crt-runtime-l1-1-0.dll
+34 _initialize_onexit_table
+1E _crt_atexit
+67 terminate
+3D _register_thread_local_exe_atexit_callback
+15 _c_exit
+16 _cexit
+40 _seh_filter_exe
+42 _set_app_type
+18 _configure_narrow_argv
+33 _initialize_narrow_environment
+28 _get_initial_narrow_environment
+36 _initterm
+37 _initterm_e
+55 exit
+23 _exit
+5 __p___argv
+4 __p___argc
+3C _register_onexit_function
+api-ms-win-crt-math-l1-1-0.dll
+9 __setusermatherr
+api-ms-win-crt-stdio-l1-1-0.dll
+54 _set_fmode
+1 __p__commode
+api-ms-win-crt-locale-l1-1-0.dll
+8 _configthreadlocale
+api-ms-win-crt-heap-l1-1-0.dll
+16 _set_new_mode
+18 free

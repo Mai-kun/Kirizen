@@ -1,6 +1,6 @@
 # Verification strategy and Phase 1 experiments
 
-This is a plan. Phase 1 requires separate authorization and validates Windows 11 first. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Only P1-A and P1-B are authorized in Phase 1.1 on Windows 11. See [reproduction instructions](../experiments/phase1/README.md) and [qualification evidence](research/PHASE_1_1_REPORT.md). Stop before Phase 1.2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Phase 1 prototype matrix
 
@@ -17,7 +17,7 @@ Use one external observer and small disposable experiments. First establish A. B
 ### P1-A · Minimal process startup · low complexity
 
 - **Hypothesis and scope.** Launch and loader work may consume much of the cold budget before useful Rust work. Measure a minimal Windows-subsystem Rust `std` executable with no UI. No prototype dependencies.
-- **Setup and method.** Use an already running launch harness, QPC and an ETW process trace. Mark A, P, I, ready signal and Z. Inspect imports, actual module loads, faults, file reads and memory. Separate fresh/warm, first boot and evidenced cold samples. Add a matched MSVC control only if needed to attribute costs.
+- **Setup and method.** Use an already running launch harness, QPC and an ETW process trace where available. Otherwise identify processes by handle, PID and creation FILETIME and report clock correlation limits. Mark A, P, I, ready signal and Z. Inspect imports, actual module loads, faults, file reads and memory. Separate fresh/warm, first boot and evidenced cold samples. Add a matched MSVC control only if needed to attribute costs.
 - **Output and acceptance.** Produce an interval breakdown with startup distributions, observed combined OS/runtime cost and remaining time to each objective. Require matched process starts and exits, ordered events within uncertainty and measured observer overhead. Bound any unresolved runtime share.
 - **Decision.** Choose the measurement baseline and whether startup needs deeper attribution before UI work.
 
@@ -27,6 +27,8 @@ Use one external observer and small disposable experiments. First establish A. B
 - **Method.** Measure registration cost, message delivery, rebind, held keys, cancellation and quit. Exercise a no-op activation in process and, if useful, as a fresh role of the same image. For worker tests split launch from dispatch and acknowledgment. Only compare bounded local IPC with direct dispatch if an existing peer needs requests. Test timeouts and invalid peers. Profile loaded modules, private pages, CPU and scheduler events in the idle protocol. Compare a separate listener binary only for import coupling. Test reduced runtime only if attribution identifies material removable cost.
 - **Output and acceptance.** Report before/after idle series and hotkey outcomes. Require one dispatch per intended trigger, visible conflicts, safe unregister and no idle polling, capture or unnecessary wakeups. Flag every budget exceedance. Recheck with actual session work in F.
 - **Decision.** Determine whether the listener is feasible, which topology merits testing and whether runtime work is justified.
+
+For Phase 1.1 record the launch API bracket, OS creation and exit FILETIMEs, earliest main QPC, child signal marker and separate observer receipt. When a privileged ETW trace is unavailable, keep the clock domains explicit and leave loader attribution open. Exercise the listener with temporary bindings and distinguish injected events from posted control messages. Measure registered idle after a 30 s settle for five minutes at 1 Hz, then repeat after 100 no-op busy/cancel cycles. These checks do not establish post-capture cleanup or an interactive frame.
 
 ### P1-C · Capture backends · high complexity
 
@@ -56,7 +58,7 @@ Use one external observer and small disposable experiments. First establish A. B
 - **Output and acceptance.** Supply a mode cost table. Require zero surviving processes for B and restored listener-only idle for A. Evaluate all applicable targets separately. If repeatable setup dominates, estimate the upper bound saved by pre-initialization, retained resources, wakeups and recovery costs from E. Request review before any Mode C implementation.
 - **Decision.** Recommend process and executable topology, whether IPC is necessary and whether there is evidence for a separate Mode C study. Both required modes remain in scope.
 
-### Reference observation alongside P1-E and P1-F
+### Phase 1.3 reference observation alongside P1-E and P1-F
 
 Use [Windows Snipping Tool](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots) as a lightweight external reference where observable. No instrumentation inside the reference app and no modification of its registration or OS settings.
 

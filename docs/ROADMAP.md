@@ -4,6 +4,8 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
+**Current authorization.** Phase 1.1 covers P1-A and P1-B only. Exit with [reviewed baseline evidence](research/PHASE_1_1_REPORT.md), honest target status and a reproducible measurement path. Phase 1.2 (capture and rendering, C/D) requires new approval. Reserve integrated activation, operating modes and the Snipping Tool comparison (E/F) for separately authorized Phase 1.3.
+
 ## Stage gates
 
 | Phase and objective | Depends on | Deliverable and exit gate | Performance and security evidence |

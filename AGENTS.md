@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 0.1 permits documentation and research only. Wait for authorization before prototypes or production code.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 1.1 authorizes only the Windows P1-A startup and P1-B listener experiments under `experiments/phase1/`. Stop for owner review before Phase 1.2, any later experiment or production code.
 
 ## Before editing
 
@@ -25,6 +25,8 @@ From the project directory run every heavy build and compilation-triggering test
 `%LOCALAPPDATA%/BuildMgr/buildmgr.exe run --agent codex PROGRAM ARG...`.
 This includes Cargo build/check/test/clippy, Flutter builds/tests, Android Gradle, CMake builds, Ninja, MSBuild, native compilers and linkers. Run setup separately. Never nest managers. These rules also apply to delegates.
 
-Use Balanced by default. Insert `--profile performance` before PROGRAM only on an explicit maximum-throughput request. Wait for the shared queue. If blocked, inspect `status`, `queue` or `doctor` on the same launcher, retry through it or report the blocker. Serialize heavy work. Benchmark separately on a quiet machine with no competing builds.
+Use Balanced by default. Insert `--profile performance` before PROGRAM only on an explicit maximum-throughput request, with at most eight Cargo or native workers. Assign one build owner, keep one compilation outstanding, reuse incremental outputs and share results. Benchmark separately on a quiet machine with no competing builds.
 
-Leave Git, edits, inspection, routine shells, IDEs, language servers including rust-analyzer, development servers and remote commands outside BuildMgr. Do not change global Rust, Cargo or OS settings without approval.
+When the FIFO is busy, add `--queue-timeout 3600` before PROGRAM on the first request. Wait for admission and completion. Inspect `queue`, `status`, owner progress and logs before any retry. Report unresolved delays without looping. Distinguish queue wait, resource admission and managed runtime including children. Label estimates and unknowns.
+
+Leave Git, edits, inspection, routine shells, IDEs, language servers including rust-analyzer, development servers and remote commands outside BuildMgr. Keep noncompiling downloads and short tests of prebuilt artifacts outside the slot where permitted. Do not change global Rust, Cargo or OS settings without approval.

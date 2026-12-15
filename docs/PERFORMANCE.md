@@ -1,8 +1,8 @@
 # Performance contract
 
-PERF-01 sets engineering objectives. None has been achieved or ruled out. Apply this contract to [experiments](TESTING.md) and later regressions. [Process research](research/PERFORMANCE_RESEARCH.md) explains the Windows counters and their limits.
+PERF-01 sets engineering objectives. Apply this contract to [experiments](TESTING.md) and later regressions. [Process research](research/PERFORMANCE_RESEARCH.md) explains the Windows counters and their limits.
 
-Initial validation is Windows-first on Windows 11 x86-64. The same interaction objectives apply to Linux on Wayland and X11. Linux measurements and a Linux-specific numeric memory limit remain open. No result has been measured on either platform.
+Initial validation is Windows-first on Windows 11 x86-64. The same interaction objectives apply to Linux on Wayland and X11. Linux measurements and a Linux-specific numeric memory limit remain open. [Phase 1.1 results](research/PHASE_1_1_REPORT.md) cover minimal startup and no-op listener behavior only.
 
 ## Objectives
 
@@ -24,7 +24,7 @@ Use one request ID with process, thread, output, frame and input IDs as applicab
 | --- | --- |
 | H · hotkey | Timestamp physical actuation with an external reference where possible. Otherwise label the earliest observed OS input or controlled injection. Mark message receipt separately. |
 | A · activation request | External driver issues launch or trigger immediately before dispatch. For real hotkeys use H where observable. Preserve shell and scheduling delay. |
-| P · process creation | ETW process start on Windows or observed spawn/exec events on Linux for each new role. Also bracket the launch API. Existing roles have no new P. |
+| P · process creation | Prefer ETW process start on Windows or observed spawn/exec events on Linux for each new role. If ETW is unavailable, record GetProcessTimes creation time and the uncertainty of any correlation to QPC. Also bracket the launch API. Existing roles have no new P. |
 | I · process initialization | Mark earliest instrumented main entry, then completion of essential process setup. Use loader events to investigate the earlier interval. |
 | W · window creation | Bracket creation of each valid native window. Mark show separately. |
 | G · graphics initialization | Bracket device, target, pipeline and capture-session setup separately. Report preexisting resources. |
@@ -75,6 +75,8 @@ Include all Kirizen-owned helpers and distribution runtimes through exit, even d
 
 ## Reporting
 
-Start with 30 exploratory trials per cheap condition. For finalists aim for at least 1,000 successful independent trials per condition across multiple batches for a preliminary p99 (only about ten upper-tail observations). Increase for unstable tails. Use nearest-rank p50, p95 and p99 with min, max, attempted, successful, failed and timed-out counts. Label small-sample quantiles descriptive only and show individual scarce cold/boot samples. Report batch spread and uncertainty. Correlated repeats cannot support an independent tail claim.
+Start with about 30 exploratory trials per cheap condition. Increase to roughly 100–200 for important finalist comparisons if results are unstable, contradictory or close enough to affect the decision. Use 1,000 or more independent trials across batches only for an important decision requiring meaningful p99 evidence. Even 1,000 yields only about ten upper-tail observations. Stop when further sampling cannot change the decision. Preserve failures, timeouts and outliers.
+
+Use nearest-rank p50, p95 and p99 with min, max, attempted, successful, failed and timed-out counts. Label small-sample quantiles descriptive only and show individual scarce cold/boot samples. Report batch spread and uncertainty. Correlated repeats cannot support an independent tail claim. A time series of idle samples describes one listener lifetime. It is not a collection of independent launches.
 
 Save raw event and resource rows with run ID, condition, sequence, role, counter or event, ticks, frequency, value, units, outcome and failure category. Attach source revision, binary hash, compiler, target, build profile, flags, instrumentation overhead, OS build, CPU, RAM, storage, GPU and driver, display arrangement, DPI, refresh, color mode, power, cache evidence and load. Keep private traces local. Publish only reviewed synthetic data and reproducible analysis steps.

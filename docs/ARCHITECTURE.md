@@ -1,6 +1,6 @@
 # Architecture boundaries
 
-[ADR 0001](adr/0001-product-boundaries.md) sets product boundaries. [ADR 0002](adr/0002-platform-strategy.md) sets Windows-first delivery on Windows 11 and approves Linux on Wayland and X11. No implementation exists. The following describes behavior and ownership. Roles do not imply crates, threads, executables or a persistent service.
+[ADR 0001](adr/0001-product-boundaries.md) sets product boundaries. [ADR 0002](adr/0002-platform-strategy.md) sets Windows-first delivery on Windows 11 and approves Linux on Wayland and X11. The [Phase 1.1 probes](../experiments/phase1/README.md) establish no production structure. The following describes behavior and ownership. Roles do not imply crates, threads, executables or a persistent service.
 
 ## Where platform differences matter
 

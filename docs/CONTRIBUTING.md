@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 0.1 accepts research, documentation and corrections. There is no build target yet. Do not add a workspace or scaffold future features.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.1 covers the [Windows startup and listener probes](../experiments/phase1/README.md) and their evidence only. Keep the package isolated. Do not add a production workspace or start Phase 1.2 without owner authorization.
 
 ## Change workflow
 

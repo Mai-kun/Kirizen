@@ -14,7 +14,7 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Capture backend | Desktop Duplication, Windows Graphics Capture, limited GDI. Later portal or X11 paths | P1-C/E correctness, first valid frame, access failures and copies by source. Later test grants, format and stream placement |
 | UI framework | Shared editor or platform overlays using native controls, Slint or egui | P1-D/E startup, UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
 | Rendering backend | CPU drawing, Direct2D/DirectWrite, D3D presentation, optional composition or wgpu | P1-D/E visible frame timing, power, DPI, text and adapter recovery. Check buffer import and Wayland placement constraints |
-| Process topology | One process or per-request worker | P1-B/F isolation, startup, aggregate peak, retained state, Linux service ownership and exit |
+| Process topology | One process or per-request worker | [P1-A/B no-op baseline](../research/PHASE_1_1_REPORT.md) plus P1-F isolation, real cleanup, aggregate peak, retained state, Linux service ownership and exit |
 | Executable topology | Roles in one image or separate listener | Import and residency evidence from P1-A/B/F, Windows portable and Linux packaging impact |
 | IPC | None, launch action, bounded local pipe or Unix socket | P1-B/F measured need, peer security, latency and failure behavior |
 | Image representation | CPU buffers, GPU textures, explicit transfers | P1-C/E plus Phase 2 edit, clipboard and export copy counts. Avoid assuming global geometry or lasting access to borrowed pixels |

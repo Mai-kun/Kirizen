@@ -1,0 +1,17 @@
+{
+  "pid": 2000002,
+  "created": 603684430,
+  "qpc": 285149637052,
+  "freq": 10000000,
+  "diagnostic": "ThreadQuerySetWin32StartAddress via NtQueryInformationThread(9), K32GetMappedFileNameW basename",
+  "threads": [
+    {
+      "tid": 3000001,
+      "entry_image": "listener.exe"
+    },
+    {
+      "tid": 3000003,
+      "entry_image": "ntdll.dll"
+    }
+  ]
+}

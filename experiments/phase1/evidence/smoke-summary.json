@@ -1,0 +1,891 @@
+{
+  "binding_ms": {
+    "collision": {
+      "max": 0.1482,
+      "min": 0.1482,
+      "n": 1,
+      "p50": 0.1482,
+      "p95": 0.1482,
+      "p99": 0.1482
+    },
+    "rebind": {
+      "max": 0.0317,
+      "min": 0.0317,
+      "n": 1,
+      "p50": 0.0317,
+      "p95": 0.0317,
+      "p99": 0.0317
+    },
+    "register": {
+      "max": 0.0157,
+      "min": 0.0157,
+      "n": 1,
+      "p50": 0.0157,
+      "p95": 0.0157,
+      "p99": 0.0157
+    }
+  },
+  "checks": {
+    "collision": 1,
+    "explicit_unregister": 1,
+    "former_key_free": 1,
+    "held_repeat_suppression": 1,
+    "injection_cancel": 30,
+    "invalid_binding": 1,
+    "key_free_after_exit": 1,
+    "no_pending_action": 1,
+    "other_foreground": 1,
+    "queue_ready": 1,
+    "rebind": 1,
+    "register": 1,
+    "stale_after_rebind": 1,
+    "stress_cancel": 100
+  },
+  "dispatch": {
+    "posted": {
+      "attempted": 100,
+      "failed": 0,
+      "processed_to_observed_ms": {
+        "max": 0.2526,
+        "min": 0.027,
+        "n": 100,
+        "p50": 0.0368,
+        "p95": 0.1069,
+        "p99": 0.2396
+      },
+      "received_to_processed_ms": {
+        "max": 0.0012,
+        "min": 0.0,
+        "n": 100,
+        "p50": 0.0001,
+        "p95": 0.0002,
+        "p99": 0.0003
+      },
+      "successful": 100,
+      "timeouts": 0,
+      "trigger_to_processed_ms": {
+        "max": 0.7645,
+        "min": 0.0252,
+        "n": 100,
+        "p50": 0.124,
+        "p95": 0.5437,
+        "p99": 0.6142
+      },
+      "trigger_to_received_ms": {
+        "max": 0.7644,
+        "min": 0.0251,
+        "n": 100,
+        "p50": 0.124,
+        "p95": 0.5437,
+        "p99": 0.6141
+      }
+    },
+    "posted_busy": {
+      "attempted": 100,
+      "failed": 0,
+      "processed_to_observed_ms": {
+        "max": 0.1472,
+        "min": 0.0263,
+        "n": 100,
+        "p50": 0.0362,
+        "p95": 0.0767,
+        "p99": 0.1098
+      },
+      "received_to_processed_ms": {
+        "max": 0.0003,
+        "min": 0.0,
+        "n": 100,
+        "p50": 0.0,
+        "p95": 0.0001,
+        "p99": 0.0002
+      },
+      "successful": 100,
+      "timeouts": 0,
+      "trigger_to_processed_ms": {
+        "max": 0.572,
+        "min": 0.0294,
+        "n": 100,
+        "p50": 0.1,
+        "p95": 0.4321,
+        "p99": 0.5706
+      },
+      "trigger_to_received_ms": {
+        "max": 0.5719,
+        "min": 0.0293,
+        "n": 100,
+        "p50": 0.0999,
+        "p95": 0.4321,
+        "p99": 0.5706
+      }
+    },
+    "sendinput": {
+      "attempted": 30,
+      "failed": 0,
+      "processed_to_observed_ms": {
+        "max": 0.1102,
+        "min": 0.0424,
+        "n": 30,
+        "p50": 0.065,
+        "p95": 0.1079,
+        "p99": 0.1102
+      },
+      "received_to_processed_ms": {
+        "max": 0.0002,
+        "min": 0.0,
+        "n": 30,
+        "p50": 0.0001,
+        "p95": 0.0001,
+        "p99": 0.0002
+      },
+      "successful": 30,
+      "timeouts": 0,
+      "trigger_to_processed_ms": {
+        "max": 1.626,
+        "min": 0.347,
+        "n": 30,
+        "p50": 0.7023,
+        "p95": 1.0786,
+        "p99": 1.626
+      },
+      "trigger_to_received_ms": {
+        "max": 1.626,
+        "min": 0.3469,
+        "n": 30,
+        "p50": 0.7021,
+        "p95": 1.0785,
+        "p99": 1.626
+      }
+    },
+    "sendinput_held": {
+      "attempted": 1,
+      "failed": 0,
+      "processed_to_observed_ms": {
+        "max": 0.0841,
+        "min": 0.0841,
+        "n": 1,
+        "p50": 0.0841,
+        "p95": 0.0841,
+        "p99": 0.0841
+      },
+      "received_to_processed_ms": {
+        "max": 0.0,
+        "min": 0.0,
+        "n": 1,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "successful": 1,
+      "timeouts": 0,
+      "trigger_to_processed_ms": {
+        "max": 0.9866,
+        "min": 0.9866,
+        "n": 1,
+        "p50": 0.9866,
+        "p95": 0.9866,
+        "p99": 0.9866
+      },
+      "trigger_to_received_ms": {
+        "max": 0.9866,
+        "min": 0.9866,
+        "n": 1,
+        "p50": 0.9866,
+        "p95": 0.9866,
+        "p99": 0.9866
+      }
+    }
+  },
+  "exited_cleanly": true,
+  "injected_with_other_foreground": 31,
+  "percentiles": "nearest rank, descriptive only",
+  "records": {
+    "check": {
+      "attempted": 142,
+      "failed": 0,
+      "successful": 142,
+      "timeouts": 0
+    },
+    "dispatch": {
+      "attempted": 231,
+      "failed": 0,
+      "successful": 231,
+      "timeouts": 0
+    },
+    "exit": {
+      "attempted": 1,
+      "failed": 0,
+      "successful": 1,
+      "timeouts": 0
+    },
+    "sample": {
+      "attempted": 10,
+      "failed": 0,
+      "successful": 10,
+      "timeouts": 0
+    }
+  },
+  "resources": {
+    "idle_after": {
+      "above_1_MiB": 0,
+      "attempted": 3,
+      "cpu_ms": 0.0,
+      "delta": {
+        "context_switches": 0,
+        "cycles": 0,
+        "faults": 0,
+        "kernel_100ns": 0,
+        "user_100ns": 0
+      },
+      "duration_ms": 1979.8635,
+      "failed": 0,
+      "faults": {
+        "max": 1624,
+        "min": 1624,
+        "n": 3,
+        "p50": 1624,
+        "p95": 1624,
+        "p99": 1624
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 3,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 3,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 124.4332,
+        "min": 8.3567,
+        "n": 3,
+        "p50": 20.4902,
+        "p95": 124.4332,
+        "p99": 124.4332
+      },
+      "one_cpu_pct": 0.0,
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 3,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 3,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      },
+      "period_ms": {
+        "max": 999.9084,
+        "min": 979.9551,
+        "n": 2,
+        "p50": 979.9551,
+        "p95": 999.9084,
+        "p99": 999.9084
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 3,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 3,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 3,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 3,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 3,
+      "system_busy_pct": 96.5917,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 3,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 3,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      }
+    },
+    "idle_before": {
+      "above_1_MiB": 0,
+      "attempted": 3,
+      "cpu_ms": 0.0,
+      "delta": {
+        "context_switches": 0,
+        "cycles": 0,
+        "faults": 0,
+        "kernel_100ns": 0,
+        "user_100ns": 0
+      },
+      "duration_ms": 2001.052,
+      "failed": 0,
+      "faults": {
+        "max": 1621,
+        "min": 1621,
+        "n": 3,
+        "p50": 1621,
+        "p95": 1621,
+        "p99": 1621
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 3,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 3,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 20.3506,
+        "min": 5.775,
+        "n": 3,
+        "p50": 13.6293,
+        "p95": 20.3506,
+        "p99": 20.3506
+      },
+      "one_cpu_pct": 0.0,
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 3,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6311936,
+        "min": 6311936,
+        "n": 3,
+        "p50": 6311936,
+        "p95": 6311936,
+        "p99": 6311936
+      },
+      "period_ms": {
+        "max": 1002.5594,
+        "min": 998.4926,
+        "n": 2,
+        "p50": 998.4926,
+        "p95": 1002.5594,
+        "p99": 1002.5594
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 3,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 3,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 3,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 3,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 3,
+      "system_busy_pct": 88.8889,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 3,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6311936,
+        "min": 6311936,
+        "n": 3,
+        "p50": 6311936,
+        "p95": 6311936,
+        "p99": 6311936
+      }
+    },
+    "initial": {
+      "above_1_MiB": 0,
+      "attempted": 1,
+      "failed": 0,
+      "faults": {
+        "max": 1620,
+        "min": 1620,
+        "n": 1,
+        "p50": 1620,
+        "p95": 1620,
+        "p99": 1620
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 1,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 6.9926,
+        "min": 6.9926,
+        "n": 1,
+        "p50": 6.9926,
+        "p95": 6.9926,
+        "p99": 6.9926
+      },
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 1,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6307840,
+        "min": 6307840,
+        "n": 1,
+        "p50": 6307840,
+        "p95": 6307840,
+        "p99": 6307840
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 1,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 1,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 1,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6307840,
+        "min": 6307840,
+        "n": 1,
+        "p50": 6307840,
+        "p95": 6307840,
+        "p99": 6307840
+      }
+    },
+    "post_stress": {
+      "above_1_MiB": 0,
+      "attempted": 1,
+      "failed": 0,
+      "faults": {
+        "max": 1624,
+        "min": 1624,
+        "n": 1,
+        "p50": 1624,
+        "p95": 1624,
+        "p99": 1624
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 1,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 10.1162,
+        "min": 10.1162,
+        "n": 1,
+        "p50": 10.1162,
+        "p95": 10.1162,
+        "p99": 10.1162
+      },
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 1,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 1,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 1,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 1,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 1,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 1,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      }
+    },
+    "pre_shutdown": {
+      "above_1_MiB": 0,
+      "attempted": 1,
+      "failed": 0,
+      "faults": {
+        "max": 1624,
+        "min": 1624,
+        "n": 1,
+        "p50": 1624,
+        "p95": 1624,
+        "p99": 1624
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 1,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 7.5438,
+        "min": 7.5438,
+        "n": 1,
+        "p50": 7.5438,
+        "p95": 7.5438,
+        "p99": 7.5438
+      },
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 1,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 1,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 1,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 1,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 1,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6324224,
+        "min": 6324224,
+        "n": 1,
+        "p50": 6324224,
+        "p95": 6324224,
+        "p99": 6324224
+      }
+    },
+    "registered": {
+      "above_1_MiB": 0,
+      "attempted": 1,
+      "failed": 0,
+      "faults": {
+        "max": 1621,
+        "min": 1621,
+        "n": 1,
+        "p50": 1621,
+        "p95": 1621,
+        "p99": 1621
+      },
+      "handles": {
+        "max": 59,
+        "min": 59,
+        "n": 1,
+        "p50": 59,
+        "p95": 59,
+        "p99": 59
+      },
+      "native_private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "observer_sample_ms": {
+        "max": 5.4851,
+        "min": 5.4851,
+        "n": 1,
+        "p50": 5.4851,
+        "p95": 5.4851,
+        "p99": 5.4851
+      },
+      "peak_commit": {
+        "max": 966656,
+        "min": 966656,
+        "n": 1,
+        "p50": 966656,
+        "p95": 966656,
+        "p99": 966656
+      },
+      "peak_ws": {
+        "max": 6311936,
+        "min": 6311936,
+        "n": 1,
+        "p50": 6311936,
+        "p95": 6311936,
+        "p99": 6311936
+      },
+      "private_commit": {
+        "max": 958464,
+        "min": 958464,
+        "n": 1,
+        "p50": 958464,
+        "p95": 958464,
+        "p99": 958464
+      },
+      "private_counter_disagreements": 0,
+      "private_ws": {
+        "max": 602112,
+        "min": 602112,
+        "n": 1,
+        "p50": 602112,
+        "p95": 602112,
+        "p99": 602112
+      },
+      "read_bytes": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "reads": {
+        "max": 0,
+        "min": 0,
+        "n": 1,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "successful": 1,
+      "threads": {
+        "max": 4,
+        "min": 4,
+        "n": 1,
+        "p50": 4,
+        "p95": 4,
+        "p99": 4
+      },
+      "timeouts": 0,
+      "ws": {
+        "max": 6311936,
+        "min": 6311936,
+        "n": 1,
+        "p50": 6311936,
+        "p95": 6311936,
+        "p99": 6311936
+      }
+    }
+  }
+}

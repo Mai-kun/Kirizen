@@ -1,0 +1,19 @@
+{
+  "percentiles": "nearest rank, descriptive only",
+  "qpc_pair_ms": {
+    "max": 0.0057,
+    "min": 0.0014,
+    "n": 100,
+    "p50": 0.0018,
+    "p95": 0.0026,
+    "p99": 0.0051
+  },
+  "records": {
+    "calibration": {
+      "attempted": 100,
+      "failed": 0,
+      "successful": 100,
+      "timeouts": 0
+    }
+  }
+}
