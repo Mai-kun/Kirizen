@@ -1,0 +1,29 @@
+# Working on Kirizen
+
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 0 permits documentation and research only. Wait for authorization before prototypes or production code.
+
+## Before editing
+
+1. Read [README](README.md), [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md) and [ADRs](docs/adr/README.md), in order.
+2. Check [performance](docs/PERFORMANCE.md), [security](docs/SECURITY.md), [testing](docs/TESTING.md) and the [current phase](docs/ROADMAP.md). Read [design](docs/DESIGN.md), relevant research and [contributing](docs/CONTRIBUTING.md) for the change.
+3. Inspect Git status and surrounding files. Preserve unrelated work. Never use destructive Git operations without explicit approval. Stage only owned changes.
+4. Delegate independent research or parallel tasks when useful and authorized. Assign one writer per file and agree on interfaces first. Share a checkout for disjoint docs. Use isolated worktrees when overlapping edits or build state justify them. The lead reviews, reconciles and verifies all results.
+
+## Engineering rules
+
+- Prefer the smallest implementation meeting verified needs. Avoid speculative abstractions. Justify dependencies against a smaller alternative, including load cost, transitive footprint, maintenance, security and license.
+- Measure before optimizing. Benchmark affected paths in release builds under the performance contract. Preserve comparable raw data. Never silently weaken a requirement or substitute a convenient metric.
+- Minimize unsafe Rust. Document safety invariants at every unsafe block and public unsafe contract, including ownership, validity, threading and cleanup. Exercise failure paths.
+- Reproduce defects before fixing where feasible. Add regression tests and run relevant unit, integration, manual and performance checks. Compilation alone never establishes success.
+- Keep source, docs and Conventional Commits in English. Update English and Russian UI resources together and verify keyboard, scaling and accessibility behavior.
+- Update the canonical document with each change. Record consequential decisions and evidence in ADRs. Report actual checks, assumptions, blockers, limitations and remaining risks. Never invent results.
+
+## Local Windows resources
+
+From the project directory run every heavy build and compilation-triggering test or package through
+`%LOCALAPPDATA%/BuildMgr/buildmgr.exe run --agent codex PROGRAM ARG...`.
+This includes Cargo build/check/test/clippy, Flutter builds/tests, Android Gradle, CMake builds, Ninja, MSBuild, native compilers and linkers. Run setup separately. Never nest managers. These rules also apply to delegates.
+
+Use Balanced by default. Insert `--profile performance` before PROGRAM only on an explicit maximum-throughput request. Wait for the shared queue. If blocked, inspect `status`, `queue` or `doctor` on the same launcher, retry through it or report the blocker. Serialize heavy work. Benchmark separately on a quiet machine with no competing builds.
+
+Leave Git, edits, inspection, routine shells, IDEs, language servers including rust-analyzer, development servers and remote commands outside BuildMgr. Do not change global Rust, Cargo or OS settings without approval.

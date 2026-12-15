@@ -1,0 +1,22 @@
+# Build products
+/target/
+/dist/
+*.pdb
+
+# Local settings and credentials
+/.vs/
+*.user
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+
+# Keep sensitive captures, traces and dumps out of version control
+/local-artifacts/
+*.etl
+*.dmp
+*.hdmp
+Thumbs.db
+Desktop.ini
