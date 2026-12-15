@@ -2,12 +2,14 @@
 
 PERF-01 sets engineering objectives. None has been achieved or ruled out. Apply this contract to [experiments](TESTING.md) and later regressions. [Process research](research/PERFORMANCE_RESEARCH.md) explains the Windows counters and their limits.
 
+Initial validation is Windows-first on Windows 11 x86-64. The same interaction objectives apply to Linux on Wayland and X11. Linux measurements and a Linux-specific numeric memory limit remain open. No result has been measured on either platform.
+
 ## Objectives
 
 | Path | Target | Proof required |
 | --- | --- | --- |
 | Cold activation | ≤ 50 ms to an interactive capture overlay, stretch ≤ 16.7 ms | External request through a correct displayed and usable frame across intended outputs, with cache evidence |
-| Minimal Mode A | ≤ 1 MiB (1,048,576 bytes) Private Working Set | Combined idle series after registration and after repeated cleanup |
+| Minimal Mode A on Windows | ≤ 1 MiB (1,048,576 bytes) Private Working Set | Combined idle series after registration and after repeated cleanup |
 | Mode B | Zero remaining Kirizen-owned processes after completion | External process accounting through the last exit |
 | Idle | Approximately zero CPU, zero unnecessary periodic application wakeups, no continuous idle screen capture and no continuous redraw of static interfaces | CPU deltas, scheduler causes, frame acquisitions and presents |
 | Input and capture | No animation-induced input blocking or completion delay | Timed input and output comparisons with effects enabled and disabled |
@@ -16,26 +18,29 @@ The owner has not chosen an acceptance percentile, reference hardware set or tol
 
 ## Observable boundaries
 
-Use one request ID with process, thread, output, frame and input IDs as applicable. Preserve overlapping intervals. Durations use differences of raw QueryPerformanceCounter (QPC) ticks divided by recorded frequency on the same host.
+Use one request ID with process, thread, output, frame and input IDs as applicable. Preserve overlapping intervals. On Windows use raw QueryPerformanceCounter (QPC) differences divided by recorded frequency. On Linux use a consistent monotonic clock with stated resolution. Correlate external clocks and report synchronization error.
 
 | Event | Record when |
 | --- | --- |
 | H · hotkey | Timestamp physical actuation with an external reference where possible. Otherwise label the earliest observed OS input or controlled injection. Mark message receipt separately. |
 | A · activation request | External driver issues launch or trigger immediately before dispatch. For real hotkeys use H where observable. Preserve shell and scheduling delay. |
-| P · process creation | ETW process start for each new role. Also bracket the launch API. Existing roles have no new P. |
+| P · process creation | ETW process start on Windows or observed spawn/exec events on Linux for each new role. Also bracket the launch API. Existing roles have no new P. |
 | I · process initialization | Mark earliest instrumented main entry, then completion of essential process setup. Use loader events to investigate the earlier interval. |
 | W · window creation | Bracket creation of each valid native window. Mark show separately. |
 | G · graphics initialization | Bracket device, target, pipeline and capture-session setup separately. Report preexisting resources. |
+| Permission and capture setup | Mark request dispatch, first visible prompt, user response, grant or refusal, source selection, capture initialization start/end and stream readiness separately where observable. Record hidden steps as unknown. |
 | F · first valid captured frame | First owned or safely retained usable pixels matching the indexed source, dimensions, topology, color and freshness criteria. Mark GPU submission and actual availability separately. |
 | S · first presented overlay frame | Record submission and first confirmed display of an overlay frame per output, including incomplete frames. Use display events or optical observation. |
 | V · first visually correct overlay frame | First displayed frame matching the frozen reference and intended controls, without stale imagery, blank flashes or self-capture. Inspect frame contents. |
 | R · first interactive overlay frame | Earliest visually correct displayed state with working selection and cancellation. Correlate enabled handlers with timed probes that change selection or cancel. Bound readiness between last failed and first successful probes. |
 | C · capture completion | Final requested selection is available to consumers without further acquisition or pixel processing for that capture. Mark selection confirmation separately. |
-| K · clipboard completion | Required formats transferred, clipboard closed and usable independently. Verify paste after exit separately. |
+| K · clipboard completion | Record offer, transfer and independent handoff separately. On Windows close the clipboard after publishing. For persistence, verify paste after exit. Log an unsupported handoff explicitly. |
 | X · file export completion | Encoded bytes finalized, handle closed and final name published. Verify by reopening. Report any durability flush separately. |
 | Z · cleanup | Session callbacks stopped, resources released and Mode A back at wait or Mode B last process exited. Record last window close and last action finish. |
 
-Score activation as R − A, full hotkey latency as R − H, capture work as C minus confirmation, output costs from dispatch to K or X and cleanup from last work/window to Z. Report human dwell separately. For multi-display use the latest required readiness and report skew. A missing event is unknown or a failed attempt. Never silently omit timeouts. Neither a created window, returned Present call nor queued input proves readiness.
+Score activation as R − A, full hotkey latency as R − H, capture work as C minus confirmation, output costs from dispatch to K or X and cleanup from last work/window to Z. Keep mandatory user-visible waits inside the end-to-end interval. Report human dwell separately as a diagnostic component. For multi-display use the latest required readiness and report skew. A missing event is unknown or a failed attempt. Never silently omit timeouts. Neither a created window, returned Present call nor queued input proves readiness.
+
+For each portal or OS picker path, distinguish first request, reusable grant, prompted grant, denial, revocation and cancel. Show the complete wall time alongside application work, service response, prompt dwell, initialization, first frame, presentation and input readiness. Do not subtract overlapping waits or score a grant-to-ready interval as activation. If the OS provides only a picker or a final image, record those outcomes separately. Do not count the picker as Kirizen readiness or claim an overlay result when R is absent.
 
 ## Conditions and protocol
 
@@ -49,10 +54,24 @@ Score activation as R − A, full hotkey latency as R − H, capture work as C m
 
 Sample externally after startup, stable idle, capture, editing and cleanup. Record per-PID identity and creation time, simultaneous aggregate and peak over time for all owned processes, including short-lived workers. Report unavailable stages explicitly. Use event markers for transitions missed by sampling.
 
-- Report Private Working Set (resident private bytes), total Working Set (includes shared pages), Private Bytes and process commit charge (the same private commitment on these Windows targets). Do not add equivalent counters. Record system committed bytes as context and shared commit where available.
+- On Windows report Private Working Set (resident private bytes), total Working Set (includes shared pages), Private Bytes and process commit charge (the same private commitment on these Windows targets). Do not add equivalent counters. Record system committed bytes as context and shared commit where available.
 - Report per-process lifetime peak working set and commit plus maxima of synchronized aggregate samples. Summed working sets can double-count shared pages. Record sampling interval and potential missed peaks.
 - Track GPU local/nonlocal usage, budget and owned surfaces per adapter separately. Distinguish usage, allocation and residency. Record CPU staging buffers, handles, threads and post-session trends.
 - For the proposed idle trial, settle for 30 s and observe 5 min at 1 Hz externally. Repeat after 100 capture/cancel cycles. Report the full series, CPU time in ms and percent of one logical CPU, attributed wakeups by cause, and capture/present counts. Use a separate higher-rate diagnostic pass for transient peaks. Separate observer activity from application work.
+
+### Linux accounting for later validation
+
+Use [Linux process accounting](https://docs.kernel.org/filesystems/proc.html) and the [cross-platform measurement notes](research/CROSS_PLATFORM_ARCHITECTURE.md). Record kernel, distribution, package format, desktop, compositor, session protocol, portal backend versions, PipeWire, graphics stack, permissions and observer overhead.
+
+| Measure | Interpretation |
+| --- | --- |
+| RSS | Resident pages mapped by each process. Aggregate sums can count shared pages repeatedly. Never equate RSS to Windows Private Working Set. |
+| PSS | Count shared resident pages proportionally. Sum across owned processes at each observation. Other processes can change the share. |
+| Private resident and USS | Record `Private_Clean` and `Private_Dirty` from `smaps_rollup` or `smaps` where readable. Report their sum as a private resident estimate. Document the source and page accounting of any USS value, including huge-page exceptions. Keep swap separate. |
+| Shared services | Take matched idle and active observations of compositor, portal frontend and backend, PipeWire and external clipboard service where attributable. Report incremental CPU, wakeups and memory, baseline variability and unknown attribution separately. |
+| Graphics | Report per-process and service GPU allocations, shared buffers, residency where exposed and duplicate mappings. Avoid adding CPU and GPU views of the same allocation. |
+
+Include all Kirizen-owned helpers and distribution runtimes through exit, even detached descendants. Keep shared services visible without charging their entire baseline to Kirizen or double-counting shared pages. A surviving external desktop service is compatible with Mode B. A surviving Kirizen helper is a failure. Compare like scenarios, task outcomes, CPU time, resident footprint trends and cleanup across platforms. Preserve platform-specific units and counter definitions.
 
 ## Reporting
 

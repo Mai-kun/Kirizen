@@ -1,6 +1,6 @@
 # 0001 · Product and runtime boundaries
 
-- Status — Accepted
+- Status — Accepted. Platform scope **Superseded** by [ADR 0002](0002-platform-strategy.md). All other boundaries remain in force.
 - Date — 2026-12-16
 
 ## Context
@@ -29,7 +29,7 @@ Owner's Phase 0 brief, sections 1, 2, 7 through 10 and 12, transcribed in the li
 
 ## Consequences
 
-Test both lifecycles and both distributions with the network blocked. Verify the entire process set through shutdown. Check dependency behavior and redistribution terms.
+Test both lifecycles and all required distributions with the network blocked. Verify the entire process set through shutdown. Check dependency behavior and redistribution terms.
 
 ## Known limitations
 

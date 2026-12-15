@@ -20,14 +20,23 @@ Express Japanese-inspired minimalism through measured spacing, alignment, legibl
 3. **Contextual annotation.** Keep tools close to the selection, reposition away from the working area and exclude chrome from the output. Preserve selection when changing tools. Make copy, save, open editor and undo discoverable. Explain partial success and retry only unfinished actions.
 4. **Full editor.** Protect the work area as zoom changes. Show active tool and pending edits, separate view zoom from export size and make undo scope explicit. Distinguish redaction from cosmetic obscuring. For sensitive work offer an edit-first route before any copy or save.
 5. **Settings.** Group activation, output, privacy, language and appearance by task. Explain shortcut conflicts, history location and effects of disabling storage. Show independent sound, motion and update-check controls. A preview must not publish a capture.
-6. **Tray.** In resident operation expose capture, settings, shortcuts and an unambiguous exit. Provide keyboard equivalents. On-demand use must not leave a tray process. Restore prior focus when appropriate after dismissal.
+6. **Tray.** Where a tray is available in resident operation expose capture, settings, shortcuts and an unambiguous exit. Provide keyboard equivalents. On-demand use must not leave a tray process. Restore prior focus when appropriate after dismissal.
+
+## One identity across desktops
+
+Keep the same hierarchy, action names, keyboard routes and selection feedback on Windows 11 and Linux. Respect native decoration, window controls, focus and placement conventions. Use the desktop's theme and motion preferences where exposed. If system signals are missing, retain a readable fallback and explicit theme and motion controls. Test local font substitution, Cyrillic coverage, text metrics and wrapping before committing to typography.
+
+- **Permission and source choice.** Identify the source being requested. Let the OS or portal own its permission dialog, indicators and focus. Never imitate a prompt. Resume only on grant, explain denial and make cancel return without hidden capture or saving. Keep the dialog in user-visible timing.
+- **Selection.** On Windows 11 and X11 test available placement and focus behavior separately. Under Wayland, where a compositor cannot offer desktop-wide placement or exact source coordinates, test a keyboard-accessible crop of the granted image in a normal window. Display dimensions in source pixels. Avoid promising that a scaled stream maps one-to-one to panel pixels.
+- **Scaling.** At fractional scale, transform the pointer once into source coordinates. Keep the selection anchored to image pixels as UI scale changes. Check one-pixel nudges, handle contrast and drag precision at output seams, on rotated images and when moving between displays.
+- **Discovery.** Expose resident settings and quit through a keyboard-reachable application route even without a tray host. Distinguish desktop-configured launchers from unavailable global bindings. Explain temporary clipboard ownership before closing when paste may expire.
 
 ## Access and rendering checks
 
-- Provide logical tab order, visible focus, keyboard access to handles and tools, clear confirmation and escape routes. Expose meaningful names, roles, state, dimensions and actions to UI Automation. Avoid flooding Narrator as the pointer moves. Test without a mouse.
+- Provide logical tab order, visible focus, keyboard access to handles and tools, clear confirmation and escape routes. Expose meaningful names, roles, state, dimensions and actions through Windows UI Automation or Linux AT-SPI where available. Avoid flooding Narrator or Orca as the pointer moves. Test without a mouse.
 - Keep image coordinates in physical pixels and UI measurements in per-window logical units. Recompute sizes on DPI changes. Move across negative coordinates, seams and unequal scale factors without changing selected pixels. Reposition floating tools within available bounds.
 - Translate whole messages, shortcuts, errors, help and accessible names together. Check English and Russian plurals, Cyrillic filenames, key layouts, font fallback and text expansion. Never fetch assets at runtime.
 - Make transitions interruptible and input independent of visual completion. Respect OS reduced motion and user disablement. Replace motion with immediate state changes. Sound is independently controlled and asynchronous. Skip unnecessary initialization of disabled effects.
 - Invalidate only changed areas or frames. Stop scheduling when static, hidden or finished. Verify the first click and cancellation during transitions, capture completion with sound unavailable, and zero ongoing presents at rest.
 
-[Rendering research](research/UI_RENDERING.md) covers implementation candidates. [Testing](TESTING.md) defines how to evaluate them.
+[Windows rendering](research/UI_RENDERING.md) and [cross-platform UI research](research/CROSS_PLATFORM_UI.md) cover implementation candidates. [Testing](TESTING.md) defines how to evaluate them.

@@ -1,14 +1,18 @@
 # Verification strategy and Phase 1 experiments
 
-This is a plan. No prototype is authorized in Phase 0. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+This is a plan. Phase 1 requires separate authorization and validates Windows 11 first. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Phase 1 prototype matrix
 
 Use one external observer and small disposable experiments. First establish A. B, C and D can then share its timing conventions. Build E from surviving paths only. Use F to compare real lifetimes. Serialize builds and benchmark runs. Complexity estimates are relative and exclude obtaining hardware.
 
-**Common prerequisites.** Record the release toolchain and environment. Use the local Windows 11 x64 system, standard account, offline synthetic desktop, known numbered frames with pixel rulers and color patches, and a quiet interval. Start with one 1080p output, then the dual-display negative-origin setup. Add the proposed Windows 10 floor, mixed DPI, rotation, HDR and multi-adapter systems as available. Mark missing fixtures as coverage gaps.
+**Common prerequisites.** Record the release toolchain and environment. Use the local Windows 11 x64 system, standard account, offline synthetic desktop, known numbered frames with pixel rulers and color patches, and a quiet interval. Start with one 1080p output, then the dual-display negative-origin setup. Compare the [proposed Windows 11 floor](research/WINDOWS_11_REVISION.md) with 26H2. Add mixed DPI, rotation, HDR and multi-adapter systems as available. Mark missing fixtures as coverage gaps.
 
 **Common output and gate.** Supply runnable instructions, binary identity, raw events, resource series, distributions, errors and a recommendation with uncertainty per candidate. Reject incorrect or unsafe paths for the affected use. A documented miss can complete an experiment without qualifying the candidate. Keep a decision open when evidence is inconclusive.
+
+**Eliminate in stages.** Check API availability, privacy, licensing and obvious deployment blockers first. Run a small correctness and resource trial next. Escalate only viable candidates to the full protocol. Do not run a Cartesian product of capture, UI and topology options.
+
+**Linux review, without Linux implementation.** For each survivor record assumptions about process and dependency isolation (A/B), authorized sources and pixel ownership (C), placement, scaling and accessibility (D), cancellation, presentation and clipboard lifetime (E/F). Check the [Linux capability matrix](research/LINUX_PLATFORM.md) and both package formats. Document what can be reused and what needs platform work. No Linux experiment is required. If a consequential choice becomes impossible to resolve from contracts and Windows results, state the single disputed assumption and seek separate authorization before testing it on Linux.
 
 ### P1-A · Minimal process startup · low complexity
 
@@ -26,7 +30,7 @@ Use one external observer and small disposable experiments. First establish A. B
 
 ### P1-C · Capture backends · high complexity
 
-- **Hypothesis and scope.** Setup cost and source fidelity may favor different APIs. Requires A, the indexed scene and a controlled test window. Compare GDI BitBlt to a DIB, DXGI Desktop Duplication and Windows Graphics Capture (WGC) on the same visible SDR output. Test direct WGC window capture separately.
+- **Hypothesis and scope.** Setup cost and source fidelity may favor different APIs. Requires A, the indexed scene and a controlled test window. Compare GDI BitBlt to a DIB, DXGI Desktop Duplication and Windows Graphics Capture (WGC) on the same visible SDR output. Test direct WGC window capture separately, including owned popups. Keep GDI as a visible SDR control only. Never substitute it for denied access or assume equivalent window isolation.
 - **Method.** Hold cursor semantics, scene, pixel bounds and final destination constant. Time G, F, any readback or upload, conversion and Z separately. Record native-resource readiness as well as comparable CPU pixels. Compare static and moving scenes, then test occlusion, target close, output seams, device loss, denial and available extended fixtures. Record skew, format, peak RAM and GPU costs.
 - **Output and acceptance.** Produce a per-source capability table with pixel diffs and failure traces. Require exact indexed geometry and deterministic SDR reference pixels on lossless paths. Declare conversion tolerances before color trials. Reject stale, clipped, contaminated or unauthorized frames. Require bounded waits and cleanup.
 - **Decision.** Shortlist capture paths by source, including whether a fallback provides unique coverage and what transfers E must measure.
@@ -34,7 +38,7 @@ Use one external observer and small disposable experiments. First establish A. B
 ### P1-D · Rendering and overlay · medium to high complexity
 
 - **Hypothesis and scope.** A CPU frozen-image overlay may reach usable input sooner, while a GPU path may improve drag pacing. Requires A and a synthetic frozen buffer independent of C. Compare an opaque borderless Win32 DIB window with D3D11/DXGI flip presentation and Direct2D/DirectWrite where needed.
-- **Method.** Match pixels, selection, text, controls and DPI. Observe W, G, S, V and R. Probe the first drag and Escape, then script the same drag and measure displayed frame intervals, misses, CPU/GPU, memory and static presents. Test one and two outputs. Introduce composition only for a demonstrated layering need. Test one small toolkit panel only if controls, accessibility or maintenance justify it.
+- **Method.** Match pixels, selection, text, controls and DPI. Observe W, G, S, V and R. Probe the first drag and Escape, then script the same drag and measure displayed frame intervals, misses, CPU/GPU, memory and static presents. Test one and two outputs. Introduce composition only for a demonstrated layering need. Test one small toolkit panel only if controls, accessibility or maintenance justify it. Check real dependency versions, license terms, text shaping and the [Linux integration implications](research/CROSS_PLATFORM_UI.md) before expanding the trial.
 - **Output and acceptance.** Produce visibility evidence, input timing brackets, pacing distributions, bilingual text and keyboard/accessibility checks. Require accurate selection across seams, no flash of stale content, usable input, cancellation and no continuous redraw when still.
 - **Decision.** Select the smallest credible overlay candidates for E. Keep the editor toolkit open.
 
@@ -52,6 +56,15 @@ Use one external observer and small disposable experiments. First establish A. B
 - **Output and acceptance.** Supply a mode cost table. Require zero surviving processes for B and restored listener-only idle for A. Evaluate all applicable targets separately. If repeatable setup dominates, estimate the upper bound saved by pre-initialization, retained resources, wakeups and recovery costs from E. Request review before any Mode C implementation.
 - **Decision.** Recommend process and executable topology, whether IPC is necessary and whether there is evidence for a separate Mode C study. Both required modes remain in scope.
 
+### Reference observation alongside P1-E and P1-F
+
+Use [Windows Snipping Tool](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots) as a lightweight external reference where observable. No instrumentation inside the reference app and no modification of its registration or OS settings.
+
+1. Record Windows build, Snipping Tool package, capture mode, monitor layout, refresh, defaults, focus, prior activation and visible background state. Use the same offline numbered scene and rectangular region. Compare hotkey-to-selection against hotkey-to-selection, never an editor launch against a capture overlay. Record the different shortcuts and any unobservable cache or residency state.
+2. Alternate a pilot of ten paired runs, using Win+Shift+S for the reference and an available equivalent Kirizen binding. Use synchronized external video or an equivalent external observer for trigger H and correct visible scene V. Vary probe timing across trials. Bracket R with the last missed and first successful drag or cancel. If only a successful probe is available, report an upper bound. End before saving where possible. If a required start or response cannot be observed, mark the comparison inconclusive. Keep any unmatched direct-launch scenarios separate.
+3. Report paired observations, misses, median and range, camera interval, trigger synchronization, probe spacing and uncertainty. This small pilot is descriptive. Expand only if it can resolve a decision. No tail or cold-cache claims from the pilot.
+4. Compare only the externally observed H-to-R intervals for both products. Show Kirizen's internal QPC/ETW events in a separate diagnostic series. Never infer reference initialization or first-frame timestamps from visible output. The reference cannot replace a target or erase a Kirizen failure.
+
 ## Ongoing test layers
 
 | Layer | Checks and evidence |
@@ -61,5 +74,7 @@ Use one external observer and small disposable experiments. First establish A. B
 | Desktop workflows | Use UI Automation where available and independent pixel references. Test keyboard-only, Narrator, visible focus, contrast, text scaling, both locales and layouts, motion/sound toggles, mixed refresh and DPI, remote sessions and physical displays. Verify paste after exit and reopen exports. |
 | Adversarial | Fuzz bounded parsers and IPC if used. Test denied captures, history off, redaction twins, blocked egress and attempted network calls. Use isolated synthetic fixtures for update integrity and rollback. |
 | Release | Test clean portable and installed paths, ordinary-user operation, offline resources, upgrade, interrupted install and removal. Repeat performance baselines on equivalent hardware. Document missing cases. |
+
+At Linux implementation time, repeat the applicable layers on native Wayland and X11 with AppImage and native executable. Record missing portals, changed grants, absent tray or clipboard manager, stream loss, post-exit paste, fractional scaling and screen reader access. Track compositor and service costs separately. Xwayland alone cannot establish coverage of either native session.
 
 For defects first preserve a failing reproduction where feasible. Record expected and observed behavior, versions and a minimal safe fixture. Verify the fix against the original failure and neighboring cases. Keep raw traces private and provide a sanitized summary.

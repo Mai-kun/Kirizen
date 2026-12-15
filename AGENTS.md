@@ -1,16 +1,17 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 0 permits documentation and research only. Wait for authorization before prototypes or production code.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 0.1 permits documentation and research only. Wait for authorization before prototypes or production code.
 
 ## Before editing
 
 1. Read [README](README.md), [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md) and [ADRs](docs/adr/README.md), in order.
 2. Check [performance](docs/PERFORMANCE.md), [security](docs/SECURITY.md), [testing](docs/TESTING.md) and the [current phase](docs/ROADMAP.md). Read [design](docs/DESIGN.md), relevant research and [contributing](docs/CONTRIBUTING.md) for the change.
 3. Inspect Git status and surrounding files. Preserve unrelated work. Never use destructive Git operations without explicit approval. Stage only owned changes.
-4. Delegate independent research or parallel tasks when useful and authorized. Assign one writer per file and agree on interfaces first. Share a checkout for disjoint docs. Use isolated worktrees when overlapping edits or build state justify them. The lead reviews, reconciles and verifies all results.
+4. Use actual subagents for independent research or parallel tasks when useful and authorized. Report unavailable delegation. Assign one writer per file and agree on interfaces first. Share a checkout for disjoint docs. Use isolated worktrees when overlapping edits or build state justify them. The lead reviews, reconciles and verifies all results.
 
 ## Engineering rules
 
+- Validate Windows 11 first. Account for Linux Wayland and X11 capabilities now, including permissions and packaging. Defer Linux backends until authorized. Avoid speculative portability layers and require evidence before choosing shared or platform-specific technology.
 - Prefer the smallest implementation meeting verified needs. Avoid speculative abstractions. Justify dependencies against a smaller alternative, including load cost, transitive footprint, maintenance, security and license.
 - Measure before optimizing. Benchmark affected paths in release builds under the performance contract. Preserve comparable raw data. Never silently weaken a requirement or substitute a convenient metric.
 - Minimize unsafe Rust. Document safety invariants at every unsafe block and public unsafe contract, including ownership, validity, threading and cleanup. Exercise failure paths.

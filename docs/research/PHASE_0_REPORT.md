@@ -2,6 +2,8 @@
 
 16 December 2026 · Local Windows workstation · Foundation only
 
+> **Historical snapshot.** The [Phase 0.1 report](PHASE_0_1_REPORT.md) supersedes the platform scope, fixture recommendations, pending copyright question and earlier verification counts for the current tree. The following records Phase 0 as delivered. Its archive and commit references refer to that earlier review.
+
 ## 1. Executive summary
 
 The repository is ready for owner review. The highest-value next question is how much of a 50 ms cold activation budget remains when the first correct image is actually usable. Measure startup, capture and presentation separately, then together. The second question is whether a minimal listener stays within 1 MiB after a real session. Neither result is known. No production technology was selected.

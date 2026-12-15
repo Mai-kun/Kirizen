@@ -6,8 +6,11 @@ This is the product baseline. IDs remain stable when wording changes. Proposed a
 
 | ID | Owner requirement | Observable check |
 | --- | --- | --- |
-| ID-01 | Kirizen is a free, open-source native desktop application under [MIT](../LICENSE). Use `kirizen` for the repository, `kirizen.exe` for the main executable and `kirizen-` for Rust package names when multiple packages are justified. | Inspect release names, source and notices. |
-| PL-01 | Windows 10 and 11, x86-64 first. Offer a portable executable and installer. Ordinary use requires no elevation. | Run both distributions under a standard account on each supported build. |
+| ID-01 | Kirizen is a free, open-source native desktop application under [MIT](../LICENSE). Use `kirizen` for the repository, `kirizen.exe` for the main Windows executable and `kirizen-` for Rust package names when multiple packages are justified. | Inspect release names, source and notices. |
+| PL-01 | Windows 11 is the only supported Windows OS. Start with x86-64. Offer a portable executable and installer. | Run both distributions under a standard account on the proposed minimum and current builds. |
+| PL-02 | Linux is an approved x86-64 target. Support both Wayland and X11, with broad compatibility across mainstream distributions and popular desktops. Ship an AppImage and a native executable. | Test both formats offline in representative sessions. Publish the tested versions, dependencies and limits by desktop, compositor and protocol. |
+| PL-03 | Develop and validate Windows first, then undertake full Linux implementation. Account for Linux in design decisions now. Ordinary operation requires no elevation on either platform. | Review platform dependencies and Windows validation before porting. Test as a regular user. |
+| PL-04 | Aim for maximum practical Linux parity with Windows. Preserve both modes where supported, optional local history, English and Russian, independent animation and sound controls, and offline behavior. Document OS and compositor limits. | Compare tasks against the Windows baseline. Record authorization, missing capabilities and safe alternatives. Broad coverage carries no universal compatibility guarantee. |
 | PERF-01 | Performance has highest engineering priority. Respect the [targets and measurement boundaries](PERFORMANCE.md). | Supply release measurements, uncertainty and regressions for affected paths. |
 | RUN-01 | Mode A provides a minimal resident event-driven listener and configurable global shortcuts. No continuous idle capture. Investigate Snipping Tool shortcuts and explain conflicts. | Exercise registration, conflict, remap, capture, cancel, cleanup and quit. |
 | RUN-02 | Mode B runs on demand. After requested work ends and windows close, all Kirizen processes exit. | Verify externally, including workers and error cases. |
@@ -23,7 +26,11 @@ This is the product baseline. IDs remain stable when wording changes. Proposed a
 
 ## Approved direction, deferred delivery
 
-FUT-01 covers local OCR, advanced desktop productivity and screen recording. FUT-02 covers ARM64 and Linux. These directions do not approve specific backends, formats, combinations or schedules.
+FUT-01 covers local OCR, advanced desktop productivity and screen recording. FUT-02 defers ARM64 on both platforms. FUT-03 defers Flatpak. These directions do not approve specific backends, formats, combinations or schedules.
+
+## Superseded scope
+
+[ADR 0002](adr/0002-platform-strategy.md) replaces the earlier PL-01 Windows 10 and 11 scope. Windows 10 is out of scope. The previous FUT-02 treatment of Linux as a possible future port is superseded by PL-02 through PL-04. The [Linux matrix](research/LINUX_PLATFORM.md) records research confidence. It cannot certify shipping support.
 
 ## Proposed capabilities
 
@@ -35,7 +42,8 @@ EX-01 excludes cloud processing, accounts, telemetry, analytics, automatic crash
 
 ## Open requirements
 
-- Minimum Windows builds, supported editions, servicing policy, and behavior on remote, mixed HDR and unsupported displays.
+- Minimum Windows 11 build, supported editions, servicing policy, and behavior on remote, mixed HDR and unsupported displays.
+- Linux distribution and desktop test set, library baseline, capability-specific limits and fallback behavior when persistence or shortcuts are unavailable.
 - Versioned Snipping Tool comparison, including hardware-specific functionality and deferred multimedia. Document unavailable shortcut replacements as platform limitations.
 - Defaults and limits for history retention, post-capture order, export collision handling, update scheduling and language fallback.
 - Final logo, slogan, typeface, accent palette and screen layouts require owner review. Technical choices remain in the [decision backlog](adr/README.md).
