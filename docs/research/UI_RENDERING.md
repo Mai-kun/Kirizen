@@ -1,6 +1,6 @@
 # What must load before selection?
 
-Phase 0, 2026-12-16. No framework or renderer has been selected. This review covers Windows 10 and 11 x86-64. Source links document capabilities. All cost comparisons are hypotheses awaiting [Phase 1 tests](../TESTING.md). Pin exact releases, features and transitive licenses before testing. Links to latest documentation may change.
+Phase 0, 2026-12-16. No framework or renderer has been selected. The Phase 0 comparison covered Windows 10 and 11 x86-64. [The revision](CROSS_PLATFORM_UI.md) applies the current Windows 11 and Linux scope. Source links document capabilities. All cost comparisons are hypotheses awaiting [Phase 1 tests](../TESTING.md). Pin exact releases, features and transitive licenses before testing. Links to latest documentation may change.
 
 Separate the latency-critical overlay from settings and the editor in the evaluation. A fast rectangle renderer may require substantial work for accessible text entry. A convenient settings toolkit may be acceptable if its imports, initialization and callbacks stay out of listener and capture startup. Measure these effects even when no toolkit window is open.
 

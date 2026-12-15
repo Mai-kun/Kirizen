@@ -1,6 +1,6 @@
 # Listener cost and activation latency
 
-Phase 0 desk research for Windows x86-64. No Kirizen timings or memory samples exist. The [performance contract](../PERFORMANCE.md) governs reporting. The experiments below are proposals. Source links identify platform behavior, never a guaranteed cost.
+Phase 0 desk research for Windows x86-64. [Phase 0.1](CROSS_PLATFORM_ARCHITECTURE.md) adds Linux accounting and lifecycle constraints. Older Windows version references describe API availability. No Kirizen timings or memory samples exist. The [performance contract](../PERFORMANCE.md) governs reporting. The experiments below are proposals. Source links identify platform behavior, never a guaranteed cost.
 
 ## What contributes to startup?
 

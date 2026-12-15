@@ -2,11 +2,13 @@
 
 Phase 0, 2026-12-16. The linked contracts establish API availability and failure cases. All test plans, fallback rules and build recommendations below are proposals. No Kirizen executable was built or measured. See [architecture](../ARCHITECTURE.md) for decision status and [performance](../PERFORMANCE.md) for measurement boundaries.
 
-## Proposed Windows floor
+> **Historical scope.** [The Windows 11 revision](WINDOWS_11_REVISION.md) supersedes the former floor below. Windows 10 release testing is retired. See [Linux platform research](LINUX_PLATFORM.md) for the approved Linux target.
 
-Start compatibility testing at **Windows 10 22H2 x64, build 19045**, alongside Windows 11 x64. This keeps one general Windows 10 release in the initial test set and includes both direct capture targeting and cursor control. It excludes earlier releases including Enterprise LTSC 2021 (19044), which could support the same API subset. Add 19044 to the comparison if LTSC coverage matters. Test a clean standard-user portable launch and installed launch on each candidate before proposing a support commitment. Check imports as well as runtime feature flags. A newer SDK alone cannot establish compatibility.
+## Superseded Phase 0 floor
 
-The [Windows release history](https://learn.microsoft.com/windows/release-health/release-information) maps versions to builds. Ordinary Windows 10 servicing ended October 14, 2025, with [edition and servicing exceptions](https://learn.microsoft.com/windows/release-health/supported-versions-windows-client). Product compatibility and Microsoft security servicing are separate questions. Validate the floor on maintained test images where possible and obtain owner approval. Do not silently drop Windows 10.
+Phase 0 proposed Windows 10 22H2 x64 build 19045 alongside Windows 11 because it included direct capture targeting and cursor control. Earlier Enterprise LTSC 2021 (19044) could support the same API subset. Neither release is in the current test matrix. Keep standard-user portable and installed launches, import checks and runtime feature detection for Windows 11. A newer SDK alone cannot establish compatibility.
+
+The [Windows release history](https://learn.microsoft.com/windows/release-health/release-information) maps versions to builds. Ordinary Windows 10 servicing ended October 14, 2025, with [edition and servicing exceptions](https://learn.microsoft.com/windows/release-health/supported-versions-windows-client). Product compatibility and Microsoft security servicing are separate questions. The Phase 0.1 owner decision has since removed Windows 10.
 
 ## Activation and lifecycle
 
@@ -76,6 +78,6 @@ Test WGC FP16 (`R16G16B16A16_FLOAT`) end to end on HDR, as Microsoft recommends.
 
 Hypotheses to test include lower one-shot SDR setup cost with GDI, lower transfer cost when DXGI and rendering share an adapter, and more reliable window isolation with WGC. No ranking is established.
 
-## Future Linux constraints
+## Initial Linux considerations
 
 For Wayland, investigate actual compositor and portal support. XDG [Screenshot v3](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) returns a URI, which requires a local storage and retention review. [ScreenCast v6](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) typically involves user selection and PipeWire streams. [GlobalShortcuts v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) uses application sessions. Probe deployed versions, refusal and session closure. Reassess X11 separately. These differences justify keeping Windows handles out of image operations. They do not justify a Linux implementation now.
