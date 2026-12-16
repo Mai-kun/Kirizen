@@ -1,0 +1,20 @@
+{
+  "groups": {
+    "wgc/span/pair": {
+      "attempted": 3,
+      "errors": {
+        "unexpected EOF": 3
+      },
+      "failed": 3,
+      "successful": 0,
+      "timeouts": 0
+    }
+  },
+  "host_busy_percent": 21.7949,
+  "total": {
+    "attempted": 3,
+    "failed": 3,
+    "successful": 0,
+    "timeouts": 0
+  }
+}

@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.1 covers the [Windows startup and listener probes](../experiments/phase1/README.md) and their evidence only. Keep the package isolated. Do not add a production workspace or start Phase 1.2 without owner authorization.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.2 covers the [isolated graphics probes](../experiments/graphics/README.md). Preserve the [startup and listener baseline](../experiments/phase1/README.md). Do not combine capture and rendering, add a production workspace or start Phase 1.3 without owner authorization.
 
 ## Change workflow
 

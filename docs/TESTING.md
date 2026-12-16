@@ -1,6 +1,6 @@
 # Verification strategy and Phase 1 experiments
 
-Only P1-A and P1-B are authorized in Phase 1.1 on Windows 11. See [reproduction instructions](../experiments/phase1/README.md) and [qualification evidence](research/PHASE_1_1_REPORT.md). Stop before Phase 1.2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Phase 1.2 authorizes P1-C and P1-D on Windows 11. See [graphics reproduction](../experiments/graphics/README.md) and [component evidence](research/PHASE_1_2_REPORT.md). Preserve the [P1-A/B probes](../experiments/phase1/README.md) and [Phase 1.1 results](research/PHASE_1_1_REPORT.md). Stop before P1-E or P1-F. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Phase 1 prototype matrix
 

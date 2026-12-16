@@ -11,9 +11,9 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |
-| Capture backend | Desktop Duplication, Windows Graphics Capture, limited GDI. Later portal or X11 paths | P1-C/E correctness, first valid frame, access failures and copies by source. Later test grants, format and stream placement |
+| Capture backend | [P1-C](../research/PHASE_1_2_REPORT.md) favors GDI for visible SDR. Direct WGC for isolation remains conditional. Defer duplication | P1-E freshness, failed access, WGC closure and lifetime stability. Later test grants, format and stream placement |
 | UI framework | Shared editor or platform overlays using native controls, Slint or egui | P1-D/E startup, UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
-| Rendering backend | CPU drawing, Direct2D/DirectWrite, D3D presentation, optional composition or wgpu | P1-D/E visible frame timing, power, DPI, text and adapter recovery. Check buffer import and Wayland placement constraints |
+| Rendering backend | [P1-D](../research/PHASE_1_2_REPORT.md) favors Win32 DIB for the SDR overlay. Revisit GPU presentation for a demonstrated bottleneck. Editor and text remain open | P1-E first visible interaction, transient content, power, DPI, text and adapter recovery. Check buffer import and Wayland placement constraints |
 | Process topology | One process or per-request worker | [P1-A/B no-op baseline](../research/PHASE_1_1_REPORT.md) plus P1-F isolation, real cleanup, aggregate peak, retained state, Linux service ownership and exit |
 | Executable topology | Roles in one image or separate listener | Import and residency evidence from P1-A/B/F, Windows portable and Linux packaging impact |
 | IPC | None, launch action, bounded local pipe or Unix socket | P1-B/F measured need, peer security, latency and failure behavior |
