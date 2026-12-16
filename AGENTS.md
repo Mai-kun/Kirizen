@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 1.4 authorizes focused qualification of the existing Windows region experiment and architecture recommendations only. Preserve prior probes and evidence. Use synthetic scenes in automation and never retain desktop pixels. Stop for owner review before Phase 2, production code or Mode C.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 2.1 authorizes only the production Windows visible SDR capture library, checked image geometry, owned crops and verification. Preserve prior probes and evidence. Use synthetic scenes in automation and never retain desktop pixels. Stop for owner review before Phase 2.2, output integration, production UI, listener or Mode C.
 
 ## Before editing
 

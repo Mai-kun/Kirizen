@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Current authorization.** Phase 1.4 qualifies the existing [P1-E/F prototype](research/PHASE_1_3_REPORT.md). Stop for owner review of [final measurements](research/PHASE_1_4_REPORT.md) and [ADR 0003](adr/0003-visible-sdr.md). Production implementation requires a separate decision.
+**Current authorization.** Following [final qualification](research/PHASE_1_4_REPORT.md) the owner accepted [ADR 0003](adr/0003-visible-sdr.md) and authorized Phase 2.1, the Windows visible SDR capture library and exact crops only. Stop for review before Phase 2.2, output, overlay or listener integration.
 
 ## Stage gates
 

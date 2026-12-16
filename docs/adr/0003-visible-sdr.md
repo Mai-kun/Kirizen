@@ -1,11 +1,11 @@
 # 0003 · Windows visible SDR capture
 
-- Status — Proposed for owner review
+- Status — Accepted by owner for the initial Windows visible SDR path in Phase 2.1
 - Date — 2026-12-16
 
 ## Context
 
-The owner authorized a narrow architecture freeze after using the region prototype. This is the baseline for planning the initial Windows 11 x86-64 path. Phase 2 needs separate authorization. Other sources and the remaining [decision backlog](README.md) stay open.
+The owner accepted the narrow architecture freeze after reviewing Phase 1.4 and authorized the first Windows 11 x86-64 capture core increment. The overlay and activation choices describe later integration. No latency or compatibility guarantee follows. Other sources and the remaining [decision backlog](README.md) stay open.
 
 ## Decision drivers
 
