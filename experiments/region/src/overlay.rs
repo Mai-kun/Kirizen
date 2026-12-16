@@ -303,7 +303,12 @@ impl<'a> Frame<'a> {
 
     fn stamp(&mut self) {
         let start = 8 * self.w as usize * 4 + 8 * 4;
-        for (i, row) in label(self.rect).chunks_exact(LABEL_W * 4).enumerate() {
+        for (i, row) in label(self.rect)
+            .as_chunks::<{ LABEL_W * 4 }>()
+            .0
+            .iter()
+            .enumerate()
+        {
             let offset = start + i * self.w as usize * 4;
             self.display[offset..offset + row.len()].copy_from_slice(row);
         }
