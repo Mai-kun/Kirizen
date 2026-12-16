@@ -11,13 +11,13 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |
-| Capture backend | [P1-C](../research/PHASE_1_2_REPORT.md) favors GDI for visible SDR. Direct WGC for isolation remains conditional. Defer duplication | P1-E freshness, failed access, WGC closure and lifetime stability. Later test grants, format and stream placement |
+| Capture backend | [P1-E](../research/PHASE_1_3_REPORT.md) supports BitBlt for visible SDR on tested geometry only. [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional | Protected surfaces, topology changes, HDR and real WGC closure and lifetime stability. Later test grants, format and stream placement |
 | UI framework | Shared editor or platform overlays using native controls, Slint or egui | P1-D/E startup, UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
-| Rendering backend | [P1-D](../research/PHASE_1_2_REPORT.md) favors Win32 DIB for the SDR overlay. Revisit GPU presentation for a demonstrated bottleneck. Editor and text remain open | P1-E first visible interaction, transient content, power, DPI, text and adapter recovery. Check buffer import and Wayland placement constraints |
-| Process topology | One process or per-request worker | [P1-A/B no-op baseline](../research/PHASE_1_1_REPORT.md) plus P1-F isolation, real cleanup, aggregate peak, retained state, Linux service ownership and exit |
-| Executable topology | Roles in one image or separate listener | Import and residency evidence from P1-A/B/F, Windows portable and Linux packaging impact |
-| IPC | None, launch action, bounded local pipe or Unix socket | P1-B/F measured need, peer security, latency and failure behavior |
-| Image representation | CPU buffers, GPU textures, explicit transfers | P1-C/E plus Phase 2 edit, clipboard and export copy counts. Avoid assuming global geometry or lasting access to borrowed pixels |
+| Rendering backend | Continue the [integrated DIB overlay](../research/PHASE_1_3_REPORT.md) for SDR. Editor and text stay open | Resolve first-show cost, transient content and hardware-visible input. Test DPI, accessibility and recovery. Later check Wayland placement |
+| Process topology | One request process for direct use, same fresh worker under an optional event-driven listener. No Mode C yet | [Real-work lifecycle](../research/PHASE_1_3_REPORT.md) plus future output retention, first-use attribution, recovery and Linux service ownership. Require bounded benefits and owner review before preloading |
+| Executable topology | Keep listener and request image separate for further Windows evaluation | P1-F residency and import separation vs signing, trustworthy sibling discovery and portable distribution. Recheck sharing only with a measurable use case |
+| IPC | No image IPC. Fixed launch action and OS process completion suffice for this slice | Revisit for real peer requests. Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
+| Image representation | Immutable request-owned top-down DIB, checked image-local half-open selection and separate rendering surface. Copy the completed crop to owned bytes | Verify Phase 2 edit and export lifetime, scale, color and copy counts. Keep native handles out of durable data and avoid global geometry assumptions |
 | Color management | Preserve source precision or convert at a defined boundary | HDR/SDR reference scenes, gamut mapping, export profile round trips, missing stream metadata |
 | Configuration format | Small local text or platform-backed settings | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |
 | Localization implementation | Embedded tables, Windows resources, toolkit catalogs | English/Russian plurals, offline packaging, hotkey labels and layout |

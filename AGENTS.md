@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 1.2 authorizes only isolated Windows P1-C capture and P1-D frozen overlay experiments under `experiments/graphics/`. Use synthetic scenes and retain no desktop pixels. Preserve the Phase 1.1 baseline. Stop for owner review before P1-E/F, Phase 1.3 or production code.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 1.3 authorizes only Windows P1-E/F under `experiments/region/`. Preserve prior probes and evidence. Use synthetic scenes in automation and never retain desktop pixels. Stop for owner review before Phase 2, production code or Mode C.
 
 ## Before editing
 
