@@ -167,7 +167,24 @@ def interact(row, scene, p, listener, channel):
     x, y, u, v = row["points"]
     check_all = case in ("reverse", "single", "layer", "paint", "freeze", "plain", "left", "right")
     try:
+        if case == "deferred":
+            # Diagnostic only. Do not score external response for this control.
+            time.sleep(.250)
+            row["poll_start"] = qpc()
         hwnd = first(row, p, scene, case == "early")
+        if case == "held":
+            require(held(1) & 0x8000 and at(wt.POINT(u, v)) == hwnd, "held routing")
+            row["move"] = mouse(u, v)
+            require(fg() == hwnd and at(wt.POINT(u, v)) == hwnd, "held target")
+            row["release"] = mouse(u, v, "up")
+            time.sleep(.05)
+            # Check our underlying fixture's queue before pumping it again.
+            peek = api(user, "PeekMessageW", I, P, P, U, U, U)
+            row["fixture_up"] = bool(peek(c.byref(wt.MSG()), scene.hwnd, 0x202, 0x202, 0))
+            require(not row["fixture_up"] and fg() == hwnd, "unexpected release routing")
+            unheld(1)
+            row["finish"] = chord(27)
+            return
         if check_all:
             expected = expected_overlay(3840, 1080, row["index"], [0]*4)
             if case in ("layer", "plain"):
@@ -221,6 +238,9 @@ def interact(row, scene, p, listener, channel):
         row["worker"] = sample(p)
         if listener:
             row["listener"] = sample(listener)
+            if row.get("trace_handles"):
+                from qualification.lifecycle import handles
+                row["active_handles"] = handles(listener)
     require(fg()==hwnd,"lost overlay focus")
     if case=="paint":
         time.sleep(.5)
@@ -270,6 +290,11 @@ def trial(row,scene,server,path):
                                      else spawn(path,row["args"],row))
         try:
             interact(row,scene,p,listener,ch)
+        except Exception as error:
+            row["interaction_failure"] = dict(qpc=qpc(), error=type(error).__name__,
+                                               own_window=pid(find("KirizenRegion",None)) == p.pid,
+                                               foreground=pid(fg()) == p.pid, alive=p.poll() is None)
+            raise
         finally:
             hwnd=find("KirizenRegion",None)
             if sys.exc_info()[0] and hwnd and pid(hwnd)==p.pid:
@@ -292,6 +317,9 @@ def trial(row,scene,server,path):
                 require(r.get("rect")==row["expected"] and r.get("crop_bad")==0,"incorrect crop")
             else:
                 require("cancel" in r and "crop" not in r,"cancel failed")
+            if row["case"] == "held":
+                require(not {"down", "up", "updated", "confirm"} & r.keys() and
+                        r["presents"] == 1 + r["paints"], "orphan button changed selection")
         require(not find("KirizenRegion",None),"surviving overlay")
 
 def thread_origins(process):
@@ -447,6 +475,13 @@ def quit_active(write):
 
 
 def schedule(suite,n):
+    if suite == "checks":
+        for case in ("held", "reverse", "single", "focus", "duplicate", "manual"):
+            yield "B", case, "direct"
+    if suite == "overhead":
+        for i in range(n):
+            for case in (("fast", "deferred") if i % 2 == 0 else ("deferred", "fast")):
+                yield "B", case, "direct"
     if suite=="shell":
         yield "B","manual","shell"
     if suite=="base":
@@ -483,8 +518,35 @@ def schedule(suite,n):
                 yield mode,"reference","direct"
 
 
+def headroom():
+    # One short bounded wait per study. Keep busy observations.
+    history = []
+    for _ in range(3):
+        context = background()
+        start = system_times()
+        time.sleep(2)
+        end = system_times()
+        delta = {k: end[k] - start[k] for k in start}
+        busy = 100 * (1 - delta["system_idle"] / (delta["system_kernel"] + delta["system_user"]))
+        history.append(dict(context=context, before=start, after=end, busy_percent=busy))
+        if (busy < 40 and context["gpu_percent_mib"] and context["gpu_percent_mib"][0] < 60
+                and context["disk_queue"] is not None and context["disk_queue"] <= 1):
+            break
+    return history
+
+
+def handle_sample(server, write, completed):
+    from qualification.lifecycle import handles
+    time.sleep(.15)
+    write(dict(kind="handles", completed=completed, memory=snapshot(server[0]),
+               objects=handles(server[0])))
+
+
 def series(a,write):
     require(1<=a.count<=100,"count")
+    qualification = getattr(a, "qualification", False)
+    diagnostics = qualification and a.suite == "modes"
+    preflight = headroom() if qualification else []
     # Avoid covering either screen while a user is actively typing or clicking.
     # This gate runs before the first stimulus, outside all timed intervals.
     state=(U*2)(8,0)
@@ -501,7 +563,7 @@ def series(a,write):
             ==[(0,0,1920,1080,0,"SDR"),(-1920,0,1920,1080,0,"SDR")],"requires dual SDR fixture")
     digest_worker=digest(BIN/"region.exe")
     write(dict(kind="host",freq=FREQ,displays=topology,sha=digest_worker,
-               suite=a.suite,context=background(),before=system_times(),
+               suite=a.suite,preflight=preflight,context=background(),before=system_times(),
                calibration=[(qpc(),qpc()) for _ in range(30)]))
     if a.suite=="resident":
         no_worker(write)
@@ -509,6 +571,8 @@ def series(a,write):
         server=None
         if a.suite in ("resident","modes","qualify","pilot"):
             server=stack.enter_context(resident(write))
+            if diagnostics:
+                handle_sample(server, write, 0)
             if a.suite=="resident":
                 lifecycle(server,write)
             if a.suite=="qualify":
@@ -527,7 +591,7 @@ def series(a,write):
             if seq%12==0 or context is None:
                 context=background()
             require(monitor_details()==topology,"display changed")
-            index=30+((seq//2 if a.suite in ("pilot","storage","modes") else seq)*11)%162
+            index=30+((seq//2 if a.suite in ("pilot","storage","modes","overhead") else seq)*11)%162
             args=[] if case=="manual" else ["--probe"]
             if variant in ("baseline","copy"):
                 args+=["--"+variant]
@@ -545,12 +609,16 @@ def series(a,write):
                      diagnostic=case in ("left","right","layer","reverse","single","paint","busy") or
                      a.suite=="qualify" and seq%10==0,context=context,
                      points=points.get(case,[-170,250,195,460]))
+            if a.suite == "overhead":
+                row["confirm"] = True
+            if diagnostics and mode == "A" and seq//2 in (0, 5, 23):
+                row.update(diagnostic=True, trace_handles=True)
             try:
                 with fixture(index,case in ("layer","plain")) as scene:
                     row["before"]=system_times()
                     if case=="reference":
                         try:
-                            compare(row,index,mode=="S")
+                            compare(row,index,mode=="S",fixed=qualification)
                         finally:
                             if mode=="A" and "request" in row:
                                 events(server[1],row,"launch","result","done")
@@ -560,8 +628,16 @@ def series(a,write):
                                         row["done"]["code"]==0 and r.get("bad")==0 and "cancel" in r,
                                         "reference worker")
                     else:
-                        trial(row,scene,server if mode=="A" else None,
-                              ssd if variant=="ssd" else BIN/"region.exe")
+                        if case == "held":
+                            require(fg() == scene.hwnd and at(wt.POINT(700,500)) == scene.hwnd,
+                                    "unsafe held test")
+                            row["predown"] = mouse(700,500,"down")
+                        try:
+                            trial(row,scene,server if mode=="A" else None,
+                                  ssd if variant=="ssd" else BIN/"region.exe")
+                        finally:
+                            if "predown" in row and "release" not in row:
+                                row["fallback_up"] = mouse(700,500,"up")
                     row["status"]="ok"
             except (TimeoutError, subprocess.TimeoutExpired) as e:
                 row.update(status="timeout",reason=str(e)[:80] if type(e)==TimeoutError else "process")
@@ -572,6 +648,8 @@ def series(a,write):
                 write(row)
                 print(seq,mode,case,variant,row["status"],row.get("reason",""),
                       row.get("result",{}).get("error",""),flush=True)
+            if diagnostics and mode == "A" and seq//2 in (0,1,2,5,11,17,23):
+                handle_sample(server, write, seq//2+1)
             if row["status"]!="ok":
                 # Count a missed reference probe. Only continue the diagnostic
                 # pairs when the observer also proved safe dismissal.
@@ -579,7 +657,7 @@ def series(a,write):
                         and row.get("reason")=="reference selection"):
                     continue
                 failures+=1
-                if failures>=3 or row.get("reason") in ("uncovered fixture","fixture covered",
+                if failures>=3 or qualification or row.get("reason") in ("uncovered fixture","fixture covered",
                      "lost fixture focus","test input already held","dismissal not confirmed") or find("KirizenRegion",None):
                     raise RuntimeError("inspect failed batch")
         if a.suite=="qualify":
@@ -591,17 +669,23 @@ def series(a,write):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("suite",choices=["comparisons","shell","base","screen","check","resident","storage","modes","pilot","qualify"])
+    parser.add_argument("suite",choices=["final14","checks","overhead","comparisons","shell","base","screen","check","resident","storage","modes","pilot","qualify"])
     parser.add_argument("out",type=Path)
     parser.add_argument("--count",type=int,default=30)
     parser.add_argument("--only",nargs="+")
     parser.add_argument("--start",type=int,default=0)
+    parser.add_argument("--qualification",action="store_true",help="Phase 1.4 controls for a single suite")
     a=parser.parse_args()
     saved=wt.POINT()
     check(cursor(c.byref(saved)))
     # One finite comparison batch, one desktop owner, fresh identities and
     # per-condition outputs. No nested builds or other runners.
     plan=[(a.suite,a.count,a.out)]
+    if a.suite == "final14":
+        a.qualification = True
+        plan = [(s, n, a.out/(s+".jsonl")) for s, n in
+                [("modes",24), ("overhead",6), ("checks",1), ("pilot",10)]]
+        require(not a.only and not a.start and all(not f.exists() for _,_,f in plan),"fresh batch")
     if a.suite=="comparisons":
         plan=[(suite,n,a.out/(suite+".jsonl")) for suite,n in
               [("screen",30),("storage",5),("modes",30),("shell",1),("pilot",10)]]

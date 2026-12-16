@@ -52,16 +52,16 @@ def capture(d):
                 "crop bytes and RGB")
 
 
-def pilot(row):
+def pilot(row, fixed=False):
     sequence(row, "request launched vis_start visible down_start down_end "
                   "move_start move_end response_start response cancel_start "
                   "cancel_end dismissed")
     for kind, after in (("vis", "request"), ("response", "move_start")):
         if row[kind + "_misses"]:
             order(row[after], row[kind + "_last_miss"], row[kind + "_start"])
-    require(row["delay_ms"] == (0, 4, 8, 0, 10, 20, 40, 80, 120, 160)[row["pair"]],
-            "paired offset")
-    if row["pair"] >= 3:
+    delay = 0 if fixed else (0, 4, 8, 0, 10, 20, 40, 80, 120, 160)[row["pair"]]
+    require(row["delay_ms"] == delay, "paired offset")
+    if fixed or row["pair"] >= 3:
         order(*row["preposition"], row["request"])
         first, second = row["steps"]
         order(row["down_end"], *first, *second, row["move_start"])
@@ -80,6 +80,16 @@ def sample(s):
 
 def ident(d):
     return d["pid"], d["created"]
+
+
+def handle_snapshot(d, owner):
+    require(ident(d) == owner, "foreign handle snapshot")
+    order(d["start"], d["end"])
+    if d["types"] is None:
+        require("unavailable" in d, "missing snapshot reason")
+    else:
+        require(sum(d["types"].values()) == d["before"] == d["after"],
+                "unstable handle count")
 
 
 def attempts(rows, seen):
@@ -110,6 +120,10 @@ def attempts(rows, seen):
             order(r["last"]["sample_end"], r["quit"]["qpc"], r["exit"])
             order(r["created"], r["exit_filetime"])
             active = None
+        elif kind == "handles":
+            sample(r["memory"])
+            require(ident(r["memory"]) == active, "listener memory identity")
+            handle_snapshot(r["objects"], active)
         elif kind == "collision":
             require(active and r["code"] != 0 and r["error"]["code"] == 1409, "collision")
         elif kind == "missing":
@@ -138,7 +152,7 @@ def attempts(rows, seen):
             if "exit" in r:
                 prior_exit = r["exit"]
             if r["status"] == "ok":
-                trial(r, active)
+                trial(r, active, fixed=bool(host.get("preflight")))
             else:
                 require("reason" in r, "unclassified failure")
             if "duplicate" in r:
@@ -178,12 +192,12 @@ def active_quit(r, seen):
     order(*r["shutdown"], r["quit"]["observed"], r["exit"])
 
 
-def trial(r, active):
+def trial(r, active, fixed=False):
     mode, case = r["mode"], r["case"]
     require(not r.get("forced"), "forced exit")
     sequence(r, "request launched")
     if case == "reference":
-        pilot(r)
+        pilot(r, fixed)
         require(r["points"] == [348, 455, 923, 825], "pilot pointer")
         if mode == "S":
             return
@@ -207,6 +221,10 @@ def trial(r, active):
     if "listener" in r:
         sample(r["listener"])
         require(active == ident(r["listener"]), "listener sample identity")
+    if "active_handles" in r:
+        handle_snapshot(r["active_handles"], active)
+        order(r["response"], r["active_handles"]["start"],
+              r["active_handles"]["end"], r["finish"][0])
     if case == "manual":
         require(not r["args"], "manual args")
         sequence(r, "visible down_start down_end response_start response exit")
@@ -229,6 +247,11 @@ def trial(r, active):
         require(d["pid"] == r["busy"]["pid"], "busy PID")
     if case == "duplicate":
         require(r["duplicate"]["error"] == "busy", "mutex")
+    if case == "held":
+        order(*r["predown"], r["request"], r["visible"], *r["move"], *r["release"],
+              *r["finish"], r["exit"])
+        require(not r["fixture_up"] and not {"down", "up", "updated"} & d.keys()
+                and d["presents"] == 1 + d["paints"], "orphan button")
     if r["confirm"]:
         x, y, u, v = r["points"]
         rect = [1920 + min(x, u), min(y, v), 1921 + max(x, u), max(y, v) + 1]
@@ -300,13 +323,14 @@ def replay(path, seen, summaries=None):
     groups = defaultdict(list)
     for r in trials:
         group = groups[(r["mode"], r["variant"], r["case"])]
-        if r["status"] == "ok" and "response" in r:
+        if rows[0]["suite"] != "overhead" and r["status"] == "ok" and "response" in r:
             group.append((r["response"] - r["request"]) * 1000 / r["freq"])
     for k, values in groups.items():
         if values:
-            print(*k, "request_to_response_ms", distribution(values),
-                  "within_50", sum(v <= 50 for v in values),
-                  "within_16.7", sum(v <= 16.7 for v in values))
+            print(*k, "request_to_response_ms", distribution(values))
+            if rows[0]["suite"] == "modes":
+                print("within_50", sum(v <= 50 for v in values),
+                      "within_16.7", sum(v <= 16.7 for v in values))
     return check_summary(summaries[path.stem], rows) if summaries is not None else 0
 
 

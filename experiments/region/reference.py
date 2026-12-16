@@ -176,6 +176,8 @@ def _wait(row, index, ref, drag):
         end = qpc()
         if details is not None:
             row["last_classification"] = details
+            if details["exterior_dim"] == 4 and details["interior_near"] == 2:
+                row.setdefault("near_response", end)
         if match:
             row[prefix + "_start"] = start
             row[result] = end
@@ -201,7 +203,7 @@ def _cancel(row, index, ref):
     raise TimeoutError("dismissal not confirmed")
 
 
-def compare(row, index, ref):
+def compare(row, index, ref, fixed=False):
     """Use only externally observable events. Abort the drag before button-up."""
     row["points"] = [*anchor, *target]
     if tuple(metric(i) for i in range(76, 80)) != (-1920, 0, 3840, 1080):
@@ -211,8 +213,8 @@ def compare(row, index, ref):
         raise RuntimeError("unsafe pilot precondition")
     pressed = False
     pair = row["pair"]
-    row["delay_ms"] = (0, 4, 8, 0, 10, 20, 40, 80, 120, 160)[pair]
-    if pair >= 3:
+    row["delay_ms"] = 0 if fixed else (0, 4, 8, 0, 10, 20, 40, 80, 120, 160)[pair]
+    if fixed or pair >= 3:
         row["preposition"] = mouse(*anchor)
         row["steps"] = []
     keys = (0x5B, 0x10, 0x53) if ref else (0x11, 0x12, 0x77)
@@ -227,7 +229,7 @@ def compare(row, index, ref):
         pressed = True
         # Separate diagnostic stratum after three initial reference misses.
         # Neither intermediate rectangle contains the y=710 interior probes.
-        if pair >= 3:
+        if fixed or pair >= 3:
             for point in ((554, 584), (726, 691)):
                 time.sleep(.012)
                 if not _front(ref):
