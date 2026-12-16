@@ -1,6 +1,6 @@
 # Verification strategy and Phase 1 experiments
 
-Phase 1.3 authorizes only P1-E and P1-F on Windows 11. See the [manual and automated instructions](../experiments/region/README.md) and [integrated evidence](research/PHASE_1_3_REPORT.md). Preserve [component evidence](research/PHASE_1_2_REPORT.md) and the [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Phase 1.4 qualifies the existing Windows P1-E and P1-F experiment. See the [manual and automated instructions](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md). Preserve [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and the [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Phase 1 prototype matrix
 
@@ -66,6 +66,14 @@ Use [Windows Snipping Tool](https://support.microsoft.com/en-us/windows/apps/use
 2. Alternate a pilot of ten paired runs, using Win+Shift+S for the reference and an available equivalent Kirizen binding. Use synchronized external video or an equivalent external observer for trigger H and correct visible scene V. Vary probe timing across trials. Bracket R with the last missed and first successful drag or cancel. If only a successful probe is available, report an upper bound. End before saving where possible. If a required start or response cannot be observed, mark the comparison inconclusive. Keep any unmatched direct-launch scenarios separate.
 3. Report paired observations, misses, median and range, camera interval, trigger synchronization, probe spacing and uncertainty. This small pilot is descriptive. Expand only if it can resolve a decision. No tail or cold-cache claims from the pilot.
 4. Compare only the externally observed H-to-R intervals for both products. Show Kirizen's internal QPC/ETW events in a separate diagnostic series. Never infer reference initialization or first-frame timestamps from visible output. The reference cannot replace a target or erase a Kirizen failure.
+
+## Phase 1.4 focused checks
+
+- Verify both release hashes against the final P1-E/F observations. Retain the same fixture, worker and mode schedule for 24 pairs. Record load before and during each study. A clear build slot alone does not establish a quiet desktop. Keep early foreground and visibility-first probes distinct. Do not equate either desktop sample with optical scanout.
+- Use six alternating direct-launch pairs to compare internal boundaries under normal and deferred desktop observation. Never score a deliberately delayed probe against the interaction objectives. Retain every timeout and log the original interaction failure before secondary cleanup waits.
+- Inspect listener handle types at registration, during selection and after successive completions. Repeat full idle qualification only for changed lifecycle code or evidence that invalidates the prior qualification.
+- Start the held-button check exclusively on the covered fixture. Require no selection from an orphan release, safe Escape and successful subsequent selection. Stop on unknown input ownership. Check reverse seam, one pixel, focus loss, duplicate activation and no-argument invocation.
+- Repeat the external pilot with one fixed drag schedule across ten alternating pairs. Keep the exact restored-source criterion. A near match within two RGB levels is diagnostic only. Report unmatched attempts separately.
 
 ## Ongoing test layers
 

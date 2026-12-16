@@ -17,6 +17,8 @@ These are responsibility boundaries only. Start with concrete Windows calls and 
 
 ## Activation and lifetime
 
+The Windows planning baseline is scoped to the visible SDR region workflow in [ADR 0003](adr/0003-visible-sdr.md), proposed for owner review. Use a single request worker with a detached GDI source DIB and a separate display buffer for the event-driven Win32 overlay. Direct activation runs that worker alone. Hotkey activation adds a minimal listener that launches one worker at a time and waits for completion. No image transport is needed. See [final qualification](research/PHASE_1_4_REPORT.md) for the limits of this evidence.
+
 | Mode | Entry and idle | End of request |
 | --- | --- | --- |
 | A · required, subject to Linux capabilities | Register available shortcuts, report conflicts, then block on OS events. Keep only the registration state, bounded dispatch settings and a way to reconfigure or quit. | Return to minimal idle after the last operation and window. Report any retained clipboard payload separately and include it in total idle cost. Explicit quit unregisters and terminates all roles. |

@@ -2,6 +2,7 @@
 
 - [0001 · Product and runtime boundaries](0001-product-boundaries.md) — **Accepted**. Earlier platform scope **Superseded** by 0002. All other requirements stand.
 - [0002 · Platform strategy and distribution](0002-platform-strategy.md) — **Accepted** by owner direction. Windows 11 first, then Linux on Wayland and X11. The minimum Windows 11 build remains open.
+- [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Proposed** for owner review. The initial capture, overlay, image and activation decisions are scoped to this path. Phase 2 needs separate authorization.
 
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
@@ -11,13 +12,13 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |
-| Capture backend | [P1-E](../research/PHASE_1_3_REPORT.md) supports BitBlt for visible SDR on tested geometry only. [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional | Protected surfaces, topology changes, HDR and real WGC closure and lifetime stability. Later test grants, format and stream placement |
-| UI framework | Shared editor or platform overlays using native controls, Slint or egui | P1-D/E startup, UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
-| Rendering backend | Continue the [integrated DIB overlay](../research/PHASE_1_3_REPORT.md) for SDR. Editor and text stay open | Resolve first-show cost, transient content and hardware-visible input. Test DPI, accessibility and recovery. Later check Wayland placement |
-| Process topology | One request process for direct use, same fresh worker under an optional event-driven listener. No Mode C yet | [Real-work lifecycle](../research/PHASE_1_3_REPORT.md) plus future output retention, first-use attribution, recovery and Linux service ownership. Require bounded benefits and owner review before preloading |
-| Executable topology | Keep listener and request image separate for further Windows evaluation | P1-F residency and import separation vs signing, trustworthy sibling discovery and portable distribution. Recheck sharing only with a measurable use case |
-| IPC | No image IPC. Fixed launch action and OS process completion suffice for this slice | Revisit for real peer requests. Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
-| Image representation | Immutable request-owned top-down DIB, checked image-local half-open selection and separate rendering surface. Copy the completed crop to owned bytes | Verify Phase 2 edit and export lifetime, scale, color and copy counts. Keep native handles out of durable data and avoid global geometry assumptions |
+| Other capture sources | [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional. Reassess GPU paths for sustained workloads | Protected surfaces, topology changes, HDR, WGC closure and lifetime stability. Later test grants, format and stream placement |
+| UI framework | Editor and settings using native controls, Slint or egui | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
+| Rendering beyond the SDR overlay | Editor, text, scaled controls and Linux overlay | Validate first presentation, sustained drag, DPI, accessibility and recovery. Check Wayland placement |
+| Process lifetime beyond one selection | Clipboard retention, concurrent editing, service ownership and recovery | Validate paste after exit and repeated cleanup. Require material benefit and owner review before investigating preload |
+| Packaging and crate layout | Protect worker discovery and preserve listener import isolation | Test relocation, signing and portable distribution. Justify additional package boundaries by actual dependencies |
+| IPC beyond launch and completion | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
+| Durable image representation | Owned crop for consumers, alternative source formats and edit history | Verify lifetime, scale, color and copy counts. Keep native handles out of durable data and avoid global geometry assumptions |
 | Color management | Preserve source precision or convert at a defined boundary | HDR/SDR reference scenes, gamut mapping, export profile round trips, missing stream metadata |
 | Configuration format | Small local text or platform-backed settings | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |
 | Localization implementation | Embedded tables, Windows resources, toolkit catalogs | English/Russian plurals, offline packaging, hotkey labels and layout |
