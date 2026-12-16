@@ -28,7 +28,7 @@ Windows-first delivery includes a Linux compatibility review for each significan
 
 ## Phase 2 implementation plan
 
-Proposed first increment after approval. Keep the region experiment intact as a regression control. Start with one Rust package. Package placement and final crate boundaries remain open.
+Phase 2.1 covers steps 1–4 in one [root library](ARCHITECTURE.md#visible-sdr-library). Keep the region experiment intact as a regression control. Final crate boundaries remain open.
 
 1. **Image contract.** In `src/image.rs` adapt the tested extent, selection and row-copy arithmetic. Bind checked width, height, stride, orientation and format to borrowed rows. A crop owns just its selected bytes. Reject empty, inverted, out-of-bounds, overflowing and equal-byte-count wrong-shape inputs. Test single pixels, reverse drags, nontrivial stride and a negative-origin seam. Define reserved X handling before any output.
 2. **Desktop contract.** In `src/windows.rs` adapt PMv2 enumeration and layout validation. Identify the authorized visible source, signed physical bounds, output identities and SDR eligibility. Distinguish denial, unsupported or unknown format, invalid geometry and topology change. Bind the snapshot to the image and revalidate it before handoff. Test simulated changes separately from native mixed-DPI, rotated and HDR rejection cases. Reject gaps and overlaps until masking is specified.

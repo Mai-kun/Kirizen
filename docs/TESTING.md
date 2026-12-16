@@ -1,6 +1,37 @@
-# Verification strategy and Phase 1 experiments
+# Verification strategy
 
-Phase 1.4 qualifies the existing Windows P1-E and P1-F experiment. See the [manual and automated instructions](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md). Preserve [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and the [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Phase 2.1 verifies the Windows visible SDR library. Preserve the [region control](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md), [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 2.2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+
+## Capture core
+
+Use the repository root in PowerShell, x64 Windows MSVC Rust and the cached lockfile. Submit one finite job at a time under the [build policy](../AGENTS.md). If dependencies are absent, fetch the locked inputs separately. The default tests do not acquire desktop pixels. The timing feature includes four QPC markers for the native comparison.
+
+```powershell
+$mgr = "$env:LOCALAPPDATA/BuildMgr/buildmgr.exe"
+cargo fmt --check
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --lib
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo clippy --frozen --release --all-targets --features timing -- -D warnings
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo test --frozen --release --all-targets --features timing
+```
+
+**Native desktop checks cover both screens.** Use an unattended interactive desktop without sensitive content or competing compilation. The rig requires unrotated 1920 × 1080 SDR outputs at (0,0) and (−1920,0), x64 Python and NumPy. Keep the two ignored tests behind the [fixture controller](../tests/observe.py). It sets the test opt-in only for its child processes. It verifies a synthetic scene with an opaque layered window before each launch. No input injection, clipboard operation or capture storage. Unexpected content invalidates the run.
+
+Use the two executable paths printed by the successful test invocation, including their exact hashes. When multiple builds are present, assign those specific paths instead of relying on the single-match checks below.
+
+```powershell
+$unit = @(Get-ChildItem target/release/build/kirizen/*/out/kirizen-*.exe)
+$native = @(Get-ChildItem target/release/build/kirizen/*/out/native_sdr-*.exe)
+if ($unit.Count -ne 1 -or $native.Count -ne 1) { throw 'Select the current pair explicitly' }
+$python = python -B -c "import sys; print(sys.executable)"
+$raw = "target/run-$(New-Guid).jsonl"
+& $python -B tests/observe.py $unit[0].FullName $native[0].FullName $raw
+if ($LASTEXITCODE) { throw 'Preserve the incomplete run and inspect the failure' }
+python -B tests/replay.py $raw
+```
+
+Three failure rounds substitute selected API return values, simulate a changed output and exercise early cleanup. Compare resource counts after each round. The [native test](../tests/native_sdr.rs) alternates 24 pairs against the unchanged region acquisition module in one test process. Compare discovery through frozen pixels, GDI setup, blit, finish, crop and source release separately. Check every RGB pixel, crop extent, PID, QPC order and handle trend. Preserve failed or interrupted files separately. The [offline replay](../tests/replay.py) rejects incomplete evidence. Never score library acquisition as overlay readiness.
+
+Replay the recorded run with `python -B tests/replay.py docs/research/phase_2_1/native.jsonl`. See [results](research/PHASE_2_1_REPORT.md) and [independent review](research/phase_2_1/REVIEW.md).
 
 ## Phase 1 prototype matrix
 

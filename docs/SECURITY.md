@@ -1,6 +1,6 @@
 # Threat model and privacy defaults
 
-[PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The safeguards below are proposed design and test criteria. No controls have been implemented.
+[PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [Phase 2.1 library](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
 
 ## Assets and trust boundaries
 

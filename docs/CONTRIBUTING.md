@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.4 qualifies the existing [region experiment](../experiments/region/README.md). Preserve previous measurements. Do not start production work, Mode C or Phase 2 without owner authorization.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 2.1 covers the [capture library](ARCHITECTURE.md#visible-sdr-library) and [focused tests](TESTING.md#capture-core). Preserve the experimental controls. Stop before output, production UI, listener integration or Mode C.
 
 ## Change workflow
 

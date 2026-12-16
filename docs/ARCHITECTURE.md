@@ -13,11 +13,30 @@ Validate Windows functionality before the full Linux port. During Windows design
 | Workflow | Settings validation, post-capture order, action results, history policy, export encoders where justified | Lifecycle, shortcuts, clipboard ownership, filesystem locations and permissions, tray and autostart |
 | Media and delivery | Requested output settings, cancellation and progress | Recording, audio capture, media clocks and device access, packaging and update installation |
 
-These are responsibility boundaries only. Start with concrete Windows calls and test value transformations independently where useful. A real second implementation or measured need can justify extracting an interface later. Leave Cargo layout open. No placeholder Linux implementations, speculative traits or platform-wide framework. Evaluate the editor, overlay and listener separately under the [cross-platform study](research/CROSS_PLATFORM_ARCHITECTURE.md).
+These are responsibility boundaries only. Start with concrete Windows calls and test value transformations independently where useful. A real second implementation or measured need can justify extracting an interface later. Keep the final package split open. No placeholder Linux implementations, speculative traits or platform-wide framework. Evaluate the editor, overlay and listener separately under the [cross-platform study](research/CROSS_PLATFORM_ARCHITECTURE.md).
+
+## Visible SDR library
+
+The root [kirizen library](../src/lib.rs) uses Rust std. The only direct production dependency is [windows-sys 0.61.2](https://docs.rs/windows-sys/0.61.2/windows_sys/) on Windows, with Display, Foundation, GDI and HiDpi bindings. This follows the measured control and avoids duplicating Win32 declarations. The ABI shim for the newer color packet is local. The locked bindings use windows-link and permit MIT licensing. Regression tests enable QPC and process counters, with serde_json for the unchanged experimental control. Neither JSON nor the control enters the normal library.
+
+### Request and lifetime
+
+1. Ask for the entire authorized visible desktop only. [windows::discover](../src/windows.rs) inspects eligibility without capturing. Its snapshot is advisory. `windows::capture()` discovers the current source itself and returns a thread-bound `Frozen` or `CaptureError`. A caller needing a constrained source must not substitute a desktop capture.
+2. The capture thread temporarily enters PMv2, enumerates active display paths and cross-checks physical monitor rectangles. The signed origin, sorted output bounds, adapter LUID, source IDs, target IDs and layout bind the source. Accept only known SDR, 32 bpp, unrotated rectangular coverage on one adapter. Reject gaps, overlaps, ambiguous clones, invalid extents or unsupported metadata. Current caps are 32 paths, 96 modes and 32,767 pixels per axis. The [native coverage](research/PHASE_2_1_REPORT.md) is narrower.
+3. BitBlt with SRCCOPY and CAPTUREBLT writes directly into one initialized top-down DIB. Flush GDI, restore the original bitmap, dispose of DCs, then check the source again. Reject a change or an invalid second lookup. This comparison cannot catch every transient change. No atomic cross-output frame time is promised.
+4. Read `frozen.source()` and `frozen.view()` together. The original bitmap stays private and immutable until the last borrow ends. `frozen.close()` consumes it and reports release failure. Drop provides fallback cleanup. Cancel before the call or discard the returned source. Native operations are synchronous with no mid-call cancellation or latency bound.
+
+### Image contract
+
+[Layout](../src/image.rs) always denotes top-down BGRX8. Width and height must be positive, stride at least four bytes per pixel across the row, and storage exactly stride times height including final padding. Raw bytes alone cannot identify shape. Use `ImageView::validate_layout` when matching a view to separate metadata. The frozen view has no caller-supplied shape. Preserve B, G, R in that order. Ignore X when comparing RGB and discard X or explicitly replace it with 255 for future opaque alpha output. Never export row padding.
+
+Use `layout.local_pixel(origin, physical_point)` before `Rect::from_drag`. Drag endpoints include both clicked pixels. `Rect::new` takes ordered image-local half-open bounds. Neither path silently clamps. `view.crop(rect)` checks bounds and returns a packed `OwnedImage` containing only selected rows and columns. It can outlive the source and has no OS handles. Invalid geometry and allocation failures return `ImageError`.
+
+The limit is 256 MiB of **image payload per operation**, including the full native or borrowed source with padding and one simultaneous packed crop. Reject excessive dimensions before acquisition and excessive combined size before crop allocation. Allocator overhead, OS surfaces and other retained results are separate. Consumers must budget concurrent images and future display buffers. The image model has no mandatory global origin, so a later portal-authorized image can use local coordinates directly.
 
 ## Activation and lifetime
 
-The Windows planning baseline is scoped to the visible SDR region workflow in [ADR 0003](adr/0003-visible-sdr.md), proposed for owner review. Use a single request worker with a detached GDI source DIB and a separate display buffer for the event-driven Win32 overlay. Direct activation runs that worker alone. Hotkey activation adds a minimal listener that launches one worker at a time and waits for completion. No image transport is needed. See [final qualification](research/PHASE_1_4_REPORT.md) for the limits of this evidence.
+The owner accepted [ADR 0003](adr/0003-visible-sdr.md) for the Windows visible SDR region workflow. Later integration will use a single request worker with a detached GDI source DIB and a separate display buffer for the event-driven Win32 overlay. Direct activation runs that worker alone. Hotkey activation adds a minimal listener that launches one worker at a time and waits for completion. No image transport is needed. See [final qualification](research/PHASE_1_4_REPORT.md) for the limits of this evidence.
 
 | Mode | Entry and idle | End of request |
 | --- | --- | --- |
