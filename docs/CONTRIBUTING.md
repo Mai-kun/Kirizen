@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.3 covers the [region experiment](../experiments/region/README.md). Preserve previous measurements. Do not start production work, Mode C or Phase 2 without owner authorization.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 1.4 qualifies the existing [region experiment](../experiments/region/README.md). Preserve previous measurements. Do not start production work, Mode C or Phase 2 without owner authorization.
 
 ## Change workflow
 

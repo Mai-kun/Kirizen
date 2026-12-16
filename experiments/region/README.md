@@ -73,4 +73,21 @@ A row contains the external QPC frequency, launch or injection bracket, worker i
 
 The external fixture checks the entire desktop before dispatch. The worker's post-interaction probe derives the index from the top-left red channel and checks all other RGB samples and the crop against the pattern. External markers check the expected index independently. Ignore only reserved X. Source bytes never include the overlay. Diagnostic counters pause the observer while selection is active. Sequential listener and worker samples approximate concurrent usage. Null GPU fields mean unavailable. The listener and worker share a test-only stdout pipe in probe mode. Production IPC is undecided.
 
+## Phase 1.4 qualification
+
+Use the native precautions above. Confirm the prebuilt release hashes, a free pair of bindings, and an unattended synthetic desktop. Record Snipping Tool version and observable residency before starting. Use the same `$manager` and `$python` as above. Never overwrite the [reviewed evidence](qualification).
+
+```powershell
+Get-FileHash target/release/region*.exe
+Get-AppxPackage Microsoft.ScreenSketch | Select-Object Name,Version
+Get-Process SnippingTool -ErrorAction SilentlyContinue | Select-Object Name,MainWindowHandle
+$dest = New-Item -ItemType Directory -Path "target/final-$(New-Guid)"
+& $manager run --agent codex --queue-timeout 3600 --profile balanced $python -B run.py final14 $dest.FullName
+python -B qualification/analyze.py $dest.FullName
+$raw = Get-ChildItem -LiteralPath $dest.FullName -Filter '*.jsonl'
+python -B audit.py $raw.FullName
+```
+
+For offline replay of the committed evidence run `python -B qualification/analyze.py` without arguments, then `python -B audit.py (Get-ChildItem qualification/*.jsonl).FullName`. See the [qualification report](../../docs/research/PHASE_1_4_REPORT.md) for interpretation. The [focused checks](../../docs/TESTING.md#phase-14-focused-checks) use four separate series. The optional `--qualification` flag selects these controls for a single suite. Preserve interrupted files and inspect any failure before a separate invocation. Only a strictly unmatched reference drag with confirmed dismissal may continue automatically.
+
 Stop before Phase 2.

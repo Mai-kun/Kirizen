@@ -2,7 +2,9 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Local recording and OCR are longer-term goals.
 
-**Phase 1.3 · Windows region capture experiment.** [Try the standalone worker or temporary hotkey listener](experiments/region/README.md). Select a region, press Enter to verify the in-memory crop or Escape to cancel. No capture is saved. See the [integrated results](docs/research/PHASE_1_3_REPORT.md), [component comparison](docs/research/PHASE_1_2_REPORT.md), [startup and listener baseline](docs/research/PHASE_1_1_REPORT.md), [platform revision](docs/research/PHASE_0_1_REPORT.md) and [original foundation](docs/research/PHASE_0_REPORT.md). Phase 2 requires separate authorization.
+**Phase 1.4 · Windows region capture qualification.** [Try the standalone worker or temporary hotkey listener](experiments/region/README.md). Select a region, press Enter to verify the in-memory crop or Escape to cancel. No capture is saved. Review the [qualification report](docs/research/PHASE_1_4_REPORT.md) and [proposed visible SDR architecture](docs/adr/0003-visible-sdr.md). Phase 2 requires separate authorization.
+
+Earlier work includes the [integrated results](docs/research/PHASE_1_3_REPORT.md), [component comparison](docs/research/PHASE_1_2_REPORT.md), [startup and listener baseline](docs/research/PHASE_1_1_REPORT.md), [platform revision](docs/research/PHASE_0_1_REPORT.md) and [original foundation](docs/research/PHASE_0_REPORT.md).
 
 Windows development and validation come first. We plan a portable executable and installer for Windows 11, and an AppImage and native executable for Linux. Linux support will document differences by desktop and compositor. ARM64 and Flatpak are deferred.
 
