@@ -2,9 +2,9 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Local recording and OCR are longer-term goals.
 
-**Phase 2.1 · Windows visible SDR capture core.** The root Rust package is a library. An explicit request freezes the authorized visible desktop in memory and can return an exact owned crop. See the [API and limits](docs/ARCHITECTURE.md#visible-sdr-library), [native tests](docs/TESTING.md#capture-core), [accepted scope](docs/adr/0003-visible-sdr.md) and [results](docs/research/PHASE_2_1_REPORT.md). No production executable, clipboard or file output is included.
+**Phase 2.2 · Windows clipboard and local PNG.** The root Rust library supports explicit clipboard publishing and lossless file export from an owned crop. See the [API](docs/ARCHITECTURE.md#image-outputs), [verification guide](docs/TESTING.md#image-outputs) and [results and gaps](docs/research/PHASE_2_2_REPORT.md). Paste after exit still requires a successful test on an isolated Windows clipboard. No production GUI is included.
 
-The [experimental worker and temporary listener](experiments/region/README.md) remain available for manual selection. Their [qualification](docs/research/PHASE_1_4_REPORT.md) missed both activation objectives. The library comparison measures acquisition only.
+The [experimental worker and temporary listener](experiments/region/README.md) remain available for manual selection. Their [qualification](docs/research/PHASE_1_4_REPORT.md) missed both activation objectives. Output timings are separate from activation.
 
 Earlier work includes the [integrated results](docs/research/PHASE_1_3_REPORT.md), [component comparison](docs/research/PHASE_1_2_REPORT.md), [startup and listener baseline](docs/research/PHASE_1_1_REPORT.md), [platform revision](docs/research/PHASE_0_1_REPORT.md) and [original foundation](docs/research/PHASE_0_REPORT.md).
 

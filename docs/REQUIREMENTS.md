@@ -45,5 +45,5 @@ EX-01 excludes cloud processing, accounts, telemetry, analytics, automatic crash
 - Minimum Windows 11 build, supported editions, servicing policy, and behavior on remote, mixed HDR and unsupported displays.
 - Linux distribution and desktop test set, library baseline, capability-specific limits and fallback behavior when persistence or shortcuts are unavailable.
 - Versioned Snipping Tool comparison, including hardware-specific functionality and deferred multimedia. Document unavailable shortcut replacements as platform limitations.
-- Defaults and limits for history retention, post-capture order, export collision handling, update scheduling and language fallback.
+- Defaults and limits for history retention, post-capture order, future overwrite confirmation UX, update scheduling and language fallback.
 - Final logo, slogan, typeface, accent palette and screen layouts require owner review. Technical choices remain in the [decision backlog](adr/README.md).

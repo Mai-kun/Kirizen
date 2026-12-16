@@ -17,7 +17,7 @@ These are responsibility boundaries only. Start with concrete Windows calls and 
 
 ## Visible SDR library
 
-The root [kirizen library](../src/lib.rs) uses Rust std. The only direct production dependency is [windows-sys 0.61.2](https://docs.rs/windows-sys/0.61.2/windows_sys/) on Windows, with Display, Foundation, GDI and HiDpi bindings. This follows the measured control and avoids duplicating Win32 declarations. The ABI shim for the newer color packet is local. The locked bindings use windows-link and permit MIT licensing. Regression tests enable QPC and process counters, with serde_json for the unchanged experimental control. Neither JSON nor the control enters the normal library.
+The root [kirizen library](../src/lib.rs) uses Rust std. The capture code uses [windows-sys 0.61.2](https://docs.rs/windows-sys/0.61.2/windows_sys/) on Windows, with Display, Foundation, GDI and HiDpi bindings. This follows the measured control and avoids duplicating Win32 declarations. The ABI shim for the newer color packet is local. The locked bindings use windows-link and permit MIT licensing. Regression tests enable QPC and process counters, with serde_json for the unchanged experimental control. Neither JSON nor the control enters the normal library.
 
 ### Request and lifetime
 
@@ -33,6 +33,33 @@ The root [kirizen library](../src/lib.rs) uses Rust std. The only direct product
 Use `layout.local_pixel(origin, physical_point)` before `Rect::from_drag`. Drag endpoints include both clicked pixels. `Rect::new` takes ordered image-local half-open bounds. Neither path silently clamps. `view.crop(rect)` checks bounds and returns a packed `OwnedImage` containing only selected rows and columns. It can outlive the source and has no OS handles. Invalid geometry and allocation failures return `ImageError`.
 
 The limit is 256 MiB of **image payload per operation**, including the full native or borrowed source with padding and one simultaneous packed crop. Reject excessive dimensions before acquisition and excessive combined size before crop allocation. Allocator overhead, OS surfaces and other retained results are separate. Consumers must budget concurrent images and future display buffers. The image model has no mandatory global origin, so a later portal-authorized image can use local coordinates directly.
+
+## Image outputs
+
+Both actions are explicit, synchronous and independent. Finish the crop first, then release the larger native source when no longer needed. Call only the requested operations and keep both results if both were requested.
+
+```rust
+let crop = frozen.view().crop(rect)?;
+frozen.close()?;
+let copy_result = kirizen::clipboard::publish(crop.view());
+let file_result = kirizen::export::save_png(crop.view(), destination);
+```
+
+Here `destination` is a borrowed absolute Windows path. Both modules accept the same immutable checked `ImageView`, so a failure leaves the image available. Never infer alpha from X or include padding. Check for cancellation before each action. Once started, native calls and encoding have no cancellation or deadline guarantee. Keep this work off the future overlay readiness path and out of the resident listener.
+
+### Windows clipboard
+
+[Publication](../src/clipboard.rs) writes a positive-height, bottom-up 24-bit BI_RGB CF_DIB. Each row has zero padding to a four-byte boundary. One movable block holds the header and converted pixels. Another holds the one-byte history and sync exclusion marker. Create the message-only owner on the calling thread, register the marker and acquire the clipboard before clearing. Try at most four opens with 5 ms sleeps between failures. Report contention as unavailable. Windows owns each block only after its successful immediate transfer. Close and destroy the temporary owner without delayed rendering or a helper.
+
+`ClipboardError::BeforeTransfer` describes failure before **image** transfer and carries any separate cleanup failure. Preparation errors leave the old data alone. Once emptied, marker or image rejection can leave an empty or marker-only clipboard. No automatic rollback. `AfterTransfer` reports a cleanup problem after Windows accepted the image. Never retry automatically. Neither a return value nor the marker proves successful paste. Linux lifetime and persistence remain unresolved. Wayland offers and X11 selections can depend on a live owner or independent manager. Never leave a hidden helper in non-resident mode.
+
+### Local PNG
+
+[Export](../src/export.rs) converts one row at a time to RGB8 using png 0.18.1 with adaptive filtering and DEFLATE level 1. See the [compression comparison](research/PHASE_2_2_REPORT.md#compression-choice). Finalize the PNG stream and writer, including the last chunk and buffered flush. Retain the first writer error even if the encoder ignores a destructor error. Stage with exclusive creation in the destination directory. Publish by renaming the still-open file handle with replacement disabled. A racing destination cannot be silently replaced. Close the handle before returning. No explicit durability flush. The API reports path, creation, encoding, write, collision, publication and cleanup failures separately. A cleanup error retains the original error. See the [security assumptions](SECURITY.md#explicit-outputs).
+
+### Live bytes
+
+Keep the existing source-plus-crop check. For each output separately, count the borrowed input including padding against the same 256 MiB admission limit. Add 40 bytes plus four-byte-aligned 24-bit rows and one marker byte for clipboard. Count transferred blocks separately as OS-owned from the moment of transfer. For PNG add four RGB rows (conversion, current, previous, filtered) and a 2 MiB allowance for codec and I/O buffers. The latter is an estimate. Internal allocations may be infallible. Neither limit bounds the process working set, allocator overhead, filesystem cache, OS conversions or buffers retained by other callers. Sequence operations or budget independent overlapping allocations explicitly.
 
 ## Activation and lifetime
 

@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 2.1 covers the [capture library](ARCHITECTURE.md#visible-sdr-library) and [focused tests](TESTING.md#capture-core). Preserve the experimental controls. Stop before output, production UI, listener integration or Mode C.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 2.2 covers [Windows clipboard and local PNG](ARCHITECTURE.md#image-outputs) and [focused tests](TESTING.md#image-outputs). Preserve the experimental controls. Never replace a personal clipboard during testing. Stop before Phase 3, production UI, listener integration or Mode C.
 
 ## Change workflow
 

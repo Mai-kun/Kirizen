@@ -1,6 +1,33 @@
 # Verification strategy
 
-Phase 2.1 verifies the Windows visible SDR library. Preserve the [region control](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md), [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 2.2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Phase 2.2 verifies independent Windows image outputs from the accepted visible SDR library. Preserve the [region control](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md), [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 3. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+
+## Image outputs
+
+Run at repository root on x64 Windows with Rust MSVC and the cached lockfile. Use BuildMgr Balanced for compilation, one stage at a time. The noncompiling controller uses x64 CPython, NumPy, Windows GDI+ and two prebuilt test binaries. It needs no personal image, real desktop capture or installed clipboard client.
+
+```powershell
+$mgr = "$env:LOCALAPPDATA/BuildMgr/buildmgr.exe"
+cargo fmt --check
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --lib
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo clippy --frozen --release --all-targets --features timing -- -D warnings
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo test --frozen --release --features timing --lib --test outputs --test export -- --test-threads=1
+```
+
+Use the **exact** unit and outputs paths printed by Cargo. The following example matches the recorded Cargo 1.100.1 layout. Substitute the current hash components when they differ. Run after compilation, on a reasonably quiet machine.
+
+```powershell
+$unit = 'target/release/build/kirizen/1d751a3af9440383/out/kirizen-1d751a3af9440383.exe'
+$outputs = 'target/release/build/kirizen/098af865b938def2/out/outputs-098af865b938def2.exe'
+$log = "target/output-$(New-Guid).jsonl"
+python -B tests/check_outputs.py $unit $outputs $log
+if ($LASTEXITCODE) { throw 'Keep incomplete evidence separate' }
+python -B tests/replay_outputs.py $log
+```
+
+The [controller](../tests/check_outputs.py) opens and closes the clipboard for a contention check without inspecting or replacing data. It measures nonpublishing preparation separately. Only a new [private window station](../tests/output_station.py) may run the destructive cases. A second process checks the marker, DIB and synthesized bitmap after the publisher exits. A station creation denial records deferred coverage. Never substitute a second desktop on the interactive station, clear a personal clipboard or run the destructive cases directly. Skip clipboard work with `--png-only`.
+
+The [synthetic workload](../tests/outputs.rs) covers opaque crops, padding, a seam, solid, gradient, entropy and indexed inputs. Validate every channel after independent GDI+ decoding. Require RGB8 and only IHDR, IDAT and IEND with valid checksums. The controller removes its own temporary directory. Reject partial logs, overlapping process identities, missing decodes and implausible timings. Historical first-pass rows use the two original modes. Current builds rotate three modes. Run `python -B tests/replay_outputs.py docs/research/phase_2_2/outputs.jsonl docs/research/phase_2_2/compression.jsonl` for the [recorded study](research/PHASE_2_2_REPORT.md).
 
 ## Capture core
 

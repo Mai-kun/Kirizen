@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Current authorization.** Following [final qualification](research/PHASE_1_4_REPORT.md) the owner accepted [ADR 0003](adr/0003-visible-sdr.md) and authorized Phase 2.1, the Windows visible SDR capture library and exact crops only. Stop for review before Phase 2.2, output, overlay or listener integration.
+**Current authorization.** The owner accepted the [visible SDR library](research/PHASE_2_1_REPORT.md) within [ADR 0003](adr/0003-visible-sdr.md). Phase 2.2 adds Windows clipboard publishing and explicit local PNG export only. Stop for review before Phase 3, overlay or listener integration.
 
 ## Stage gates
 
@@ -34,6 +34,8 @@ Phase 2.1 covers steps 1–4 in one [root library](ARCHITECTURE.md#visible-sdr-l
 2. **Desktop contract.** In `src/windows.rs` adapt PMv2 enumeration and layout validation. Identify the authorized visible source, signed physical bounds, output identities and SDR eligibility. Distinguish denial, unsupported or unknown format, invalid geometry and topology change. Bind the snapshot to the image and revalidate it before handoff. Test simulated changes separately from native mixed-DPI, rotated and HDR rejection cases. Reject gaps and overlaps until masking is specified.
 3. **Acquisition and lifetime.** Promote the DIB and DC guards with explicit fallible finalization and drop fallback. Reserve a checked total live-byte budget. Keep handles on the owning thread, flush and detach before borrowing, invalidate on failure and release partial state. Use `src/lib.rs` for one bounded request returning an owned crop or typed failure. Exercise cancellation, allocation failures, DC selection and cleanup failures. No retry through a denied source.
 4. **Regression gate.** In `tests/native_sdr.rs` compare indexed RGB and crops over both outputs and the seam, including a layered fixture. Verify complete cleanup, bounded handles and no unintended writes. Run locked release tests and compare acquisition to F, crop duration, copies and peak bytes against the experiment on the same host and geometry. Investigate regressions under matched load before accepting the core. Preserve the separate end-to-end goals for overlay integration.
+
+Phase 2.2 uses the owned crop for independent [Windows clipboard and local PNG outputs](ARCHITECTURE.md#image-outputs). Verify RGB, file safety, process exit and resource ownership with [output tests](TESTING.md#image-outputs). Keep the clipboard handoff gate open until an independent consumer retrieves the image after producer exit in isolation. Record any remaining coverage gaps before owner review. Phase 3 requires separate authorization.
 
 Leave the measurement oracle, copy flags, JSON events, hotkeys and popup in the experiment. Keep OS handles out of durable data. Reuse checked geometry when other sources actually arrive. A Wayland grant may have no global origin. No Linux backend or abstraction is needed to validate this increment.
 

@@ -1,6 +1,12 @@
 # Threat model and privacy defaults
 
-[PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [Phase 2.1 library](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
+[PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [capture core](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
+
+## Explicit outputs
+
+- Copy only the intended crop. Kirizen publishes the [Windows exclusion marker](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats) before the image to request exclusion from clipboard history and device sync. Stop if marker publication fails. Other processes, clipboard managers and remote sessions may still access copied data. Do not clear the clipboard on exit or try to restore old content.
+- Save only to an explicit absolute drive-local PNG in a trusted, existing directory. Reject UNC, device aliases, alternate streams, traversal, remote drives and reparse directories. Pin each directory without delete sharing while staging and publishing. Trust the drive mapping and directory permissions. Do not rely on these checks against a privileged adversary changing mounts. Synced or shared directories can expose the result.
+- The staging file inherits the directory ACL and is opened without sharing. A pre-existing temporary name cannot be overwritten. Rename and failure cleanup target the same open handle. A crash or failed cleanup can leave a sensitive temporary file. No crash recovery, directory sweep, secure erasure or durability promise. Do not retry an uncertain clipboard handoff or create a file to compensate for a failed copy without an explicit request.
 
 ## Assets and trust boundaries
 
