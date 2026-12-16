@@ -8,10 +8,16 @@
 //! Cancel before calling, or discard the returned source without cropping.
 //! Native calls cannot be interrupted through this API. Use explicit close to
 //! observe teardown errors. Dropping the source also attempts cleanup.
-//! No file, clipboard, history or network output occurs.
+//! Capture never publishes automatically. Close the frozen source when done,
+//! then pass the owned crop's view to each requested output independently.
+//! Both clipboard publication and local PNG export block the calling thread.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
+pub mod export;
 pub mod image;
 
 #[cfg(windows)]
