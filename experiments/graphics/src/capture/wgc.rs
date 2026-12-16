@@ -35,7 +35,15 @@ use windows::{
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const LIMIT: Duration = Duration::from_secs(2);
 
-struct Apartment;
+// Keep WinRT initialized across both outputs in a single request. The
+// apartment must be torn down on its initializing thread.
+pub(crate) struct Apartment(std::marker::PhantomData<*mut ()>);
+
+pub(crate) fn initialize() -> Result<Apartment> {
+    // SAFETY: this process runs a single request on its main thread.
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    Ok(Apartment(std::marker::PhantomData))
+}
 
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -144,9 +152,6 @@ fn resized(size: SizeInt32) -> Result<SizeInt32> {
 }
 
 pub fn run(r: &Request, log: &mut Value) -> Result<Vec<u8>> {
-    // SAFETY: this process runs a single request on its main thread.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-    let _apartment = Apartment;
     let supported = GraphicsCaptureSession::IsSupported()?;
     log["supported"] = json!(supported);
     if !supported {

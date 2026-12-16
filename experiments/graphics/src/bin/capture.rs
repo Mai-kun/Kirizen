@@ -243,6 +243,9 @@ fn execute(log: &mut Value) -> Result<()> {
         return Err(E_INVALIDARG.into());
     }
     log["init"] = json!(tick());
+    let apartment = matches!(r.backend.as_str(), "window" | "wgc")
+        .then(wgc::initialize)
+        .transpose()?;
     let result = if r.scenario == "pair" {
         pair(&r, log)
     } else {
@@ -252,6 +255,7 @@ fn execute(log: &mut Value) -> Result<()> {
             _ => Err(E_INVALIDARG.into()),
         }
     };
+    drop(apartment);
     log["cleanup_end"] = json!(tick());
     let bytes = result?;
     let (w, h) = if r.scenario == "resize" {
