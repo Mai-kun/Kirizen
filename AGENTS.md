@@ -1,6 +1,10 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 3.1 authorizes the Windows SDR region overlay, explicit copy and PNG save, direct execution and an optional temporary listener. Preserve prior probes and evidence. Use synthetic fixtures, isolate clipboard publication tests from the interactive station and never retain personal pixels. Stop for owner review before Phase 3.2, persistent integration or Mode C.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 3.2 authorizes configurable Windows capture, settings and optional integration. Stop before editor and parity work. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+
+## Permanent coordination
+
+Read and apply [SKILL.md](SKILL.md). The main agent alone orchestrates, owns shared interfaces and integration, and executes **all** builds, formatting, tests, verification, benchmarks, profiling, dependency setup and packaging. This applies even to lightweight checks, wrappers and indirect execution. Subagents may only inspect existing source and evidence, reason, edit assigned files and request checks. No onward delegation. Mark submissions execution-unverified until the main agent checks them. For substantial tasks map dependencies, set exclusive ownership, delegate independent work to actual specialists in dynamic waves (up to 20 when useful and supported), and integrate throughout. Report actual concurrency and any violations.
 
 ## Before editing
 
@@ -23,9 +27,9 @@ Build a fast native screenshot and productivity tool. Protect correctness, priva
 
 From the project directory run every heavy build and compilation-triggering test or package through
 `%LOCALAPPDATA%/BuildMgr/buildmgr.exe run --agent codex PROGRAM ARG...`.
-This includes Cargo build/check/test/clippy, Flutter builds/tests, Android Gradle, CMake builds, Ninja, MSBuild, native compilers and linkers. Run setup separately. Never nest managers. These rules also apply to delegates.
+This includes Cargo build/check/test/clippy, Flutter builds/tests, Android Gradle, CMake builds, Ninja, MSBuild, native compilers and linkers. Run setup separately. Never nest managers. Delegates never run the launcher.
 
-Use Balanced by default. Insert `--profile performance` before PROGRAM only on an explicit maximum-throughput request, with at most eight Cargo or native workers. Assign one build owner, keep one compilation outstanding, reuse incremental outputs and share results. Benchmark separately on a quiet machine with no competing builds.
+Use Balanced by default. Insert `--profile performance` before PROGRAM only on an explicit maximum-throughput request, with at most eight Cargo or native workers. The main agent is the only build owner. Keep one compilation outstanding, reuse incremental outputs and share results. Benchmark separately on a quiet machine with no competing builds.
 
 When the FIFO is busy, add `--queue-timeout 3600` before PROGRAM on the first request. Let the launcher handle admission. Inspect the owner and logs only to diagnose a blocker. Never automatically retry timeouts or cancel others. Distinguish printed queue wait, resource admission and managed runtime including children. Label estimates and unknowns.
 

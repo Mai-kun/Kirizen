@@ -3,7 +3,7 @@
 - [0001 · Product and runtime boundaries](0001-product-boundaries.md) — **Accepted**. Earlier platform scope **Superseded** by 0002. All other requirements stand.
 - [0002 · Platform strategy and distribution](0002-platform-strategy.md) — **Accepted** by owner direction. Windows 11 first, then Linux on Wayland and X11. The minimum Windows 11 build remains open.
 - [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Accepted** by the owner for this path only. Phase 3.1 integrates the selection worker and temporary listener.
-- [0004 · Windows image outputs](0004-image-outputs.md) — **Accepted** for the demonstrated local PNG path. Immediate Windows clipboard publication remains **Proposed** pending an independent handoff after publisher exit.
+- [0004 · Windows image outputs](0004-image-outputs.md) — **Accepted** for the demonstrated local PNG path. The owner also accepted immediate clipboard handoff to Paint after exit.
 
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
@@ -16,7 +16,7 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Other capture sources | [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional. Reassess GPU paths for sustained workloads | Protected surfaces, topology changes, HDR, WGC closure and lifetime stability. Later test grants, format and stream placement |
 | UI framework | Editor and settings using native controls, Slint or egui | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
 | Rendering beyond the SDR overlay | Editor, text, scaled controls and Linux overlay | Validate first presentation, sustained drag, DPI, accessibility and recovery. Check Wayland placement |
-| Output interoperability | Immediate CF_DIB and local RGB8 PNG under [0004](0004-image-outputs.md) | Verify paste after exit, marker behavior and compatibility in isolated sessions. Revisit compression on representative content and storage. |
+| Output interoperability | Immediate CF_DIB and local RGB8 PNG under [0004](0004-image-outputs.md) | Verify independent RGB, marker behavior and compatibility in isolated sessions. Revisit compression on representative content and storage. |
 | Process lifetime beyond one selection | Clipboard retention, concurrent editing, service ownership and recovery | Validate paste after exit and repeated cleanup. Require material benefit and owner review before investigating preload |
 | Packaging and crate layout | Protect worker discovery and preserve listener import isolation | Test relocation, signing and portable distribution. Justify additional package boundaries by actual dependencies |
 | IPC beyond launch and completion | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |

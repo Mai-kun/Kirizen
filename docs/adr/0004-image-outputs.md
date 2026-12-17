@@ -1,6 +1,6 @@
 # 0004 · Windows image outputs
 
-- Status — **Accepted** by owner for local RGB8 PNG within Phase 2.2 coverage. **Proposed** for the conditional clipboard path. Independent handoff and paste after exit remain open in [Phase 3.1](../research/PHASE_3_1_REPORT.md).
+- Status — **Accepted** for the demonstrated local RGB8 PNG and immediate Windows clipboard paths. The owner confirmed Enter and paste into Paint after publisher exit following Phase 3.1.
 - Date — 2026-12-16
 
 ## Context
@@ -37,7 +37,7 @@ The clipboard temporarily requires another image allocation. Local PNG uses per-
 
 ## Known limitations
 
-Only ordinary trusted local Windows destinations are in scope. No file durability guarantee. Windows denied the private station test on this host. Clipboard publication, reader interoperability, history suppression and persistence after exit need native verification. Linux clipboard lifetime and handoff remain open.
+Only ordinary trusted local Windows destinations are in scope. No file durability guarantee. Windows denied the private station test on this host. The owner saw ordinary paste work without a Windows history entry. This is consistent with the marker. Independent exact RGB readback, other applications and cloud-sync exclusion remain unverified. Ctrl+C was not manually tested. Linux clipboard lifetime and handoff remain open.
 
 ## Revisit conditions
 
