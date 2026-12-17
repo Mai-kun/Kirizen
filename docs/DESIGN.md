@@ -2,7 +2,7 @@
 
 Design direction for UX-01, UX-02 and LANG-01. These are interaction proposals to test. Final layouts, logo, slogan, font family, colors and accent palette need owner review.
 
-The [current controls](../README.md#capture-on-windows-11) are provisional. The initial Win32 overlay places a two-line hint on each monitor and shifts it away from a selection near the top. Show dimensions in source pixels. The fixed-size strip is composed offscreen before upload and moves only to an unobstructed edge. Its size, contrast and one-pixel selection edge still need wider accessibility and scaling review. A new drag replaces the selection. Settings use a native sidebar, scaled controls and a short optional active-section transition. High contrast takes precedence over user colors. Resize handles and annotation remain proposals.
+The [current controls](../README.md#capture-on-windows-11) are provisional. The initial Win32 overlay places a three-line hint on each monitor and shifts it away from a selection near the top. Show dimensions in source pixels. The fixed-size strip is composed offscreen before upload and moves only to an unobstructed edge. Its size, contrast and one-pixel selection edge still need wider accessibility and scaling review. A new drag replaces the selection. Settings use a native sidebar, scaled controls and a short optional active-section transition. High contrast takes precedence over user colors. Resize handles remain a proposal. Shift+arrows adjust the lower and right edges. F enables a white-matte freeform preview. Z toggles an offset pixel lens for rectangular selection. See [capture controls](../README.md#capture-on-windows-11).
 
 ## Clarity and balance
 
@@ -42,3 +42,11 @@ Keep the same hierarchy, action names, keyboard routes and selection feedback on
 - Invalidate only changed areas or frames. Stop scheduling when static, hidden or finished. Verify the first click and cancellation during transitions, capture completion with sound unavailable, and zero ongoing presents at rest.
 
 [Windows rendering](research/UI_RENDERING.md) and [cross-platform UI research](research/CROSS_PLATFORM_UI.md) cover implementation candidates. [Testing](TESTING.md) defines how to evaluate them.
+
+## Implemented still-image editor
+
+The left rail groups drawing tools, shapes and document operations. The top row keeps undo, redo, clockwise rotation, view controls and explicit outputs in stable positions. The second row changes with the active tool. Hex input, pixel dimensions and opacity use native fields. Tool names accompany original GDI line icons drawn in [toolbar.rs](../src/editor/toolbar.rs). Buttons use hover, active, focus and disabled styling. The window follows the theme and accent with system high-contrast overrides. The editor adds no animation. Optional system sound runs after output. Validate contrast, text expansion and reachability on small logical desktops before generalizing the 96 DPI results.
+
+The canvas repaints on demand from document pixels. A drag is a preview until released. Escape abandons a pending gesture or requests close. Text uses a single-line Unicode field and the upper left placement point. The highlighter applies opacity once per covered pixel per stroke. Eraser restores source pixels mapped through existing transforms. Crop endpoints include the final pixel. Resize samples the nearest pixel center. Rotation advances clockwise by a quarter turn. Zoom and pan affect only the view.
+
+[Keyboard controls](../README.md#edit-an-image) leave ordinary text editing in fields. Ctrl+S can finish a keyboard mark and save. Imported documents start clean, new captures start unsaved. A star in the title tracks unsaved work. Only a successful file save records a saved revision. Closing a dirty document asks before discarding it. Editing, hiding or erasing an annotation is never a secure redaction workflow.

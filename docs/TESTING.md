@@ -1,16 +1,19 @@
 # Verification strategy
 
-Phase 3.2 verifies the configurable Windows region application against [Phase 3.1](research/PHASE_3_1_REPORT.md). Keep earlier experiments and evidence intact. Stop before editor work. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Combined Phases 4–5 verify editing and capture against [Phase 3.2](research/PHASE_3_2_REPORT.md). Keep earlier experiments and evidence intact. Stop before Phase 6. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Production application
 
-Run from the root with x64 Rust MSVC and cached locked dependencies. The main agent alone runs checks. Before rebuilding, preserve the [hash-matched 3.1 pair](research/phase_3_1/release.jsonl) in `target/control31/`. Read the [resource rules](../AGENTS.md). Run each step separately and stop on failure.
+Run from the root with x64 Rust MSVC and cached locked dependencies. The main agent alone runs checks. Before rebuilding, preserve the [hash-matched 3.2 pair](research/phase_3_2/resources.jsonl) in `target/control32/`. Read the [resource rules](../AGENTS.md). Run each step separately and stop on failure.
 
 ```powershell
 $mgr = "$env:LOCALAPPDATA/BuildMgr/buildmgr.exe"
 cargo fmt --check
 & $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo clippy --frozen --release --all-targets --features timing -- -D warnings
 & $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo test --frozen --release --features timing --all-targets -- --test-threads=1
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --features timing --bin kirizen
+New-Item -ItemType Directory -Force target/timing45
+Copy-Item target/release/kirizen.exe target/timing45/
 & $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --bins
 ```
 
@@ -19,17 +22,27 @@ Check release PE subsystem and imports with MSVC dumpbin. The [desktop driver](.
 ```powershell
 $out = "target/check-$(New-Guid)"
 New-Item -ItemType Directory $out
-foreach ($case in 'settings','hints','routing','smoke','lifecycle','recovery','repeat','direct','resident','resources') {
+foreach ($case in 'settings','hints','routing','smoke','lifecycle','recovery','repeat') {
     python -B tests/product.py $case "$out/$case.jsonl"
     if ($LASTEXITCODE) { throw $case }
 }
 python -B tests/replay_app.py "$out/smoke.jsonl" "$out/lifecycle.jsonl" "$out/recovery.jsonl"
-python -B tests/replay_product.py $out
+foreach ($case in 'workflow','modes','editor') {
+    python -B "tests/${case}45.py" "$out/$case.jsonl"
+    if ($LASTEXITCODE) { throw $case }
+}
+python -B tests/modes45.py --panel "$out/panel.jsonl"
+foreach ($case in 'direct','resident','resources','timing') {
+    python -B tests/performance45.py $case "$out/$case.jsonl"
+    if ($LASTEXITCODE) { throw $case }
+}
+python -B tests/performance45.py replay "$out/direct.jsonl" "$out/resident.jsonl" "$out/resources.jsonl" "$out/timing.jsonl"
+python -B tests/editor45.py "$out/editor.jsonl" --replay
 ```
 
 Use the functional suites to check behavior only. The settings probe reads the active listener state, holds a conflicting shortcut, checks rollback, applies a replacement and injects a taskbar restart message. Monitor exact PNG output, hint-line stability and rapid follow-up capture. Physical display timing, real Explorer restart, successful Ctrl+C paste, effective sign-in registration, high contrast and assistive technologies need separate evidence. Do not persist personal pixels, paths or clipboard contents.
 
-For measurements use the final release binaries, no project build and external compiler checks. Record any overlap or interrupted batches. Direct trials alternate versions, resident trials use five-request blocks in reversed order. Isolate post-work idle observations by tray setting. This small screen is separate from the [full listener qualification](research/PHASE_3_1_REPORT.md#resource-and-lifecycle-checks), which used 30-second settles and five minutes at 1 Hz on each side of 100 captures. Retain the timing feature for optional diagnostics. Do not use the historical controller on live preferences. See [current evidence](research/PHASE_3_2_REPORT.md) for precise limitations.
+For measurements use the final release binaries, no project build and external compiler checks. Record any overlap or interrupted batches. Direct trials alternate versions, resident trials use three-request blocks in reversed order. Isolate post-work idle observations by tray setting. This small screen is separate from the [full listener qualification](research/PHASE_3_1_REPORT.md#resource-and-lifecycle-checks), which used 30-second settles and five minutes at 1 Hz on each side of 100 captures. Retain the timing feature for optional diagnostics. Do not use the historical controller on live preferences. The editor driver independently decodes saved PNGs with GDI+, checks keyboard commit, actual-size pixels, transformed output and discard refusal. Use [the current report](research/PHASE_4_5_REPORT.md) for precise limitations.
 
 ## Image outputs
 

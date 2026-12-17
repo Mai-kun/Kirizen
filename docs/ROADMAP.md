@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Current authorization.** [Phase 3.2](research/PHASE_3_2_REPORT.md) covers settings, local workflows, optional Windows integration and qualification of the visible SDR application. Stop before the combined Phase 4–5 milestone. No accelerated resident mode.
+**Current authorization covers [combined Phases 4–5](research/PHASE_4_5_REPORT.md).** Deliver the local editor and expanded visible SDR selection together, with a [versioned comparison](research/phase_4_5/PARITY.md). Stop before Phase 6. Keep parity gaps open. No accelerated resident mode.
 
 ## Stage gates
 
@@ -41,7 +41,7 @@ Phase 2.2 uses the owned crop for independent [Windows clipboard and local PNG o
 
 Phase 3.1 promotes the event-driven DIB overlay and separate listener into the root package. Check cancellation, exact saved pixels, output errors, temporary shortcuts, both execution modes and post-work idle cost. Retain the experimental binaries and harness as controls. Never make clipboard or file work a condition for seeing the first frame.
 
-Phase 3.2 adds independent settings, localized controls, tray recovery, optional startup, configurable capture and bounded activation. Verify settings integrity, rebind failure recovery, both languages, synthetic exact output, stable hints and idle and active costs. The proposed next milestone combines the editor and offline Windows Snipping Tool parity work in rows 4 and 5, subject to owner approval and agreement on the reference version.
+Phase 3.2 adds independent settings, localized controls, tray recovery, optional startup, configurable capture and bounded activation. Verify settings integrity, rebind failure recovery, both languages, synthetic exact output, stable hints and idle and active costs. Use the [Phase 3.2 release](research/PHASE_3_2_REPORT.md) as the matched control for rows 4 and 5. Their joint gate includes document replay and limits, flattened RGB verification, capture during editing, explicit review of accessibility coverage and measurement of both minimal and tray-enabled operation.
 
 ## Proposed feature order
 

@@ -15,6 +15,8 @@ This is the product baseline. IDs remain stable when wording changes. Proposed a
 | RUN-01 | Mode A provides a minimal resident event-driven listener and configurable global shortcuts. No continuous idle capture. Investigate Snipping Tool shortcuts and explain conflicts. | Exercise registration, conflict, remap, capture, cancel, cleanup and quit. |
 | RUN-02 | Mode B runs on demand. After requested work ends and windows close, all Kirizen processes exit. | Verify externally, including workers and error cases. |
 | CAP-01 | Capture a region, window, monitor or full desktop. Handle multiple monitors and mixed DPI. | Compare selected pixels to known targets across monitor edges. |
+| CAP-02 | Expand visible SDR selection to monitor, all screens, visible window bounds, delayed freeze, precision adjustments, magnifier, in-session recall and freeform. | Inspect occlusion, signed seams, cancellation, topology validation and [mask semantics](ARCHITECTURE.md#selection-and-editing). Isolated content remains separate. |
+| IMG-02 | Edit a capture or explicit local PNG. Provide drawing, shapes, text, reversible geometry, navigation, explicit flattened copy/save and unsaved-work protection. | Compare edited output with synthetic fixtures, including both languages. Bound memory and keep the ordinary capture path independent. |
 | IMG-01 | Annotate and edit images, export files and interoperate with the clipboard. | Reopen and paste results in independent applications. |
 | FLOW-01 | Offer configurable post-capture actions including copy, save and open editor. Local screenshot history must be optional. | Verify independent actions, combinations, failures and disabled history. |
 | UX-01 | Custom minimalist Japanese-inspired visual identity, light/dark/system themes, configurable accent, independent animation and sound settings, keyboard navigation, accessibility and reduced motion. | Run [interaction checks](DESIGN.md) in both languages and all three theme modes. |
@@ -34,7 +36,7 @@ FUT-01 covers local OCR, advanced desktop productivity and screen recording. FUT
 
 ## Proposed capabilities
 
-The [feature sequence](ROADMAP.md) breaks goals into candidates such as freeform selection, destructive redaction of output pixels, scrolling capture, pins, automation and audio sources. Approval of a workflow does not imply approval of every tool in it. Mode C is a research question only, conditional on measured benefit and owner review.
+The [feature sequence](ROADMAP.md) breaks goals into candidates such as destructive redaction of output pixels, scrolling capture, pins, automation and audio sources. Approval of a workflow does not imply approval of every tool in it. Mode C is a research question only, conditional on measured benefit and owner review.
 
 ## Excluded
 

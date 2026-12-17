@@ -6,6 +6,8 @@
 - [0004 · Windows image outputs](0004-image-outputs.md) — **Accepted** for the demonstrated local PNG path. The owner also accepted immediate clipboard handoff to Paint after exit.
 - [0005 · Settings and Windows integration](0005-settings-integration.md) — **Proposed** for the implemented Windows preferences and lifecycle.
 
+- [0006 · In-process Windows editor](0006-windows-editor.md) — **Proposed**. Implemented for the current still-image scope. Performance, portability and accessibility remain subject to review.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog
@@ -15,12 +17,12 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |
 | Other capture sources | [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional. Reassess GPU paths for sustained workloads | Protected surfaces, topology changes, HDR, WGC closure and lifetime stability. Later test grants, format and stream placement |
-| UI framework | Editor using native controls, Slint or egui | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
+| UI framework | [Native editor](0006-windows-editor.md) vs a shared toolkit if justified | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
 | Rendering beyond the SDR overlay | Editor, text, scaled controls and Linux overlay | Validate first presentation, sustained drag, DPI, accessibility and recovery. Check Wayland placement |
 | Output interoperability | Immediate CF_DIB and local RGB8 PNG under [0004](0004-image-outputs.md) | Verify independent RGB, marker behavior and compatibility in isolated sessions. Revisit compression on representative content and storage. |
 | Process lifetime beyond one selection | Clipboard retention, concurrent editing, service ownership and recovery | Check additional consumers and repeated cleanup. Require material benefit and owner review before investigating preload |
 | Packaging and crate layout | Protect worker discovery and preserve listener import isolation | Test relocation, signing and portable distribution. Justify additional package boundaries by actual dependencies |
-| IPC beyond launch, preference reload and quit | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
+| IPC beyond launch, preference reload, previous rectangle and quit | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
 | Durable image representation | Owned crop for consumers, alternative source formats and edit history | Verify lifetime, scale, color and copy counts. Keep native handles out of durable data and avoid global geometry assumptions |
 | Color management | Preserve source precision or convert at a defined boundary | HDR/SDR reference scenes, gamut mapping, export profile round trips, missing stream metadata |
 | Configuration format | Versioned UTF-8 file in 0005 | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |

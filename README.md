@@ -9,7 +9,12 @@ Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it
 | Action | Control |
 | --- | --- |
 | Select | Left-drag in either direction, including across screens. Click for one pixel. Drag again to replace the region. |
-| Move | Arrow keys shift the selection one physical pixel |
+| Move | Arrows move one physical pixel. Shift+arrows adjust the right or bottom edge. |
+| Select a screen | M selects the monitor under the pointer. A selects all displays. |
+| Suggest a window | W previews the visible desktop rectangle under the pointer. Overlapping content stays visible. Drag to override. |
+| Precision | Z toggles magnification. R recalls a rectangular selection while the listener is running on the same display layout. |
+| Freeform | F, then trace a closed shape by dragging. Outside pixels become **opaque white** inside the bounding box. F returns to rectangles. |
+| Edit | Ctrl+E opens the selected pixels in the editor |
 | Confirm | Enter uses your chosen action, initially Copy. Ask opens a menu. |
 | Copy | Ctrl+C replaces the clipboard. The owner confirmed Enter and paste into Paint after exit. |
 | Save | Ctrl+S asks for a new PNG name unless you configured a local folder |
@@ -22,10 +27,21 @@ Keep the three release files together in a trusted directory. No installation is
 1. Open **`kirizen-settings.exe`**. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to change sections, Tab to move through controls and Space to activate a focused button. Click **Apply** to commit. Close discards unsaved edits.
 2. **General** selects English, Russian or Windows language. Start or stop the background listener here or run **`kirizen-listener.exe`** directly. The tray icon and Windows sign-in registration are separate opt-ins. Changing sign-in behavior asks for confirmation.
 3. **Hotkeys** changes the capture shortcut. The default is **Ctrl+Alt+F8**. Use two modifiers with letters or digits. Avoid shortcuts already in use. **Ctrl+Alt+F9** quits the listener. If enabled, the tray icon starts a capture and its context menu opens settings or exits. Finish any open save dialog separately.
-4. **Capture** sets Enter to Copy, Save PNG, Copy and save, or Ask. Copy runs first, so canceling a save cannot undo it. Leave the folder blank to choose a file each time or enter an existing, trusted local folder for UTC-dated names. Files are never silently replaced. Hints and success notices can be switched independently.
+4. **Capture** sets Enter to Copy, Save PNG, Copy and save, Ask or Edit. Choose no delay, 3, 5 or 10 seconds before capture. Escape cancels the countdown. Copy runs first, so canceling a save cannot undo it. Leave the folder blank to choose a file each time or enter an existing, trusted local folder for UTC-dated names. Files are never silently replaced. Hints and success notices can be switched independently.
 5. **Appearance** provides light, dark and system themes, an accent (`#RRGGBB`), motion for settings navigation and optional system sound on output. Changes affect subsequent captures.
 
 Kirizen keeps preferences in `%LOCALAPPDATA%\Kirizen\settings.ini`. For portable settings put an empty `kirizen.portable` file beside the executables in a writable, private directory before launching. The file can include a destination path. Avoid synced folders. Windows receives a request to exclude clipboard images from history and device sync. Other applications can still read them.
+
+## Edit an image
+
+Use **Ctrl+E** on a selection or **Open PNG** under Capture in Settings. You can also run `target/release/kirizen.exe --open` for the file picker or supply an absolute local PNG path after `--open`. Imports flatten transparency onto white. Save to a new name. No session is autosaved.
+
+- Choose a tool on the left. Set color, width, opacity, fill or text in the row above the canvas. Click to place text, drag to draw or crop. Erasing restores the underlying original. Covering content is unsafe for redaction.
+- Scroll to zoom, middle-drag to pan. **Ctrl+0** fits and **Ctrl+1** shows actual size. **Ctrl+R** rotates clockwise. Use Resize for new pixel dimensions.
+- **Tab** visits controls. **F6** focuses the canvas. Move with arrows, hold Shift for larger steps and use Enter or Space to start and finish a mark. **Ctrl+Z/Y** undo and redo.
+- Use Copy or Save PNG in the top row. A star means unsaved. Copy keeps this state. Close each editor separately, even after quitting the listener. You can capture again while editing.
+
+See the [combined editor and capture report](docs/research/PHASE_4_5_REPORT.md) and [still-image comparison](docs/research/phase_4_5/PARITY.md).
 
 See [building and verification](docs/TESTING.md#production-application), [Phase 3.2 results](docs/research/PHASE_3_2_REPORT.md), [Phase 3.1 baseline](docs/research/PHASE_3_1_REPORT.md), [outputs](docs/research/PHASE_2_2_REPORT.md) and [capture core](docs/research/PHASE_2_1_REPORT.md). Activation [objectives](docs/PERFORMANCE.md) remain missed.
 
