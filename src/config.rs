@@ -1,0 +1,523 @@
+//! Small, bounded UTF-8 settings file. Reads never create files. Writers
+//! serialize a compare-and-replace under a sibling lock in a trusted directory.
+//! The file contains preferences only, never commands or startup consent.
+
+use std::{fmt, io, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Language {
+    System,
+    English,
+    Russian,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Copy,
+    Save,
+    Both,
+    Ask,
+}
+
+/// Persist only the user chord. MOD_NOREPEAT is a registration flag.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Hotkey {
+    pub modifiers: u32,
+    pub key: u32,
+}
+
+impl Hotkey {
+    pub fn valid(self) -> bool {
+        // ALT=1, CONTROL=2, SHIFT=4. Reserve the listener's exit chord and
+        // exclude the Windows key, Print Screen and the debugger's F12.
+        self.modifiers & !7 == 0
+            && self.modifiers & 3 != 0
+            && (self.key >= 0x70 || self.modifiers.count_ones() >= 2)
+            && !(self.key == 0x73 && self.modifiers == 1)
+            && matches!(self.key, 0x30..=0x39 | 0x41..=0x5a | 0x70..=0x7a)
+            && !(self.modifiers == 3 && self.key == 0x78)
+    }
+}
+
+impl fmt::Display for Hotkey {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.valid() {
+            return out.write_str("—");
+        }
+        for (flag, label) in [(2, "Ctrl+"), (1, "Alt+"), (4, "Shift+")] {
+            if self.modifiers & flag != 0 {
+                out.write_str(label)?;
+            }
+        }
+        if self.key >= 0x70 {
+            write!(out, "F{}", self.key - 0x6f)
+        } else {
+            write!(out, "{}", self.key as u8 as char)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Settings {
+    pub language: Language,
+    pub theme: Theme,
+    /// 0xRRGGBB, independent of any native drawing API's channel order.
+    pub accent: u32,
+    pub action: Action,
+    pub hotkey: Hotkey,
+    pub resident: bool,
+    pub tray: bool,
+    pub hints: bool,
+    pub notifications: bool,
+    pub animations: bool,
+    pub sound: bool,
+    pub directory: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::System,
+            theme: Theme::System,
+            accent: 0x14796c,
+            action: Action::Copy,
+            hotkey: Hotkey {
+                modifiers: 3,
+                key: 0x77,
+            },
+            resident: false,
+            tray: false,
+            hints: true,
+            notifications: false,
+            animations: true,
+            sound: false,
+            directory: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Invalid,
+    UnsupportedVersion,
+    Changed,
+    Busy,
+    Io(io::Error),
+}
+
+use ConfigError::{Busy, Changed, Invalid, UnsupportedVersion};
+
+impl From<io::Error> for ConfigError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<io::ErrorKind> for ConfigError {
+    fn from(kind: io::ErrorKind) -> Self {
+        Self::Io(kind.into())
+    }
+}
+
+const LIMIT: usize = 32 * 1024;
+
+impl Settings {
+    fn validate(&self) -> Result<(), ConfigError> {
+        if !self.hotkey.valid() || self.accent > 0xffffff {
+            return Err(Invalid);
+        }
+        if let Some(path) = &self.directory {
+            // Validate syntax without touching removable or mapped drives.
+            // The PNG exporter enforces locality and pins directories at use.
+            let s = path.to_str().ok_or(Invalid)?;
+            let b = s.as_bytes();
+            if !(3..=LIMIT).contains(&b.len())
+                || !b[0].is_ascii_alphabetic()
+                || b[1] != b':'
+                || !matches!(b[2], b'\\' | b'/')
+                || s[3..].contains([':', '*', '?', '"', '<', '>', '|'])
+                || s.chars().any(char::is_control)
+                || s[3..].split(['\\', '/']).any(|p| p.ends_with([' ', '.']))
+            {
+                return Err(Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    fn encode(&self) -> Result<String, ConfigError> {
+        self.validate()?;
+        let directory = self
+            .directory
+            .as_deref()
+            .and_then(|d| d.to_str())
+            .unwrap_or("");
+        let mut text = format!(
+            "version=1\nlanguage={:?}\ntheme={:?}\naccent={:06x}\naction={:?}\n\
+             modifiers={}\nkey={}\nresident={}\ntray={}\nhints={}\nnotifications={}\n\
+             animations={}\nsound={}\ndirectory=",
+            self.language,
+            self.theme,
+            self.accent,
+            self.action,
+            self.hotkey.modifiers,
+            self.hotkey.key,
+            self.resident,
+            self.tray,
+            self.hints,
+            self.notifications,
+            self.animations,
+            self.sound,
+        );
+        text.make_ascii_lowercase();
+        text.push_str(directory);
+        text.push('\n');
+        if text.len() > LIMIT {
+            return Err(Invalid);
+        }
+        Ok(text)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, ConfigError> {
+        if bytes.len() > LIMIT {
+            return Err(Invalid);
+        }
+        let mut lines = std::str::from_utf8(bytes).map_err(|_| Invalid)?.lines();
+        let version = match lines.next().and_then(|line| line.strip_prefix("version=")) {
+            Some("0") => 0,
+            Some("1") => 1,
+            Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+                return Err(UnsupportedVersion);
+            }
+            _ => return Err(Invalid),
+        };
+        let mut fields = std::collections::BTreeMap::new();
+        for line in lines {
+            let (key, value) = line.split_once('=').ok_or(Invalid)?;
+            if fields.len() >= 13 || fields.insert(key, value).is_some() {
+                return Err(Invalid);
+            }
+        }
+        let mut take = |key: &str| fields.remove(key).ok_or(Invalid);
+        let language = match take("language")? {
+            "system" => Language::System,
+            "english" => Language::English,
+            "russian" => Language::Russian,
+            _ => return Err(Invalid),
+        };
+        let theme = match take("theme")? {
+            "system" => Theme::System,
+            "light" => Theme::Light,
+            "dark" => Theme::Dark,
+            _ => return Err(Invalid),
+        };
+        let hex = take("accent")?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Invalid);
+        }
+        let accent = u32::from_str_radix(hex, 16).map_err(|_| Invalid)?;
+        // v0 is the appearance-only schema. Migrate in memory and persist
+        // only on explicit save. No earlier release created a settings file.
+        let mut settings = Self {
+            language,
+            theme,
+            accent,
+            ..Self::default()
+        };
+        if version == 1 {
+            settings.action = match take("action")? {
+                "copy" => Action::Copy,
+                "save" => Action::Save,
+                "both" => Action::Both,
+                "ask" => Action::Ask,
+                _ => return Err(Invalid),
+            };
+            settings.hotkey.modifiers = take("modifiers")?.parse().map_err(|_| Invalid)?;
+            settings.hotkey.key = take("key")?.parse().map_err(|_| Invalid)?;
+            settings.resident = take("resident")?.parse().map_err(|_| Invalid)?;
+            settings.tray = take("tray")?.parse().map_err(|_| Invalid)?;
+            settings.hints = take("hints")?.parse().map_err(|_| Invalid)?;
+            settings.notifications = take("notifications")?.parse().map_err(|_| Invalid)?;
+            settings.animations = take("animations")?.parse().map_err(|_| Invalid)?;
+            settings.sound = take("sound")?.parse().map_err(|_| Invalid)?;
+            let directory = take("directory")?;
+            settings.directory = (!directory.is_empty()).then(|| PathBuf::from(directory));
+        }
+        if !fields.is_empty() {
+            return Err(Invalid);
+        }
+        settings.validate()?;
+        Ok(settings)
+    }
+}
+
+#[cfg(windows)]
+pub use storage::{load, recover, save};
+
+#[cfg(windows)]
+mod storage {
+    use super::*;
+    use std::{
+        env,
+        fs::{self, File, OpenOptions},
+        io::{Read, Write},
+        os::windows::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
+        path::Path,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetDriveTypeW, MoveFileW,
+    };
+
+    /// Trust the installation and local profile directories. Never follow a
+    /// reparse point at the marker, Kirizen directory or settings file.
+    fn check(path: &Path, directory: bool) -> Result<bool, ConfigError> {
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(m)
+                if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+                    && (if directory { m.is_dir() } else { m.is_file() }) =>
+            {
+                Ok(true)
+            }
+            Ok(_) => Err(io::ErrorKind::InvalidInput.into()),
+        }
+    }
+
+    fn local(path: &Path) -> Result<(), ConfigError> {
+        let Some(std::path::Component::Prefix(prefix)) = path.components().next() else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let (std::path::Prefix::Disk(drive) | std::path::Prefix::VerbatimDisk(drive)) =
+            prefix.kind()
+        else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let root = [u16::from(drive), 58, 92, 0];
+        // SAFETY: null-terminated drive root, borrowed only during this call.
+        if path.is_absolute() && matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6) {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::InvalidInput.into())
+        }
+    }
+
+    fn path() -> Result<PathBuf, ConfigError> {
+        let exe = env::current_exe()?;
+        local(&exe)?;
+        if check(&exe.with_file_name("kirizen.portable"), false)? {
+            return Ok(exe.with_file_name("settings.ini"));
+        }
+        let root = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?);
+        local(&root)?;
+        Ok(root.join("Kirizen").join("settings.ini"))
+    }
+
+    fn read(path: &Path) -> Result<Settings, ConfigError> {
+        if !check(path.parent().ok_or(Invalid)?, true)? || !check(path, false)? {
+            return Ok(Settings::default());
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        Settings::parse(&bytes)
+    }
+
+    fn lock(path: &Path) -> Result<File, ConfigError> {
+        let directory = path.parent().ok_or(Invalid)?;
+        if !check(directory, true)? {
+            fs::create_dir(directory)?;
+        }
+        // Share mode zero excludes other writers, even across sessions.
+        // A crash releases the handle. The zero-length lock can be reused.
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(0)
+            .open(path.with_extension("lock"))
+            .map_err(|e| {
+                if e.raw_os_error() == Some(32) {
+                    Busy
+                } else {
+                    e.into()
+                }
+            })
+    }
+
+    fn unique(path: &Path, suffix: &str) -> PathBuf {
+        let stamp = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        path.with_extension(format!("{suffix}-{}-{stamp}", std::process::id()))
+    }
+
+    fn write(path: &Path, previous: &Settings, next: &Settings) -> Result<(), ConfigError> {
+        let text = next.encode()?;
+        let _lock = lock(path)?;
+        if read(path)? != *previous {
+            return Err(Changed);
+        }
+        // Never reuse a possibly incomplete file left by a previous process.
+        let stage = unique(path, "tmp");
+        let mut file = File::create_new(&stage)?;
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = written.and_then(|_| fs::rename(&stage, path)) {
+            let _ = fs::remove_file(stage);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    fn quarantine(path: &Path) -> Result<(), ConfigError> {
+        let _lock = lock(path)?;
+        match read(path) {
+            Err(Invalid) => {}
+            Ok(_) => return Err(Changed),
+            Err(e) => return Err(e),
+        }
+        let backup = unique(path, "damaged");
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let (src, dst) = (wide(path), wide(&backup));
+        // SAFETY: both UTF-16 paths are OS-derived, NUL terminated and live
+        // through the call. MoveFileW refuses to overwrite an existing backup.
+        if unsafe { MoveFileW(src.as_ptr(), dst.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+
+    /// Missing file means defaults. A damaged or incompatible file is an error.
+    pub fn load() -> Result<Settings, ConfigError> {
+        read(&path()?)
+    }
+
+    /// Replace the previous preferences only if still current. No automatic
+    /// rewrite on read and no guarantee of durability across power loss.
+    pub fn save(previous: &Settings, next: &Settings) -> Result<(), ConfigError> {
+        write(&path()?, previous, next)
+    }
+
+    /// Only after explicit user confirmation. Preserve the damaged file next
+    /// to the original and let the next load use defaults.
+    pub fn recover() -> Result<(), ConfigError> {
+        quarantine(&path()?)
+    }
+
+    #[test]
+    fn concurrent_save_crash_remnant_and_corruption() {
+        let directory = unique(&env::temp_dir().join("kirizen"), "settings-test");
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("settings.ini");
+        let defaults = read(&file).unwrap();
+        assert_eq!(defaults, Settings::default());
+        let changed = Settings {
+            action: Action::Both,
+            language: Language::Russian,
+            ..defaults.clone()
+        };
+        let guard = lock(&file).unwrap();
+        assert!(matches!(write(&file, &defaults, &changed), Err(Busy)));
+        drop(guard);
+        write(&file, &defaults, &changed).unwrap();
+        assert!(matches!(write(&file, &defaults, &defaults), Err(Changed)));
+        let stale = file.with_extension("tmp-old");
+        fs::write(&stale, b"version=1\n").unwrap();
+        assert_eq!(read(&file).unwrap(), changed);
+        assert!(matches!(quarantine(&file), Err(Changed)));
+        write(&file, &changed, &defaults).unwrap();
+        assert_eq!(read(&file).unwrap(), defaults);
+        fs::write(&file, b"version=42\n").unwrap();
+        assert!(matches!(quarantine(&file), Err(UnsupportedVersion)));
+        fs::write(&file, b"version=1\nincomplete").unwrap();
+        assert!(matches!(write(&file, &defaults, &changed), Err(Invalid)));
+        quarantine(&file).unwrap();
+        assert_eq!(read(&file).unwrap(), defaults);
+        let backup = fs::read_dir(&directory)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                p.extension()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("damaged-")
+            })
+            .unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), b"version=1\nincomplete");
+        for path in [backup, stale, file.with_extension("lock")] {
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_migration_and_unicode_round_trip() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.hotkey.to_string(), "Ctrl+Alt+F8");
+        assert_eq!(
+            Settings::parse(defaults.encode().unwrap().as_bytes()).unwrap(),
+            defaults
+        );
+        let mut migrated =
+            Settings::parse(b"version=0\r\nlanguage=russian\r\ntheme=dark\r\naccent=f0f0f0\r\n")
+                .unwrap();
+        assert_eq!(migrated.language, Language::Russian);
+        assert_eq!(migrated.action, Action::Copy);
+        migrated.directory = Some(PathBuf::from(r"D:\Снимки\Image=1"));
+        let text = migrated.encode().unwrap();
+        assert!(text.starts_with("version=1\n"));
+        assert_eq!(Settings::parse(text.as_bytes()).unwrap(), migrated);
+    }
+
+    #[test]
+    fn reject_invalid_settings_and_reserved_chords() {
+        let text = Settings::default().encode().unwrap();
+        for (modifiers, key) in [(2, 67), (2, 83), (1, 0x73)] {
+            assert!(!Hotkey { modifiers, key }.valid());
+        }
+        for (original, bad) in [
+            ("resident=false", "resident=maybe"),
+            ("key=119", "key=120"),
+            ("key=119", "key=123"),
+            ("key=119", "key=44"),
+            ("modifiers=3", "modifiers=4"),
+            ("modifiers=3", "modifiers=9"),
+            ("directory=", r"directory=..\Other"),
+            ("directory=", r"directory=\\host\share"),
+            ("directory=", "directory=C:\\ok\nhints=true"),
+            ("language=system", "language=unknown"),
+            ("action=copy", ""),
+            ("accent=14796c", "accent=ff"),
+        ] {
+            assert!(matches!(
+                Settings::parse(text.replace(original, bad).as_bytes()),
+                Err(Invalid)
+            ));
+        }
+        assert!(matches!(Settings::parse(&[0xff]), Err(Invalid)));
+        assert!(matches!(Settings::parse(&vec![0; LIMIT + 1]), Err(Invalid)));
+    }
+}

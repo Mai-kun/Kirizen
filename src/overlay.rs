@@ -1,7 +1,10 @@
 //! An opaque, physical-pixel selection surface. The source remains immutable.
 //! One worker creates exactly one popup. Callbacks retain no borrowed data.
+use kirizen::locale::key;
 use kirizen::{
+    config::{Action, Settings},
     image::{ImageView, Layout, MAX_LIVE_BYTES, Rect},
+    theme::palette,
     windows::{Desktop, Frozen},
 };
 use std::ptr::{null, null_mut};
@@ -11,15 +14,10 @@ use windows_sys::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, w},
 };
-
-pub(crate) enum Action {
-    Copy,
-    Save,
-}
 
 const CLASS: PCWSTR = w!("KirizenOverlay");
 const CANCEL: u32 = WM_APP;
@@ -54,14 +52,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
-struct Popup<'a> {
-    desktop: &'a Desktop,
+struct Popup {
     hwnd: HWND,
     instance: HINSTANCE,
 }
 
-impl<'a> Popup<'a> {
-    fn open(d: &'a Desktop) -> Result<Self, ()> {
+impl Popup {
+    fn open(d: &Desktop) -> Result<Self, ()> {
         let (x, y) = d.origin();
         let w = d.layout().width() as i32;
         let h = d.layout().height() as i32;
@@ -85,7 +82,6 @@ impl<'a> Popup<'a> {
                 return Err(());
             }
             let popup = Popup {
-                desktop: d,
                 instance,
                 hwnd: CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -135,18 +131,7 @@ impl<'a> Popup<'a> {
     fn present(&self, frame: &Frame<'_>) -> Result<(), ()> {
         let w = frame.w;
         let h = frame.h;
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let info = packed_info(w, h);
         // SAFETY: Frame checks positive dimensions and an exact w*h*4 slice.
         // Top-down BGRX has no row padding. GDI reads the immutable buffer
         // synchronously and the borrowed DC is released on this same thread.
@@ -169,15 +154,9 @@ impl<'a> Popup<'a> {
                 &info,
                 DIB_RGB_COLORS,
             );
-            let hints = draw_hints(dc, self.desktop, frame.rect);
             let flush = GdiFlush();
             let released = ReleaseDC(self.hwnd, dc);
-            if rows != h
-                || hints.is_err()
-                || flush == 0
-                || released != 1
-                || ValidateRect(self.hwnd, null()) == 0
-            {
+            if rows != h || flush == 0 || released != 1 || ValidateRect(self.hwnd, null()) == 0 {
                 return Err(());
             }
         }
@@ -209,92 +188,284 @@ impl<'a> Popup<'a> {
     }
 }
 
-impl Drop for Popup<'_> {
+impl Drop for Popup {
     fn drop(&mut self) {
         let _ = self.close();
     }
 }
 
-fn draw_hints(dc: HDC, desktop: &Desktop, selection: Option<Rect>) -> Result<(), ()> {
-    use crate::tr;
-    let first = if let Some(rect) = selection {
-        let [l, t, r, b] = rect.bounds();
-        format!(
-            "{} × {} px     {}",
-            r - l,
-            b - t,
-            tr(
-                "Arrows move   ·   Drag to reselect",
-                "Стрелки для сдвига   ·   Выделите заново мышью",
-            )
-        )
-    } else {
-        tr("Drag to select a region", "Выделите область мышью").to_owned()
-    };
-    let actions = tr(
-        "Enter / Ctrl+C   Copy       Ctrl+S   Save PNG       Esc   Cancel",
-        "Enter / Ctrl+C   Копировать       Ctrl+S   Сохранить PNG       Esc   Отмена",
-    );
-    let lines = [first.as_str(), actions].map(|s| s.encode_utf16().collect::<Vec<_>>());
+fn packed_info(w: i32, h: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
 
-    // SAFETY: Live common popup DC on this thread. User32 resets its
-    // attributes on release. The stock font is borrowed, never deleted.
-    // The UTF-16 slices live through these calls, counts are in code units
-    // and both lines are bounded by the static strings and 5-digit extents.
-    unsafe {
-        let font = GetStockObject(DEFAULT_GUI_FONT);
-        if font.is_null()
-            || SelectObject(dc, font).is_null()
-            || SetTextColor(dc, 0xffffff) == CLR_INVALID
-            || SetBkColor(dc, 0x242222) == CLR_INVALID
-        {
+// Stay on the current side until moving actually reveals obscured pixels.
+// A drag touching both edges must not toggle the strip on every update.
+struct Placement {
+    current: Rect,
+    other: Rect,
+}
+
+impl Placement {
+    fn avoid(&mut self, selection: Rect) -> Option<Rect> {
+        let [l, t, r, b] = selection.bounds();
+        let overlaps = |area: Rect| {
+            let [a, c, u, v] = area.bounds();
+            l < u && a < r && t < v && c < b
+        };
+        if overlaps(self.current) && !overlaps(self.other) {
+            std::mem::swap(&mut self.current, &mut self.other);
+            Some(self.other)
+        } else {
+            None
+        }
+    }
+}
+
+/// Render once offscreen and stamp the opaque strip on every output before
+/// the sole visible upload. Repaints reuse those exact bytes. No intermediate
+/// desktop-only frame can erase the hints between GDI text operations.
+#[derive(Default)]
+struct Hints {
+    dc: HDC,
+    bitmap: HBITMAP,
+    font: HFONT,
+    bits: *mut u8,
+    width: i32,
+    line: i32,
+    placements: Vec<Placement>,
+    shortcuts: bool,
+    last_size: Option<(u32, u32)>,
+}
+
+impl Hints {
+    fn new(hwnd: HWND, d: &Desktop, settings: &Settings) -> Result<Self, ()> {
+        use crate::tr;
+        // SAFETY: hwnd belongs to this worker and is alive throughout selection.
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.clamp(96, 480) as i32;
+        let scale = |v: i32| (v * dpi + 48) / 96;
+        let shortcuts = settings.hints;
+        let width = scale(if shortcuts { 600 } else { 168 });
+        let line = scale(23);
+        let height = line * if shortcuts { 2 } else { 1 };
+        let cost = width as usize * height as usize * 4;
+        if d.layout().byte_len() > (MAX_LIVE_BYTES - cost) / 2 {
             return Err(());
         }
-        let mut extents = [SIZE::default(); 2];
-        for (line, size) in lines.iter().zip(&mut extents) {
-            if GetTextExtentPoint32W(dc, line.as_ptr(), line.len() as i32, size) == 0 {
+        let mut hints = Self {
+            width,
+            line,
+            shortcuts,
+            placements: Vec::new(),
+            ..Default::default()
+        };
+        let (x, y) = d.origin();
+        for output in d.outputs() {
+            let [l, t, r, b] = output.bounds;
+            let w = width.min(r - l) as u32;
+            let h = height.min(b - t) as u32;
+            let left = (l - x) as u32 + ((r - l) as u32 - w) / 2;
+            let margin = (scale(6) as u32).min(((b - t) as u32 - h) / 2);
+            let area = |top| Rect::new(left, top, left + w, top + h).map_err(|_| ());
+            hints.placements.push(Placement {
+                current: area((t - y) as u32 + margin)?,
+                other: area((b - y) as u32 - h - margin)?,
+            });
+        }
+        let colors = palette(settings.theme, settings.accent);
+        // SAFETY: The private memory DC, bitmap and font belong to this UI
+        // thread. Positive, bounded dimensions give exactly cost packed bytes.
+        // Initialize even X before selecting. No bits are borrowed while
+        // drawing. On every error Drop releases partially created objects.
+        unsafe {
+            hints.dc = CreateCompatibleDC(null_mut());
+            if hints.dc.is_null() {
+                return Err(());
+            }
+            let mut bits = null_mut();
+            hints.bitmap = CreateDIBSection(
+                hints.dc,
+                &packed_info(width, height),
+                DIB_RGB_COLORS,
+                &mut bits,
+                null_mut(),
+                0,
+            );
+            if hints.bitmap.is_null() || bits.is_null() {
+                return Err(());
+            }
+            hints.bits = bits.cast();
+            hints.bits.write_bytes(0, cost);
+            hints.font = CreateFontW(
+                -scale(14),
+                0,
+                0,
+                0,
+                FW_NORMAL as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.into(),
+                0,
+                0,
+                CLEARTYPE_QUALITY.into(),
+                0,
+                w!("Segoe UI"),
+            );
+            if hints.font.is_null()
+                || SelectObject(hints.dc, hints.bitmap).is_null()
+                || SelectObject(hints.dc, hints.font).is_null()
+                || SetTextColor(hints.dc, colors.text) == CLR_INVALID
+                || SetBkColor(hints.dc, colors.surface) == CLR_INVALID
+            {
                 return Err(());
             }
         }
-        let width = extents[0].cx.max(extents[1].cx) + 32;
-        let height = extents[0].cy.max(extents[1].cy) + 8;
-        let (x, y) = desktop.origin();
-        for output in desktop.outputs() {
-            let [l, t, r, b] = output.bounds;
-            let left = l - x + (r - l - width) / 2;
-            let mut top = t - y + 6;
-            // Keep a small selection under the header visible.
-            if let Some(rect) = selection {
-                let [a, c, u, v] = rect.bounds().map(|n| n as i32);
-                if u > left && a < left + width && c < top + 2 * height && v > top {
-                    top = b - y - 6 - 2 * height;
-                }
-            }
-            for (line, size) in lines.iter().zip(extents) {
-                let area = RECT {
-                    left: left.max(l - x),
-                    top,
-                    right: (left + width).min(r - x),
-                    bottom: top + height,
-                };
-                if ExtTextOutW(
-                    dc,
-                    left + (width - size.cx) / 2,
-                    top + 4,
-                    ETO_OPAQUE | ETO_CLIPPED,
-                    &area,
-                    line.as_ptr(),
-                    line.len() as u32,
-                    null(),
-                ) == 0
-                {
-                    return Err(());
-                }
-                top += height;
+        if shortcuts {
+            let primary = match settings.action {
+                Action::Copy => tr(key::COPY_LABEL),
+                Action::Save => tr(key::SAVE),
+                Action::Both => tr(key::COPY_SAVE),
+                Action::Ask => tr(key::CHOOSE_ACTION),
+            };
+            let commands = tr(key::CTRL_C_COPY_CTRL_S);
+            hints.text(1, &format!("Enter  {primary}      {commands}"))?;
+            hints.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
+        }
+        // SAFETY: One bounded opaque accent strip. No text data requested.
+        // Keep the remaining first row as the dynamic text region.
+        let stripe = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: 2,
+        };
+        unsafe {
+            if SetBkColor(hints.dc, colors.accent) == CLR_INVALID
+                || ExtTextOutW(hints.dc, 0, 0, ETO_OPAQUE, &stripe, null(), 0, null()) == 0
+                || SetBkColor(hints.dc, colors.surface) == CLR_INVALID
+                || GdiFlush() == 0
+            {
+                return Err(());
             }
         }
+        Ok(hints)
     }
-    Ok(())
+
+    fn text(&self, line: i32, label: &str) -> Result<(), ()> {
+        let chars: Vec<_> = label.encode_utf16().collect();
+        let mut size = SIZE::default();
+        let area = RECT {
+            left: 0,
+            top: (line * self.line).max(2),
+            right: self.width,
+            bottom: (line + 1) * self.line,
+        };
+        // SAFETY: Valid private DC and font. Bounded static labels and
+        // dimensions. UTF-16 data lives for both synchronous calls.
+        unsafe {
+            if GetTextExtentPoint32W(self.dc, chars.as_ptr(), chars.len() as i32, &mut size) == 0
+                || ExtTextOutW(
+                    self.dc,
+                    (self.width - size.cx) / 2,
+                    (area.top + area.bottom - size.cy) / 2,
+                    ETO_OPAQUE | ETO_CLIPPED,
+                    &area,
+                    chars.as_ptr(),
+                    chars.len() as u32,
+                    null(),
+                ) == 0
+            {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    fn compose(&mut self, frame: &mut Frame<'_>, next: Option<Rect>) -> Result<(), ()> {
+        if let Some(rect) = next {
+            for panel in &mut self.placements {
+                if let Some(old) = panel.avoid(rect) {
+                    frame.restore(old);
+                }
+            }
+            frame.update(rect);
+            let [l, t, r, b] = rect.bounds();
+            let size = (r - l, b - t);
+            if self.last_size != Some(size) {
+                let suffix = if self.shortcuts {
+                    crate::tr(key::ARROWS_MOVE)
+                } else {
+                    ""
+                };
+                self.text(0, &format!("{} × {} px{suffix}", size.0, size.1))?;
+                // SAFETY: Complete all pending GDI writes before CPU access.
+                if unsafe { GdiFlush() } == 0 {
+                    return Err(());
+                }
+                self.last_size = Some(size);
+            }
+        } else if !self.shortcuts {
+            return Ok(());
+        }
+        let stride = self.width as usize * 4;
+        let len = stride * self.line as usize * if self.shortcuts { 2 } else { 1 };
+        if self.bits.is_null() {
+            return Err(());
+        }
+        // SAFETY: Fully initialized packed DIB. All writes have flushed.
+        // Borrow ends before any further drawing or resource destruction.
+        let bytes = unsafe { std::slice::from_raw_parts(self.bits, len) };
+        for panel in &self.placements {
+            let [l, t, r, b] = panel.current.bounds().map(|n| n as usize);
+            let count = (r - l) * 4;
+            for (row, y) in (t..b).enumerate() {
+                let start = (y * frame.w as usize + l) * 4;
+                let from = row * stride + ((self.width as usize - (r - l)) / 2) * 4;
+                frame.display[start..start + count].copy_from_slice(&bytes[from..from + count]);
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), ()> {
+        self.bits = null_mut();
+        // SAFETY: Delete our private DC first to deselect both owned objects.
+        // The original stock objects belong to GDI. No borrows survive.
+        unsafe {
+            if !self.dc.is_null() {
+                if DeleteDC(self.dc) == 0 {
+                    return Err(());
+                }
+                self.dc = null_mut();
+            }
+            for object in [&mut self.font, &mut self.bitmap] {
+                if !object.is_null() {
+                    if DeleteObject(*object) == 0 {
+                        return Err(());
+                    }
+                    *object = null_mut();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Hints {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
 }
 
 struct Frame<'a> {
@@ -342,17 +513,22 @@ impl<'a> Frame<'a> {
         })
     }
 
+    fn restore(&mut self, old: Rect) {
+        let [l, t, r, b] = old.bounds();
+        for y in t..b {
+            let base = y as usize * self.w as usize;
+            let row = (base + l as usize) * 4..(base + r as usize) * 4;
+            darken(&mut self.display[row.clone()], &self.source[row]);
+        }
+    }
+
     fn update(&mut self, next: Rect) {
         // Only selection and nudge produce rectangles. Their endpoints
         // stay within w and h. Every row below is nonempty and packed.
-        let offset = |x: u32, y: u32| (y as usize * self.w as usize + x as usize) * 4;
         if let Some(old) = self.rect {
-            let [l, t, r, b] = old.bounds();
-            for y in t..b {
-                let row = offset(l, y)..offset(r, y);
-                darken(&mut self.display[row.clone()], &self.source[row]);
-            }
+            self.restore(old);
         }
+        let offset = |x: u32, y: u32| (y as usize * self.w as usize + x as usize) * 4;
         let [l, t, r, b] = next.bounds();
         for y in t..b {
             let start = offset(l, y);
@@ -390,19 +566,22 @@ fn nudge(rect: Rect, key: usize, w: i32, h: i32) -> Result<Rect, ()> {
     Rect::new(l, t, r, b).map_err(|_| ())
 }
 
-fn action(key: usize, ctrl: bool, repeat: bool) -> Option<Action> {
+fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Action> {
     match (key as u16, ctrl, repeat) {
-        (VK_RETURN, false, false) | (VK_C, true, false) => Some(Action::Copy),
+        (VK_RETURN, false, false) => Some(default),
+        (VK_C, true, false) => Some(Action::Copy),
         (VK_S, true, false) => Some(Action::Save),
         _ => None,
     }
 }
 
-pub(crate) fn select(frozen: &Frozen) -> Result<Option<(Rect, Action)>, ()> {
+pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rect, Action)>, ()> {
     let mut frame = Frame::new(frozen.view())?;
     CANCELLED.store(false, Ordering::Relaxed);
     let mut popup = Popup::open(frozen.source())?;
     let hwnd = popup.hwnd;
+    let mut hints = Hints::new(hwnd, frozen.source(), settings)?;
+    hints.compose(&mut frame, None)?;
 
     // Prepare everything before exposing a brushless popup. Submit immediately
     // after show. No assumption that a visible scanout has occurred yet.
@@ -504,7 +683,12 @@ pub(crate) fn select(frozen: &Frozen) -> Result<Option<(Rect, Action)>, ()> {
                     }
                     GetKeyState(VK_CONTROL as i32) < 0
                 };
-                if let Some(action) = action(msg.wParam, ctrl, msg.lParam & (1 << 30) != 0) {
+                if let Some(action) = action(
+                    msg.wParam,
+                    ctrl,
+                    msg.lParam & (1 << 30) != 0,
+                    settings.action,
+                ) {
                     // SAFETY: Require a live, focused foreground popup.
                     if unsafe { GetForegroundWindow() != hwnd || GetFocus() != hwnd }
                         || CANCELLED.load(Ordering::Relaxed)
@@ -529,11 +713,12 @@ pub(crate) fn select(frozen: &Frozen) -> Result<Option<(Rect, Action)>, ()> {
             }
         }
         if current != next {
-            frame.update(next.ok_or(())?);
+            hints.compose(&mut frame, next)?;
             popup.present(&frame)?;
         }
     };
     popup.close()?;
+    hints.close()?;
     Ok(outcome)
 }
 
@@ -555,21 +740,36 @@ mod tests {
 
     #[test]
     fn explicit_output_only() {
-        for (key, ctrl) in [(VK_C, true), (VK_RETURN, false)] {
-            assert!(matches!(
-                action(key as usize, ctrl, false),
-                Some(Action::Copy)
-            ));
-            assert!(action(key as usize, ctrl, true).is_none());
+        for default in [Action::Copy, Action::Save, Action::Both, Action::Ask] {
+            let press = |key: u16, ctrl, repeat| action(key as usize, ctrl, repeat, default);
+            assert_eq!(press(VK_RETURN, false, false), Some(default));
+            assert_eq!(press(VK_C, true, false), Some(Action::Copy));
+            assert_eq!(press(VK_S, true, false), Some(Action::Save));
+            assert_eq!(press(VK_RETURN, true, false), None);
+            assert_eq!(press(VK_RETURN, false, true), None);
+            for key in [VK_S, VK_C] {
+                assert!(press(key, false, false).is_none());
+                assert!(press(key, true, true).is_none());
+            }
         }
-        assert!(matches!(
-            action(VK_S as usize, true, false),
-            Some(Action::Save)
-        ));
-        for key in [VK_S, VK_C] {
-            assert!(action(key as usize, false, false).is_none());
-            assert!(action(key as usize, true, true).is_none());
-        }
+    }
+
+    #[test]
+    fn strip_moves_only_to_an_unobstructed_edge() {
+        let top = Rect::new(25, 5, 75, 15).unwrap();
+        let bottom = Rect::new(25, 85, 75, 95).unwrap();
+        let mut panel = Placement {
+            current: top,
+            other: bottom,
+        };
+        assert_eq!(panel.avoid(Rect::new(0, 0, 25, 100).unwrap()), None);
+        assert_eq!(panel.avoid(top), Some(top));
+        assert_eq!(panel.current, bottom);
+        assert_eq!(panel.avoid(Rect::new(40, 20, 90, 50).unwrap()), None);
+        assert_eq!(panel.avoid(Rect::new(0, 0, 100, 100).unwrap()), None);
+        assert_eq!(panel.current, bottom);
+        assert_eq!(panel.avoid(bottom), Some(bottom));
+        assert_eq!(panel.current, top);
     }
 
     #[test]

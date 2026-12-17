@@ -1,0 +1,249 @@
+//! Optional notification area integration on the listener's window thread.
+//! The minimal listener never creates a Tray or loads the Shell on its behalf.
+use crate::locale::key;
+use crate::locale::tr;
+use std::ptr::{null, null_mut};
+use windows_sys::{
+    Win32::{
+        Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, WPARAM},
+        System::LibraryLoader::{
+            GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        },
+        UI::{Shell::*, WindowsAndMessaging::*},
+    },
+    core::{s, w},
+};
+
+const CALLBACK: u32 = WM_APP + 30;
+const ICON_ID: u32 = 1;
+const KEY_SELECT: u32 = NIN_SELECT | 1;
+
+pub enum Command {
+    Capture,
+    Settings,
+    Exit,
+}
+
+type Notify = unsafe extern "system" fn(u32, *const NOTIFYICONDATAW) -> i32;
+
+struct Shell {
+    module: HMODULE,
+    notify: Notify,
+}
+
+impl Shell {
+    fn open() -> Option<Self> {
+        // SAFETY: Load only the named system module. The documented system
+        // ABI is BOOL Shell_NotifyIconW(DWORD, const NOTIFYICONDATAW *).
+        // Keep this module reference for every call, including icon removal.
+        unsafe {
+            let module =
+                LoadLibraryExW(w!("shell32.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if module.is_null() {
+                return None;
+            }
+            let Some(proc) = GetProcAddress(module, s!("Shell_NotifyIconW")) else {
+                FreeLibrary(module);
+                return None;
+            };
+            let notify = std::mem::transmute::<unsafe extern "system" fn() -> isize, Notify>(proc);
+            Some(Self { module, notify })
+        }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // SAFETY: one reference from LoadLibraryExW. No exported pointer escapes.
+        unsafe { FreeLibrary(self.module) };
+    }
+}
+
+// Monochrome selection corners with a dark outline on transparent ground.
+// Both planes have 32 scan lines of exactly one DWORD. The mark is symmetric.
+fn capture_icon() -> HICON {
+    let mut and = [255u8; 128];
+    let mut xor = [0u8; 128];
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let i = y * 4 + x / 8;
+            let bit = 128 >> (x % 8);
+            let a = x.min(31 - x);
+            let b = y.min(31 - y);
+            let near = a.min(b);
+            let far = a.max(b);
+            if ((1..=8).contains(&near) && far <= 13) || near >= 12 {
+                and[i] &= !bit;
+                if ((3..=6).contains(&near) && far <= 11) || near >= 14 {
+                    xor[i] |= bit;
+                }
+            }
+        }
+    }
+    // SAFETY: two complete monochrome planes copied during this call. The
+    // HINSTANCE is borrowed, the resulting nonshared icon belongs to Tray.
+    unsafe {
+        CreateIcon(
+            GetModuleHandleW(null()),
+            32,
+            32,
+            1,
+            1,
+            and.as_ptr(),
+            xor.as_ptr(),
+        )
+    }
+}
+
+pub struct Tray {
+    shell: Option<Shell>,
+    data: NOTIFYICONDATAW,
+    restart: u32,
+    enabled: bool,
+    binding: String,
+}
+
+impl Tray {
+    /// Keep the listener's endpoint alive until the tray is dropped.
+    pub fn new(hwnd: HWND) -> Self {
+        // SAFETY: static, NUL-terminated broadcast name. A zero result is
+        // treated as failure and never matched as a WM_NULL notification.
+        let restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        Self {
+            shell: Shell::open(),
+            data: NOTIFYICONDATAW {
+                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: ICON_ID,
+                uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
+                uCallbackMessage: CALLBACK,
+                hIcon: capture_icon(),
+                Anonymous: NOTIFYICONDATAW_0 {
+                    uVersion: NOTIFYICON_VERSION_4,
+                },
+                ..Default::default()
+            },
+            restart,
+            enabled: false,
+            binding: String::new(),
+        }
+    }
+
+    fn notify(&self, message: u32) -> bool {
+        self.shell.as_ref().is_some_and(|shell| {
+            // SAFETY: complete, initialized, borrowed structure. The Shell
+            // copies the data during the call. Its module and the icon remain
+            // alive until after NIM_DELETE. The callback has no Rust pointer.
+            unsafe { (shell.notify)(message, &self.data) != 0 }
+        })
+    }
+
+    fn install(&self) -> bool {
+        // TaskbarCreated also fires on primary DPI changes. In that case the
+        // icon can still exist, so an ADD failure can be recovered by MODIFY.
+        self.restart != 0
+            && !self.data.hIcon.is_null()
+            && (self.notify(NIM_ADD) || self.notify(NIM_MODIFY))
+            && self.notify(NIM_SETVERSION)
+    }
+
+    pub fn update(&mut self, enabled: bool, binding: &str) -> bool {
+        if !enabled {
+            let removed = !self.enabled || self.notify(NIM_DELETE);
+            self.enabled = !removed;
+            return removed;
+        }
+        self.enabled = true;
+        self.binding = binding.to_owned();
+        let status = tr(key::LISTENING);
+        let tip = format!("Kirizen · {status} · {binding}");
+        let mut units = [0; 128];
+        for (out, unit) in units[..127].iter_mut().zip(tip.encode_utf16()) {
+            *out = unit;
+        }
+        self.data.szTip = units;
+        self.install()
+    }
+
+    pub fn event(&self, message: u32, wp: WPARAM, lp: LPARAM) -> Option<Command> {
+        if !self.enabled {
+            return None;
+        }
+        if self.restart != 0 && message == self.restart {
+            self.install();
+        }
+        if message != CALLBACK || (lp as u32 >> 16) != ICON_ID {
+            return None;
+        }
+        // Version 4 places signed screen coordinates in WPARAM and the
+        // icon ID and event in LPARAM. Never dereference message parameters.
+        match lp as u32 & 0xffff {
+            NIN_SELECT => Some(Command::Capture),
+            KEY_SELECT | WM_CONTEXTMENU => self.menu(wp as i16 as i32, (wp >> 16) as i16 as i32),
+            _ => None,
+        }
+    }
+
+    fn menu(&self, x: i32, y: i32) -> Option<Command> {
+        let hwnd = self.data.hWnd;
+        let entries = [
+            (0, MF_GRAYED, tr(key::KIRIZEN_LISTENING).to_owned()),
+            (
+                1,
+                MF_STRING,
+                format!("{}\t{}", tr(key::CAPTURE_REGION), self.binding),
+            ),
+            (2, MF_STRING, tr(key::SETTINGS).to_owned()),
+            (0, MF_SEPARATOR, String::new()),
+            (3, MF_STRING, tr(key::E_XIT_TCTRL_ALT_F9).to_owned()),
+        ];
+        // SAFETY: the popup and listener HWND belong to this thread. Append
+        // copies each terminated label. Request a return ID instead of any
+        // WM_COMMAND, then release the menu before dispatching the action.
+        // The listener rejects reentrant mutations during the modal call.
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return None;
+            }
+            for (id, flags, text) in entries {
+                let label: Vec<_> = text.encode_utf16().chain([0]).collect();
+                if AppendMenuW(menu, flags, id, label.as_ptr()) == 0 {
+                    DestroyMenu(menu);
+                    return None;
+                }
+            }
+            SetMenuDefaultItem(menu, 1, 0);
+            SetForegroundWindow(hwnd);
+            let id = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                x,
+                y,
+                0,
+                hwnd,
+                null(),
+            );
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            DestroyMenu(menu);
+            match id {
+                1 => Some(Command::Capture),
+                2 => Some(Command::Settings),
+                3 => Some(Command::Exit),
+                _ => None,
+            }
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        if self.enabled {
+            self.notify(NIM_DELETE);
+        }
+        if !self.data.hIcon.is_null() {
+            // SAFETY: this is the unique nonshared icon from CreateIcon.
+            unsafe { DestroyIcon(self.data.hIcon) };
+        }
+    }
+}

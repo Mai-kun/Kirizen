@@ -2,17 +2,19 @@
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod feedback;
 mod overlay;
 mod session;
 mod timing;
-mod ui;
 
+use kirizen::config;
+use kirizen::locale::key;
+use kirizen::locale::{error, set_language, tr};
 use std::{
     os::windows::io::{FromRawHandle, OwnedHandle},
     process::ExitCode,
 };
 use timing::mark;
-use ui::{error, tr};
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
@@ -29,10 +31,7 @@ fn request() -> ExitCode {
     // SAFETY: read the calling thread's last error immediately after creation.
     let status = unsafe { GetLastError() };
     if handle.is_null() {
-        error(tr(
-            "Cannot start a capture session. Check whether Kirizen is already running.",
-            "Не удалось начать захват. Проверьте, не запущен ли уже Kirizen.",
-        ));
+        error(tr(key::CANNOT_START_A_CAPTURE_SESSION));
         return ExitCode::FAILURE;
     }
     // SAFETY: one new, valid handle, even on an existing mutex. Keep its name
@@ -46,13 +45,28 @@ fn request() -> ExitCode {
     // it exits. No window creation or coordinate access precedes this call.
     if unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.is_null()
     {
-        error(tr(
-            "Cannot read physical display coordinates. Check your display configuration.",
-            "Не удалось определить физические координаты. Проверьте настройки дисплеев.",
-        ));
+        error(tr(key::CANNOT_READ_PHYSICAL_DISPLAY_COORDINATES));
         return ExitCode::FAILURE;
     }
-    if session::run() {
+    let Ok(settings) = config::load() else {
+        error(tr(key::CANNOT_READ_SETTINGS_OPEN_KIRIZEN));
+        return ExitCode::FAILURE;
+    };
+    set_language(settings.language);
+    // SAFETY: private pointer-free dismissal only, never close an output dialog.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let old = FindWindowW(w!("KirizenNotice"), std::ptr::null());
+        if !old.is_null() {
+            PostMessageW(old, WM_APP + 42, 0, 0);
+        }
+    }
+    let (ok, copied, saved) = session::run(&settings);
+    drop(_guard);
+    if copied || saved {
+        feedback::success(&settings, copied, saved);
+    }
+    if ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -61,6 +75,7 @@ fn request() -> ExitCode {
 
 fn main() -> ExitCode {
     mark("main");
+    set_language(config::Language::System);
     let result = request();
     mark("exit");
     result

@@ -1,46 +1,49 @@
 //! One explicit desktop request. No dialog runs while the overlay or its source is live.
 
-use crate::{
-    error, mark,
-    overlay::{self, Action},
-    tr,
-};
+use crate::{error, mark, overlay, tr};
+use kirizen::locale::key;
 use kirizen::{
     clipboard::{self, ClipboardError, ClipboardFailure},
+    config::{Action, Settings},
     export::{self, ExportError},
     image::ImageView,
     windows::{self, CaptureError},
 };
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
 use windows_sys::{
     Win32::{
-        Foundation::{FreeLibrary, HMODULE},
-        System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-        UI::{
-            Controls::Dialogs::*,
-            WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW},
+        Foundation::{FreeLibrary, HMODULE, POINT, SYSTEMTIME},
+        System::{
+            LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+            SystemInformation::GetSystemTime,
         },
+        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
     },
     s, w,
 };
 
 type Status = Result<bool, &'static str>;
 
-pub(crate) fn run() -> bool {
-    match request() {
+pub(crate) fn run(settings: &Settings) -> (bool, bool, bool) {
+    match request(settings) {
         Ok(done) => done,
         Err(message) => {
             error(message);
-            false
+            (false, false, false)
         }
     }
 }
 
-fn request() -> Status {
+fn request(settings: &Settings) -> Result<(bool, bool, bool), &'static str> {
     mark("capture");
     let frozen = windows::capture().map_err(capture_message)?;
     mark("pixels");
-    let selection = overlay::select(&frozen);
+    let selection = overlay::select(&frozen, settings);
     let output = match selection {
         Ok(Some((rect, action))) => {
             // A display change may have occurred during interaction.
@@ -50,99 +53,229 @@ fn request() -> Status {
                 mark("crop");
                 let result = frozen.view().crop(rect);
                 mark("cropped");
-                result.map(|image| Some((image, action))).map_err(|_| {
-                    tr(
-                        "Could not crop the image. Try a smaller selection.",
-                        "Не удалось вырезать область. Выберите область поменьше.",
-                    )
-                })
+                result
+                    .map(|image| Some((image, action)))
+                    .map_err(|_| tr(key::COULD_NOT_CROP_THE_IMAGE))
             }
         }
         Ok(None) => Ok(None),
-        Err(()) => Err(tr(
-            "Could not complete the selection. Try capturing again.",
-            "Не удалось завершить выделение. Повторите захват.",
-        )),
+        Err(()) => Err(tr(key::COULD_NOT_COMPLETE_THE_SELECTION)),
     };
     frozen.close().map_err(capture_message)?;
     mark("closed");
-    match output? {
-        None => Ok(true),
-        Some((image, Action::Copy)) => copy(image.view()),
-        Some((image, Action::Save)) => save(image.view()),
+    let Some((image, mut action)) = output? else {
+        return Ok((true, false, false));
+    };
+    if action == Action::Ask {
+        let Some(choice) = choose()? else {
+            return Ok((true, false, false));
+        };
+        action = choice;
     }
+    let result = publish(image.view(), action, settings.directory.as_deref());
+    drop(image);
+    let (copy, save) = result.successes();
+    Ok((result.report(), copy, save))
 }
 
 fn capture_message(cause: CaptureError) -> &'static str {
     match cause {
         CaptureError::UnsupportedLayout
         | CaptureError::UnknownColor(_)
-        | CaptureError::AdvancedColor => tr(
-            "Unsupported display configuration. Kirizen needs a contiguous SDR desktop.",
-            "Конфигурация экранов не поддерживается. Нужен единый рабочий стол SDR без разрывов.",
-        ),
-        CaptureError::TopologyChanged => tr(
-            "The display configuration changed. Start a new capture.",
-            "Конфигурация экранов изменилась. Повторите захват.",
-        ),
-        CaptureError::AccessDenied => tr(
-            "Windows denied screen capture. Return to your ordinary desktop.",
-            "Windows запретила захват экрана. Вернитесь на обычный рабочий стол.",
-        ),
-        _ => tr(
-            "Capture failed. Check your displays and try again.",
-            "Сбой захвата. Проверьте экраны и повторите попытку.",
-        ),
+        | CaptureError::AdvancedColor => tr(key::UNSUPPORTED_DISPLAY_CONFIGURATION_KIRIZEN_NEEDS),
+        CaptureError::TopologyChanged => tr(key::THE_DISPLAY_CONFIGURATION_CHANGED_START),
+        CaptureError::AccessDenied => tr(key::WINDOWS_DENIED_SCREEN_CAPTURE_RETURN),
+        _ => tr(key::CAPTURE_FAILED_CHECK_YOUR_DISPLAYS),
     }
 }
 
-fn copy(image: ImageView<'_>) -> Status {
-    let reason = match clipboard::publish(image) {
-        Ok(()) => return Ok(true),
-        Err(ClipboardError::AfterTransfer { .. }) => {
-            return Err(tr(
-                "Windows received the image but clipboard cleanup failed. Check whether you can paste it.",
-                "Windows получила снимок, но произошла ошибка завершения операции. Проверьте вставку.",
-            ));
+fn choice(id: i32) -> Option<Action> {
+    match id {
+        1 => Some(Action::Copy),
+        2 => Some(Action::Save),
+        3 => Some(Action::Both),
+        _ => None,
+    }
+}
+
+fn choose() -> Result<Option<Action>, &'static str> {
+    let failed = tr(key::COULD_NOT_OPEN_THE_ACTION);
+    let labels = [
+        tr(key::COPY),
+        tr(key::SAVE_PNG),
+        tr(key::COPY_AN_D_SAVE),
+        tr(key::C_ANCEL),
+    ];
+    // SAFETY: the owner is a temporary window of a system class on this thread.
+    // No Rust state is passed to callbacks. AppendMenuW copies each terminated
+    // string. Track synchronously, then release both resources before output.
+    unsafe {
+        let mut p = POINT::default();
+        if GetCursorPos(&mut p) == 0 {
+            return Err(failed);
         }
-        Err(ClipboardError::BeforeTransfer { cause, .. }) => match cause {
-            ClipboardFailure::Unavailable(_) => tr("The clipboard is busy.", "Буфер обмена занят."),
-            ClipboardFailure::SetMarker(_) | ClipboardFailure::SetImage(_) => tr(
-                "Copy failed after clearing the clipboard.",
-                "Не удалось скопировать снимок после очистки буфера обмена.",
-            ),
-            _ => tr(
-                "Could not copy the image.",
-                "Не удалось скопировать снимок.",
-            ),
-        },
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return Err(failed);
+        }
+        for (i, label) in labels.into_iter().enumerate() {
+            let text: Vec<_> = label.encode_utf16().chain([0]).collect();
+            if AppendMenuW(menu, MF_STRING, i + 1, text.as_ptr()) == 0 {
+                DestroyMenu(menu);
+                return Err(failed);
+            }
+        }
+        let owner = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Kirizen"),
+            WS_POPUP,
+            p.x,
+            p.y,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        if owner.is_null() {
+            DestroyMenu(menu);
+            return Err(failed);
+        }
+        SetForegroundWindow(owner);
+        // Zero includes Escape, dismissal or failure. Never infer confirmation.
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_NOANIMATION,
+            p.x,
+            p.y,
+            0,
+            owner,
+            null(),
+        );
+        let released = DestroyMenu(menu);
+        if DestroyWindow(owner) == 0 || released == 0 {
+            return Err(failed);
+        }
+        Ok(choice(id))
+    }
+}
+
+struct Outputs {
+    copy: Option<Result<(), ClipboardError>>,
+    // Ok(false) means unrequested or canceled. Only Ok(true) published a file.
+    save: Status,
+    copy_error_shown: bool,
+}
+
+fn publish(image: ImageView<'_>, action: Action, directory: Option<&Path>) -> Outputs {
+    let copy = matches!(action, Action::Copy | Action::Both).then(|| clipboard::publish(image));
+    let mut copy_error_shown = false;
+    let save = if matches!(action, Action::Save | Action::Both) {
+        // Attempt the requested save regardless of the clipboard outcome.
+        save(image, directory)
+    } else if let Some(Err(e @ ClipboardError::BeforeTransfer { .. })) = copy {
+        let answer = offer_save(copy_error(e));
+        copy_error_shown = answer != 0;
+        if answer == IDYES {
+            save(image, None)
+        } else {
+            Ok(false)
+        }
+    } else {
+        Ok(false)
     };
-    let question = tr("Save as PNG instead?", "Сохранить в PNG?");
+    Outputs {
+        copy,
+        save,
+        copy_error_shown,
+    }
+}
+
+impl Outputs {
+    fn successes(&self) -> (bool, bool) {
+        (self.copy == Some(Ok(())), self.save == Ok(true))
+    }
+
+    fn report(self) -> bool {
+        let (copied, saved) = self.successes();
+        let copy_failure = self.copy.and_then(Result::err);
+        let mut messages = Vec::new();
+        if let Some(e) = copy_failure
+            && !self.copy_error_shown
+        {
+            messages.push(copy_error(e));
+            if saved {
+                messages.push(tr(key::PNG_SAVED))
+            }
+        }
+        if let Err(e) = self.save {
+            if copied {
+                messages.push(tr(key::IMAGE_COPIED))
+            }
+            messages.push(e);
+        }
+        if !messages.is_empty() {
+            error(&messages.join("\n"))
+        }
+
+        copy_failure.is_none() && self.save.is_ok()
+    }
+}
+
+fn copy_error(failure: ClipboardError) -> &'static str {
+    match failure {
+        ClipboardError::AfterTransfer { .. } => tr(key::WINDOWS_RECEIVED_THE_IMAGE_BUT),
+        ClipboardError::BeforeTransfer { cause, .. } => match cause {
+            ClipboardFailure::Unavailable(_) => tr(key::THE_CLIPBOARD_IS_BUSY),
+            ClipboardFailure::SetMarker(_) | ClipboardFailure::SetImage(_) => {
+                tr(key::COPY_FAILED_AFTER_CLEARING_THE)
+            }
+            _ => tr(key::COULD_NOT_COPY_THE_IMAGE),
+        },
+    }
+}
+
+fn offer_save(reason: &str) -> i32 {
+    let question = tr(key::SAVE_AS_PNG_INSTEAD);
     let text: Vec<u16> = format!("{reason}\n{question}\0").encode_utf16().collect();
     // SAFETY: No owner window. The terminated strings live through the modal call.
-    let answer = unsafe {
+    unsafe {
         MessageBoxW(
             null_mut(),
             text.as_ptr(),
             w!("Kirizen"),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
         )
-    };
-    match answer {
-        IDYES => save(image),
-        0 => Err(reason),
-        _ => Ok(false), // The copy failure has already been shown.
     }
 }
 
-fn save(image: ImageView<'_>) -> Status {
-    // Each iteration requires a fresh explicit confirmation. Never overwrite.
-    while let Some(path) = destination().map_err(|_| {
-        tr(
-            "Could not open or complete the Save dialog.",
-            "Не удалось выбрать файл для сохранения.",
-        )
-    })? {
+fn filename(utc: SYSTEMTIME) -> String {
+    format!(
+        "Kirizen-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}Z.png",
+        utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds
+    )
+}
+
+fn save(image: ImageView<'_>, directory: Option<&Path>) -> Status {
+    let mut automatic = directory.map(|folder| {
+        let mut utc = SYSTEMTIME::default();
+        // SAFETY: writable local SYSTEMTIME. Windows fills it synchronously.
+        unsafe { GetSystemTime(&mut utc) };
+        folder.join(filename(utc))
+    });
+    loop {
+        // Try the configured path only once. The existing no-replace
+        // publisher arbitrates races. Any retry needs a fresh dialog.
+        let was_automatic = automatic.is_some();
+        let path = match automatic.take() {
+            Some(path) => path,
+            None => match destination().map_err(|_| tr(key::COULD_NOT_OPEN_OR_COMPLETE))? {
+                Some(path) => path,
+                None => return Ok(false),
+            },
+        };
         mark("save");
         let result = export::save_png(image, &path);
         match result {
@@ -150,31 +283,19 @@ fn save(image: ImageView<'_>) -> Status {
                 mark("saved");
                 return Ok(true);
             }
-            Err(ExportError::AlreadyExists) => error(tr(
-                "File already exists. Choose a new name.",
-                "Файл уже существует. Выберите другое имя.",
-            )),
+            Err(ExportError::AlreadyExists) => error(tr(key::FILE_ALREADY_EXISTS_CHOOSE_A)),
             Err(ExportError::InvalidPath | ExportError::Create(_) | ExportError::Publish(_)) => {
-                error(tr(
-                    "Choose a new .png file in a writable local folder.",
-                    "Выберите новый файл .png в локальной папке с правом записи.",
-                ))
+                error(tr(key::CHOOSE_A_NEW_PNG_FILE))
             }
             Err(ExportError::Cleanup { .. }) => {
-                return Err(tr(
-                    "Save failed. A temporary image may remain in the selected folder.",
-                    "Сбой сохранения. В выбранной папке мог остаться временный файл снимка.",
-                ));
+                return Err(tr(key::SAVE_FAILED_A_TEMPORARY_IMAGE));
             }
+            _ if was_automatic => error(tr(key::COULD_NOT_SAVE_PNG_CHOOSE)),
             _ => {
-                return Err(tr(
-                    "Could not save PNG. Check available memory and disk space.",
-                    "Не удалось сохранить PNG. Проверьте свободную память и место на диске.",
-                ));
+                return Err(tr(key::COULD_NOT_SAVE_PNG_CHECK));
             }
         }
     }
-    Ok(true)
 }
 
 struct DialogLibrary(HMODULE);
@@ -232,4 +353,61 @@ fn destination() -> Result<Option<PathBuf>, ()> {
     }
     let end = name.iter().position(|&unit| unit == 0).ok_or(())?;
     Ok(Some(OsString::from_wide(&name[..end]).into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_requires_an_explicit_action() {
+        assert_eq!(choice(1), Some(Action::Copy));
+        assert_eq!(choice(2), Some(Action::Save));
+        assert_eq!(choice(3), Some(Action::Both));
+        for id in [-1, 0, 4, 5] {
+            assert_eq!(choice(id), None);
+        }
+    }
+
+    #[test]
+    fn independent_outcomes_and_cancellation() {
+        let failed = Err(ClipboardError::BeforeTransfer {
+            cause: ClipboardFailure::Unavailable(5),
+            cleanup: None,
+        });
+        let uncertain = Err(ClipboardError::AfterTransfer {
+            cleanup: ClipboardFailure::Close(5),
+        });
+        for (copy, save, expected) in [
+            (None, Ok(false), (false, false)),
+            (Some(Ok(())), Ok(true), (true, true)),
+            (Some(Ok(())), Ok(false), (true, false)),
+            (Some(Ok(())), Err("write"), (true, false)),
+            (Some(failed), Ok(true), (false, true)),
+            (Some(uncertain), Ok(true), (false, true)),
+            (Some(uncertain), Err("write"), (false, false)),
+        ] {
+            let results = Outputs {
+                copy,
+                save,
+                copy_error_shown: false,
+            };
+            assert_eq!(results.successes(), expected);
+        }
+    }
+
+    #[test]
+    fn timestamp_is_a_single_utc_basename() {
+        let utc = SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 9,
+            wDay: 3,
+            wHour: 5,
+            wMinute: 7,
+            wSecond: 23,
+            wMilliseconds: 31,
+            ..Default::default()
+        };
+        assert_eq!(filename(utc), "Kirizen-20260903-050723-031Z.png");
+    }
 }

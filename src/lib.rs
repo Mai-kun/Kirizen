@@ -22,3 +22,14 @@ pub mod image;
 
 #[cfg(windows)]
 pub mod windows;
+
+#[cfg(windows)]
+pub mod config;
+#[cfg(windows)]
+pub mod integration;
+#[cfg(windows)]
+pub mod locale;
+#[cfg(windows)]
+pub mod theme;
+#[cfg(windows)]
+pub mod tray;

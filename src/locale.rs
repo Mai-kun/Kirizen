@@ -1,0 +1,176 @@
+//! Embedded English and Russian catalog for every Windows entry point.
+
+use windows_sys::{
+    Win32::{
+        Globalization::GetUserDefaultUILanguage,
+        UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
+    },
+    core::w,
+};
+
+use crate::config::Language;
+use std::sync::atomic::{AtomicBool, Ordering};
+static RUSSIAN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_language(language: Language) {
+    // SAFETY: no arguments or native resources. Other locales fall back to English.
+    let russian = match language {
+        Language::System => unsafe { GetUserDefaultUILanguage() & 0x03ff == 0x19 },
+        Language::English => false,
+        Language::Russian => true,
+    };
+    RUSSIAN.store(russian, Ordering::Relaxed);
+}
+
+pub type Message = (&'static str, &'static str);
+#[inline]
+pub fn tr((en, ru): Message) -> &'static str {
+    if RUSSIAN.load(Ordering::Relaxed) && !ru.is_empty() {
+        ru
+    } else {
+        en
+    }
+}
+
+pub fn error(message: &str) {
+    let text: Vec<_> = message.encode_utf16().chain([0]).collect();
+    // SAFETY: synchronous call, no owner, both strings remain NUL-terminated
+    // and live throughout the dialog. Messages contain no captured content.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            w!("Kirizen"),
+            MB_ICONERROR,
+        )
+    };
+}
+
+// Constants allow the linker to omit messages unrelated to each executable.
+macro_rules! catalog {
+    ($($name:ident => ($en:literal, $ru:literal)),+ $(,)?) => {
+        pub mod key {
+            $(pub const $name:super::Message=($en,$ru);)+
+        }
+        #[test]
+        fn translations_are_complete() {
+            for (en,ru) in [$(key::$name,)+] {
+                assert!(!en.trim().is_empty() && ru.chars().any(|c| ('А'..='я').contains(&c)));
+                assert!(!en.contains('\0') && !ru.contains('\0'));
+            }
+        }
+    }
+}
+
+catalog! {
+    CANNOT_START_A_CAPTURE_SESSION => ("Cannot start a capture session. Check whether Kirizen is already running.","Не удалось начать захват. Проверьте, не запущен ли уже Kirizen."),
+    CANNOT_READ_PHYSICAL_DISPLAY_COORDINATES => ("Cannot determine screen coordinates. Check your display settings.","Не удалось определить координаты экрана. Проверьте параметры дисплеев."),
+    CANNOT_READ_SETTINGS_OPEN_KIRIZEN => ("Cannot read settings. Run kirizen-settings.exe to check them.","Не удалось прочитать настройки. Для проверки запустите kirizen-settings.exe."),
+    COULD_NOT_CROP_THE_IMAGE => ("Could not crop the image. Try a smaller selection.","Не удалось вырезать область. Выберите область поменьше."),
+    COULD_NOT_COMPLETE_THE_SELECTION => ("Could not complete the selection. Try capturing again.","Не удалось завершить выделение. Повторите захват."),
+    UNSUPPORTED_DISPLAY_CONFIGURATION_KIRIZEN_NEEDS => ("Unsupported display configuration. Kirizen needs a contiguous SDR desktop.","Конфигурация экранов не поддерживается. Нужен единый рабочий стол SDR без разрывов."),
+    THE_DISPLAY_CONFIGURATION_CHANGED_START => ("The display configuration changed. Start a new capture.","Конфигурация экранов изменилась. Повторите захват."),
+    WINDOWS_DENIED_SCREEN_CAPTURE_RETURN => ("Windows denied screen capture. Return to your ordinary desktop.","Windows запретила захват экрана. Вернитесь на обычный рабочий стол."),
+    CAPTURE_FAILED_CHECK_YOUR_DISPLAYS => ("Capture failed. Check your display settings and try again.","Не удалось сделать снимок. Проверьте параметры экранов и повторите попытку."),
+    COULD_NOT_OPEN_THE_ACTION => ("Could not open the action menu.","Не удалось открыть меню действий."),
+    COPY => ("&Copy","&Копировать"),
+    SAVE_PNG => ("&Save PNG","&Сохранить PNG"),
+    COPY_AN_D_SAVE => ("Copy and sa&ve","Копировать и со&хранить"),
+    C_ANCEL => ("C&ancel","&Отмена"),
+    PNG_SAVED => ("PNG saved.","Файл PNG сохранён."),
+    IMAGE_COPIED => ("Image copied.","Изображение скопировано."),
+    WINDOWS_RECEIVED_THE_IMAGE_BUT => ("Windows received the image, but an error occurred afterward. Try pasting it.","Снимок передан в буфер обмена, но при завершении операции возникла ошибка. Попробуйте вставить снимок."),
+    THE_CLIPBOARD_IS_BUSY => ("The clipboard is busy.","Буфер обмена занят."),
+    COPY_FAILED_AFTER_CLEARING_THE => ("The clipboard was cleared, but the image could not be copied.","Буфер обмена очищен, но скопировать снимок не удалось."),
+    COULD_NOT_COPY_THE_IMAGE => ("Could not copy the image.","Не удалось скопировать снимок."),
+    SAVE_AS_PNG_INSTEAD => ("Save as PNG instead?","Сохранить снимок в формате PNG?"),
+    COULD_NOT_OPEN_OR_COMPLETE => ("Could not open or complete the Save dialog.","Не удалось выбрать файл для сохранения."),
+    FILE_ALREADY_EXISTS_CHOOSE_A => ("File already exists. Choose a new name.","Файл уже существует. Выберите другое имя."),
+    CHOOSE_A_NEW_PNG_FILE => ("Choose a new .png filename in a local folder you can write to.","Укажите новое имя файла .png в локальной папке, доступной для записи."),
+    SAVE_FAILED_A_TEMPORARY_IMAGE => ("Save failed. A temporary image may remain in the selected folder.","Сбой сохранения. В выбранной папке мог остаться временный файл снимка."),
+    COULD_NOT_SAVE_PNG_CHOOSE => ("Could not save PNG. Choose another local destination or cancel.","Не удалось сохранить PNG. Выберите другую локальную папку или отмените сохранение."),
+    COULD_NOT_SAVE_PNG_CHECK => ("Could not save PNG. Check available memory and disk space.","Не удалось сохранить PNG. Проверьте свободную память и место на диске."),
+    COPY_LABEL => ("Copy","Копировать"),
+    SAVE => ("Save","Сохранить"),
+    COPY_SAVE => ("Copy + save","Копировать + PNG"),
+    CHOOSE_ACTION => ("Actions","Действия"),
+    CTRL_C_COPY_CTRL_S => ("Ctrl+C  Copy    Ctrl+S  Save PNG    Esc  Cancel","Ctrl+C  Копировать    Ctrl+S  Сохранить    Esc  Отмена"),
+    DRAG_TO_SELECT_A_REGION => ("Drag to select a region","Выделите область мышью"),
+    ARROWS_MOVE => ("    ·    Arrow keys to move","    ·    Сдвиг стрелками"),
+    COPIED_AND_SAVED_AS_PNG => ("Copied and saved as PNG","Скопировано и сохранено в PNG"),
+    IMAGE_COPIED_LABEL => ("Image copied","Снимок скопирован"),
+    PNG_SAVED_LABEL => ("PNG saved","Файл PNG сохранён"),
+    KEEP_KIRIZEN_LISTENER_EXE_BESIDE => ("Keep kirizen-listener.exe and kirizen-settings.exe in the same trusted folder.","Поместите kirizen-listener.exe и kirizen-settings.exe в одну доверенную папку."),
+    CANNOT_CONTACT_THIS_INSTALLATION_S => ("Cannot reach the hotkey listener. Check for another copy of Kirizen.","Нет связи с kirizen-listener.exe. Проверьте, не запущена ли другая копия Kirizen."),
+    SHORTCUT_UNAVAILABLE_CHOOSE_A_DIFFERENT => ("Shortcut unavailable. Choose a different combination.","Сочетание занято. Выберите другое."),
+    CHECK_THE_SHORTCUT_COLOR_AND => ("Check the shortcut, color and local save folder.","Проверьте сочетание клавиш, цвет и локальную папку."),
+    CANNOT_SAVE_REOPEN_SETTINGS_AND => ("Cannot save. Reopen Settings and check write access.","Не удалось сохранить. Откройте настройки заново и проверьте доступ на запись."),
+    SOME_CHANGES_MAY_REMAIN_REOPEN => ("Some changes may have taken effect. Reopen Settings to check startup and hotkeys.","Некоторые изменения могли сохраниться. Откройте настройки заново и проверьте автозапуск и горячие клавиши."),
+    CANNOT_ACCESS_WINDOWS_STARTUP_CHECK => ("Cannot access Windows startup. Check your account permissions.","Нет доступа к автозапуску Windows. Проверьте права учётной записи."),
+    THE_KIRIZEN_STARTUP_ENTRY_CHANGED => ("The Kirizen startup entry changed or belongs to another installation. Check it before trying again.","Запись автозапуска Kirizen изменилась или принадлежит другой установке. Проверьте её перед повторной попыткой."),
+    USE_A_SHORTER_ABSOLUTE_PATH => ("Use a shorter full path to kirizen-listener.exe.","Сократите полный путь к kirizen-listener.exe."),
+    LISTENING => ("Hotkeys active","Горячие клавиши включены"),
+    KIRIZEN_LISTENING => ("Kirizen · Hotkeys active","Kirizen · Горячие клавиши включены"),
+    CAPTURE_REGION => ("&Capture region","&Выделить область"),
+    SETTINGS => ("&Settings…","&Настройки…"),
+    E_XIT_TCTRL_ALT_F9 => ("E&xit\tCtrl+Alt+F9","Вы&ход\tCtrl+Alt+F9"),
+    THE_TRAY_ICON_IS_UNAVAILABLE => ("The tray icon is unavailable. Shortcuts still work. Press Ctrl+Alt+F9 to quit.","Значок недоступен. Сочетания клавиш работают. Для выхода нажмите Ctrl+Alt+F9."),
+    COULD_NOT_OPEN_SETTINGS_KEEP => ("Cannot open settings. Keep kirizen-settings.exe and kirizen-listener.exe in the same folder.","Не удалось открыть настройки. Поместите kirizen-settings.exe и kirizen-listener.exe в одну папку."),
+    COULD_NOT_START_CAPTURE_PLACE => ("Could not start capture. Place kirizen.exe next to kirizen-listener.exe and try again.","Не удалось запустить захват. Поместите kirizen.exe рядом с kirizen-listener.exe и повторите попытку."),
+    CANNOT_READ_KIRIZEN_SETTINGS_OPEN => ("Cannot read Kirizen settings. Open kirizen-settings.exe to review them.","Не удалось прочитать настройки Kirizen. Проверьте их в kirizen-settings.exe."),
+    THE_CAPTURE_SHORTCUT_OR_CTRL => ("The capture shortcut or Ctrl+Alt+F9 is in use. Check for another listener or change the shortcut in Settings.","Сочетание для захвата или Ctrl+Alt+F9 уже занято. Проверьте, не запущена ли другая копия Kirizen, или измените сочетание в настройках."),
+    CANNOT_START_THE_LISTENER => ("Cannot start the hotkey listener.","Не удалось включить фоновый режим."),
+    HOTKEY_HANDLING_STOPPED_RESTART_KIRIZEN => ("Hotkey handling stopped. Restart kirizen-listener.exe.","Обработка горячих клавиш остановлена. Перезапустите kirizen-listener.exe."),
+    GENERAL => ("General","Общие"),
+    CAPTURE => ("Capture","Захват"),
+    HOTKEYS => ("Hotkeys","Горячие клавиши"),
+    APPEARANCE => ("Appearance","Оформление"),
+    PRIVACY => ("Privacy","Приватность"),
+    ABOUT => ("About","О программе"),
+    LANGUAGE => ("Language","Язык"),
+    SYSTEM => ("System","Системный"),
+    KEEP_THE_HOTKEY_LISTENER_RUNNING => ("Keep hotkeys active in the background","Включить горячие клавиши в фоновом режиме"),
+    SHOW_A_TRAY_ICON_WHILE => ("Show a tray icon in background mode","Показывать значок в трее в фоновом режиме"),
+    START_THE_LISTENER_WHEN_I => ("Start in background mode when I sign in","Включать фоновый режим при входе в Windows"),
+    APPLY_STARTS_OR_STOPS_THE => ("Select Apply to start or stop background mode now. Set startup separately. Run kirizen.exe for a single capture.","Нажмите «Применить», чтобы включить или выключить фоновый режим. Автозапуск настраивается отдельно. Для одного снимка запустите kirizen.exe."),
+    LISTENER_ACTIVE => ("Background mode on","Фоновый режим включён"),
+    LISTENER_STOPPED => ("Background mode off","Фоновый режим выключен"),
+    ENTER_AFTER_SELECTION => ("Action on Enter","Действие по клавише Enter"),
+    SAVE_PNG_LABEL => ("Save PNG","Сохранить PNG"),
+    COPY_AND_SAVE => ("Copy and save","Копировать и сохранить"),
+    ASK_EVERY_TIME => ("Ask every time","Всегда спрашивать"),
+    LOCAL_PNG_FOLDER => ("Local PNG folder","Локальная папка для PNG"),
+    LEAVE_BLANK_TO_CHOOSE_A => ("Leave blank to choose a file each time. Enter a full folder path to save with a timestamped name.","Оставьте поле пустым для выбора файла или укажите полный путь к папке для сохранения с датой и временем в имени."),
+    SHOW_SHORTCUT_HINTS_DURING_SELECTION => ("Show shortcut hints during selection","Показывать подсказки при выделении"),
+    NOTIFY_ME_AFTER_COPYING_OR => ("Notify me after copying or saving","Уведомлять о копировании или сохранении"),
+    CAPTURE_SHORTCUT => ("Capture shortcut","Сочетание для захвата"),
+    THE_LISTENER_MUST_BE_RUNNING => ("Enable background mode in General to use this shortcut. Ctrl+Alt+F9 turns it off. Windows handles Print Screen and Win+Shift+S.","Включите фоновый режим в разделе «Общие». Ctrl+Alt+F9 выключает его. Print Screen и Win+Shift+S обрабатывает Windows."),
+    DURING_SELECTION => ("During selection","Во время выделения"),
+    CTRL_C_COPIES_CTRL_S => ("Ctrl+C copies. Ctrl+S saves PNG. Arrow keys move the region by one pixel. Esc cancels.","Ctrl+C копирует. Ctrl+S сохраняет PNG. Стрелки перемещают область на один пиксель. Esc отменяет захват."),
+    SYSTEM_LABEL => ("System","Системная"),
+    THEME => ("Theme","Тема"),
+    LIGHT => ("Light","Светлая"),
+    DARK => ("Dark","Тёмная"),
+    ACCENT_COLOR_RRGGBB => ("Accent color  ·  #RRGGBB","Цвет акцента  ·  #RRGGBB"),
+    ANIMATE_SETTINGS_NAVIGATION => ("Animate settings navigation","Анимация переходов в настройках"),
+    PLAY_A_SYSTEM_SOUND_AFTER => ("Play a system sound after copying or saving","Звуковой сигнал после копирования или сохранения"),
+    ANIMATIONS_RESPECT_REDUCED_MOTION_IN => ("Animations also need to be enabled in Windows. Your next capture will use the new appearance.","Анимация работает, если она включена и в Windows. Новое оформление появится при следующем захвате."),
+    YOUR_IMAGES_STAY_LOCAL => ("Local processing","Локальная обработка"),
+    KIRIZEN_FREEZES_ALL_VISIBLE_DISPLAYS => ("Kirizen freezes all visible displays and processes images on this device. Only the selection you confirm is copied or saved. No capture history, telemetry or automatic uploads.","Kirizen делает снимок всех экранов на этом устройстве. Копируется или сохраняется только выбранная область. Нет истории снимков, телеметрии и автоматической отправки."),
+    CLIPBOARD_ACCESS => ("Clipboard access","Доступ к буферу обмена"),
+    KIRIZEN_ASKS_WINDOWS_TO_EXCLUDE => ("Kirizen asks Windows to exclude images from clipboard history and device sync. Other apps can still read the clipboard. Avoid saving private images in synced folders.","Kirizen просит Windows не добавлять снимки в журнал буфера обмена и не синхронизировать их. Другие приложения могут читать буфер. Не храните личные снимки в синхронизируемых папках."),
+    A_LOCAL_SCREENSHOT_UTILITY_FOR => ("A local screenshot utility for Windows 11. Select a region of the visible SDR desktop to copy or save it as a lossless PNG.","Приложение для снимков экрана в Windows 11. Выделите область рабочего стола в режиме SDR, чтобы скопировать её или сохранить в PNG без потерь."),
+    APPLY => ("Apply","Применить"),
+    CLOSE => ("Close","Закрыть"),
+    CHOOSE_A_VALUE_FOR_EACH => ("Choose a value for each setting.","Выберите значение для каждого параметра."),
+    USE_TWO_MODIFIERS_WITH_LETTERS => ("Use at least two modifiers with letters or digits. Alt+F4 and Ctrl+Alt+F9 are reserved.","Для букв и цифр нужны как минимум две клавиши-модификатора. Alt+F4 и Ctrl+Alt+F9 зарезервированы."),
+    ENTER_A_FULL_LOCAL_FOLDER => ("Enter a full local folder path or leave the field blank.","Укажите полный путь к локальной папке или оставьте поле пустым."),
+    ENTER_SIX_HEXADECIMAL_DIGITS_FOR => ("Enter six hexadecimal digits, for example #14796C.","Введите шесть шестнадцатеричных цифр, например #14796C."),
+    ALLOW_WINDOWS_TO_START_THE => ("Start Kirizen in background mode each time you sign in to Windows?","Запускать Kirizen в фоновом режиме при каждом входе в Windows?"),
+    REMOVE_THE_KIRIZEN_LISTENER_FROM => ("Remove Kirizen from Windows startup?","Убрать Kirizen из автозапуска Windows?"),
+    SAVED => ("Saved","Сохранено"),
+    KIRIZEN_SETTINGS => ("Kirizen  ·  Settings","Kirizen  ·  Настройки"),
+    SETTINGS_ARE_DAMAGED_KEEP_A => ("Settings are damaged. Keep a backup and restore defaults?","Настройки повреждены. Сохранить резервную копию и восстановить значения по умолчанию?"),
+    CANNOT_READ_SETTINGS_CHECK_THE => ("Cannot read settings. Check the file version and access permissions.","Не удалось прочитать настройки. Проверьте версию файла и права доступа."),
+    CANNOT_OPEN_SETTINGS_CHECK_THE => ("Cannot open settings. Check the configuration file and try again.","Не удалось открыть настройки. Проверьте файл настроек и повторите попытку."),
+}

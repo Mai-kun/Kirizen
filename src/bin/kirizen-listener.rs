@@ -1,55 +1,178 @@
-//! Temporary hotkeys and a single worker process. No image or output code.
+//! One process-local hotkey queue, a settings endpoint and at most one worker.
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[path = "../ui.rs"]
-mod ui;
-
+use kirizen::locale::key;
+use kirizen::{
+    config::{self, Hotkey, Language, Settings},
+    locale::{error, set_language, tr},
+    tray::{Command as Action, Tray},
+};
 use std::{
+    cell::{Cell, RefCell},
     env, io,
     os::windows::{fs::MetadataExt, io::AsRawHandle},
     path::Path,
     process::{Child, Command, ExitCode},
     ptr::{null, null_mut},
 };
-use ui::{error, tr};
 use windows_sys::{
     Win32::{
-        Foundation::{WAIT_FAILED, WAIT_OBJECT_0},
+        Foundation::{HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM},
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+        System::LibraryLoader::GetModuleHandleW,
         System::Threading::{INFINITE, WaitForInputIdle, WaitForSingleObject},
         UI::{
             Input::KeyboardAndMouse::{
-                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F8, VK_F9,
+                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
             },
-            WindowsAndMessaging::{
-                AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, MSG,
-                MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_REMOVE,
-                PeekMessageW, PostMessageW, QS_ALLINPUT, WM_CLOSE, WM_HOTKEY, WM_QUIT,
-            },
+            WindowsAndMessaging::*,
         },
     },
     core::w,
 };
 
-const MODS: u32 = MOD_CONTROL | MOD_ALT;
+const QUIT: Hotkey = Hotkey {
+    modifiers: MOD_CONTROL | MOD_ALT,
+    key: VK_F9 as u32,
+};
+const QUIT_ID: i32 = 3;
+const RELOAD: u32 = WM_APP + 20;
+const STOP: u32 = WM_APP + 21;
 
-fn bind(key: u16, register: bool) -> bool {
-    // SAFETY: queue and registration IDs belong to the calling thread.
-    unsafe {
-        if register {
-            RegisterHotKey(null_mut(), key.into(), MODS | MOD_NOREPEAT, key.into()) != 0
-        } else {
-            UnregisterHotKey(null_mut(), key.into()) != 0
+fn bind(id: i32, key: Hotkey) -> bool {
+    // SAFETY: calling thread's queue, private IDs. Never register for another process.
+    unsafe { RegisterHotKey(null_mut(), id, key.modifiers | MOD_NOREPEAT, key.key) != 0 }
+}
+
+fn unbind(id: i32) -> bool {
+    // SAFETY: unregister only an ID established on the calling thread.
+    unsafe { UnregisterHotKey(null_mut(), id) != 0 }
+}
+
+fn matches_key(msg: &MSG, id: i32, key: Hotkey) -> bool {
+    msg.message == WM_HOTKEY
+        && msg.hwnd.is_null()
+        && msg.wParam == id as usize
+        && msg.lParam == (((key.key as isize) << 16) | key.modifiers as isize)
+}
+
+struct Runtime {
+    id: i32,
+    capture: Hotkey,
+    tray: Option<Tray>,
+}
+
+impl Runtime {
+    fn configure_tray(&mut self, hwnd: HWND, enabled: bool) {
+        if !enabled {
+            self.tray = None;
+            return;
         }
+        let tray = self.tray.get_or_insert_with(|| Tray::new(hwnd));
+        if !tray.update(true, &self.capture.to_string()) {
+            // Explorer may be starting up. Keep listening for TaskbarCreated.
+            TRAY_WARNING.set(true);
+            wake(hwnd);
+        }
+    }
+
+    fn reload(&mut self, hwnd: HWND) -> LRESULT {
+        let Ok(next) = config::load() else {
+            return 3;
+        };
+        if next.hotkey != self.capture {
+            // Alternate IDs so a failed registration cannot lose the previous
+            // binding. Stale queued messages must match both ID and chord.
+            let candidate = 3 - self.id;
+            if !bind(candidate, next.hotkey) {
+                return 2;
+            }
+            if !unbind(self.id) {
+                unbind(candidate);
+                return 3;
+            }
+            self.id = candidate;
+            self.capture = next.hotkey;
+        }
+        set_language(next.language);
+        self.configure_tray(hwnd, next.tray);
+        1
     }
 }
 
-fn matches_key(msg: &MSG, key: u16) -> bool {
-    msg.message == WM_HOTKEY
-        && msg.hwnd.is_null()
-        && msg.wParam == usize::from(key)
-        && msg.lParam == (((key as isize) << 16) | MODS as isize)
+thread_local! {
+    static LIVE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
+    static PENDING: Cell<Option<Action>> = const { Cell::new(None) };
+    static STOPPING: Cell<bool> = const { Cell::new(false) };
+    static TRAY_WARNING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn wake(hwnd: HWND) {
+    // SAFETY: no parameters or pointers transferred. Wake the outer wait even
+    // when the command arrived via a synchronous, nested send.
+    unsafe { PostMessageW(hwnd, WM_NULL, 0, 0) };
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == STOP || msg == WM_CLOSE {
+        STOPPING.set(true);
+        wake(hwnd);
+        return 1;
+    }
+    if msg >= WM_APP {
+        // Never accept a path, executable or pointer from a message. The
+        // state is owned by this thread. Reject reentry during shell calls.
+        return LIVE.with(|state| {
+            let Ok(mut slot) = state.try_borrow_mut() else {
+                return 3;
+            };
+            let Some(live) = slot.as_mut() else { return 3 };
+            if msg == RELOAD {
+                return live.reload(hwnd);
+            }
+            if let Some(tray) = &mut live.tray
+                && let Some(action) = tray.event(msg, wp, lp)
+            {
+                PENDING.set(Some(action));
+                wake(hwnd);
+            }
+            0
+        });
+    }
+    // SAFETY: OS callback, unmodified arguments, no retained references.
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+fn endpoint() -> HWND {
+    // SAFETY: static class, entrypoint and null-terminated name. A hidden
+    // top-level window receives Explorer broadcasts. Only this thread uses
+    // and destroys it. The private class expires with the process.
+    unsafe {
+        let class = WNDCLASSW {
+            hInstance: GetModuleHandleW(null()),
+            lpszClassName: w!("KirizenListener"),
+            lpfnWndProc: Some(procedure),
+            ..Default::default()
+        };
+        if class.hInstance.is_null() || RegisterClassW(&class) == 0 {
+            return null_mut();
+        }
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class.lpszClassName,
+            w!("Kirizen"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            class.hInstance,
+            null(),
+        )
+    }
 }
 
 fn spawn(path: &Path) -> io::Result<Child> {
@@ -68,6 +191,58 @@ fn spawn(path: &Path) -> io::Result<Child> {
 fn listen(worker: &mut Option<Child>) -> io::Result<()> {
     let path = env::current_exe()?.with_file_name("kirizen.exe");
     loop {
+        if STOPPING.get() {
+            return Ok(());
+        }
+        if TRAY_WARNING.replace(false) {
+            error(tr(key::THE_TRAY_ICON_IS_UNAVAILABLE));
+            continue;
+        }
+        match PENDING.take() {
+            Some(Action::Exit) => return Ok(()),
+            Some(Action::Settings) => {
+                match spawn(&path.with_file_name("kirizen-settings.exe")) {
+                    Ok(child) => {
+                        // SAFETY: the foreground grant targets the new child only.
+                        unsafe { AllowSetForegroundWindow(child.id()) };
+                        // Independent, single-instance UI may outlive this listener.
+                        drop(child);
+                    }
+                    Err(_) => error(tr(key::COULD_NOT_OPEN_SETTINGS_KEEP)),
+                }
+                continue;
+            }
+            Some(Action::Capture) => {
+                if let Some(child) = worker.as_mut() {
+                    // SAFETY: only dismiss a completed output notice in this
+                    // exact child. Never abort a selection, menu or save.
+                    unsafe {
+                        let notice = FindWindowW(w!("KirizenNotice"), null());
+                        let mut pid = 0;
+                        if notice.is_null()
+                            || GetWindowThreadProcessId(notice, &mut pid) == 0
+                            || pid != child.id()
+                            || PostMessageW(notice, WM_APP + 42, 0, 0) == 0
+                            || WaitForSingleObject(child.as_raw_handle(), 250) != WAIT_OBJECT_0
+                        {
+                            continue;
+                        }
+                    }
+                    child.wait()?;
+                    *worker = None;
+                }
+                match spawn(&path) {
+                    Ok(child) => {
+                        // SAFETY: Windows can deny the grant. The worker checks focus.
+                        unsafe { AllowSetForegroundWindow(child.id()) };
+                        *worker = Some(child);
+                    }
+                    Err(_) => error(tr(key::COULD_NOT_START_CAPTURE_PLACE)),
+                }
+                continue;
+            }
+            _ => {}
+        }
         let handle = worker.as_ref().map_or(null_mut(), Child::as_raw_handle);
         let count = u32::from(worker.is_some());
         // SAFETY: this thread alone owns the optional worker handle. Block
@@ -93,23 +268,17 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
         if unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } == 0 {
             continue;
         }
-        if msg.message == WM_QUIT || matches_key(&msg, VK_F9) {
+        if msg.message == WM_QUIT || matches_key(&msg, QUIT_ID, QUIT) {
             return Ok(());
         }
-        if worker.is_some() || !matches_key(&msg, VK_F8) {
-            continue;
-        }
-        match spawn(&path) {
-            Ok(child) => {
-                // SAFETY: grant only to the new child. Windows can deny the
-                // request. The overlay checks actual foreground activation.
-                unsafe { AllowSetForegroundWindow(child.id()) };
-                *worker = Some(child);
-            }
-            Err(_) => error(tr(
-                "Could not start capture. Place kirizen.exe next to kirizen-listener.exe and try again.",
-                "Не удалось запустить захват. Поместите kirizen.exe рядом с kirizen-listener.exe и повторите попытку.",
-            )),
+        if LIVE.with_borrow(|slot| {
+            slot.as_ref()
+                .is_some_and(|live| matches_key(&msg, live.id, live.capture))
+        }) {
+            PENDING.set(Some(Action::Capture));
+        } else if !msg.hwnd.is_null() {
+            // SAFETY: original window message dequeued on this thread.
+            unsafe { DispatchMessageW(&msg) };
         }
     }
 }
@@ -133,30 +302,53 @@ fn cancel_selection(child: &Child) {
 }
 
 fn main() -> ExitCode {
+    let Ok(Settings {
+        language,
+        hotkey,
+        tray,
+        ..
+    }) = config::load()
+    else {
+        set_language(Language::System);
+        error(tr(key::CANNOT_READ_KIRIZEN_SETTINGS_OPEN));
+        return ExitCode::FAILURE;
+    };
+    set_language(language);
     // SAFETY: initialize this thread's message queue before registration.
     unsafe { PeekMessageW(&mut MSG::default(), null_mut(), 0, 0, PM_NOREMOVE) };
-    let first = bind(VK_F8, true);
-    if !first || !bind(VK_F9, true) {
+    let first = bind(QUIT_ID, QUIT);
+    if !first || !bind(1, hotkey) {
         if first {
-            bind(VK_F8, false);
+            unbind(QUIT_ID);
         }
-        error(tr(
-            "Ctrl+Alt+F8 or Ctrl+Alt+F9 is unavailable. Check for another listener or conflicting shortcut.",
-            "Ctrl+Alt+F8 или Ctrl+Alt+F9 недоступны. Проверьте, не заняты ли сочетания клавиш другой программой или копией Kirizen.",
-        ));
+        error(tr(key::THE_CAPTURE_SHORTCUT_OR_CTRL));
         return ExitCode::FAILURE;
     }
+    let hwnd = endpoint();
+    if hwnd.is_null() {
+        unbind(1);
+        unbind(QUIT_ID);
+        error(tr(key::CANNOT_START_THE_LISTENER));
+        return ExitCode::FAILURE;
+    }
+    let mut live = Runtime {
+        id: 1,
+        capture: hotkey,
+        tray: None,
+    };
+    live.configure_tray(hwnd, tray);
+    LIVE.set(Some(live));
     let mut worker = None;
     let result = listen(&mut worker);
-    let unbound = bind(VK_F9, false) & bind(VK_F8, false);
+    let capture_unbound = LIVE.take().is_some_and(|live| unbind(live.id));
+    let unbound = unbind(QUIT_ID) && capture_unbound;
+    // SAFETY: tray and callbacks' state are gone. Destroy on the owner thread.
+    unsafe { DestroyWindow(hwnd) };
     if let Some(child) = worker {
         cancel_selection(&child);
     }
     if result.is_err() || !unbound {
-        error(tr(
-            "Hotkey handling stopped. Restart kirizen-listener.exe.",
-            "Обработка горячих клавиш остановлена. Перезапустите kirizen-listener.exe.",
-        ));
+        error(tr(key::HOTKEY_HANDLING_STOPPED_RESTART_KIRIZEN));
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
@@ -168,18 +360,20 @@ mod tests {
 
     #[test]
     fn reject_other_commands_and_mismatched_chords() {
+        let key = Settings::default().hotkey;
         let mut msg = MSG {
             message: WM_HOTKEY,
-            wParam: usize::from(VK_F8),
-            lParam: ((VK_F8 as isize) << 16) | MODS as isize,
+            wParam: 1,
+            lParam: ((key.key as isize) << 16) | key.modifiers as isize,
             ..MSG::default()
         };
-        assert!(matches_key(&msg, VK_F8));
-        assert!(!matches_key(&msg, VK_F9));
+        assert!(matches_key(&msg, 1, key));
+        assert!(!matches_key(&msg, 2, key));
+        assert!(!matches_key(&msg, 1, QUIT));
         msg.lParam ^= MOD_ALT as isize;
-        assert!(!matches_key(&msg, VK_F8));
+        assert!(!matches_key(&msg, 1, key));
         msg.lParam ^= MOD_ALT as isize;
         msg.message = WM_CLOSE;
-        assert!(!matches_key(&msg, VK_F8));
+        assert!(!matches_key(&msg, 1, key));
     }
 }
