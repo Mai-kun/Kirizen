@@ -102,6 +102,7 @@ impl Runtime {
 }
 
 thread_local! {
+    static REGION: Cell<(isize,usize)> = const { Cell::new((0,0)) };
     static LIVE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
     static PENDING: Cell<Option<Action>> = const { Cell::new(None) };
     static STOPPING: Cell<bool> = const { Cell::new(false) };
@@ -115,6 +116,16 @@ fn wake(hwnd: HWND) {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_APP + 50 {
+        // Four 15-bit coordinates and a topology fingerprint, no pointers.
+        // Reply only on explicit reuse. The worker must revalidate all bounds.
+        if wp != 0 {
+            REGION.set((lp, wp));
+            return 0;
+        }
+        let (source, rect) = REGION.get();
+        return if source == lp { rect as isize } else { 0 };
+    }
     if msg == STOP || msg == WM_CLOSE {
         STOPPING.set(true);
         wake(hwnd);
@@ -188,6 +199,27 @@ fn spawn(path: &Path) -> io::Result<Child> {
     Command::new(path).spawn()
 }
 
+// An editor is a visible independent document. Its process retains no
+// capture guard and is allowed to outlive the listener.
+fn editing(child: &Child) -> bool {
+    let mut window = null_mut();
+    // SAFETY: bounded enumeration by static class and child PID. No application
+    // pointers or messages cross this boundary. A closed window is a miss.
+    unsafe {
+        for _ in 0..256 {
+            window = FindWindowExW(null_mut(), window, w!("KirizenEditor"), null());
+            if window.is_null() {
+                break;
+            }
+            let mut pid = 0;
+            if GetWindowThreadProcessId(window, &mut pid) != 0 && pid == child.id() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn listen(worker: &mut Option<Child>) -> io::Result<()> {
     let path = env::current_exe()?.with_file_name("kirizen.exe");
     loop {
@@ -213,6 +245,9 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                 continue;
             }
             Some(Action::Capture) => {
+                if worker.as_ref().is_some_and(editing) {
+                    *worker = None;
+                }
                 if let Some(child) = worker.as_mut() {
                     // SAFETY: only dismiss a completed output notice in this
                     // exact child. Never abort a selection, menu or save.
@@ -289,14 +324,17 @@ fn cancel_selection(child: &Child) {
     // verified overlay. Never kill a worker or close a pending save dialog.
     unsafe {
         WaitForInputIdle(child.as_raw_handle(), 1500);
-        let hwnd = FindWindowW(w!("KirizenOverlay"), null());
-        let mut pid = 0;
-        if !hwnd.is_null()
-            && GetWindowThreadProcessId(hwnd, &mut pid) != 0
-            && pid == child.id()
-            && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
-        {
-            WaitForSingleObject(child.as_raw_handle(), 1500);
+        for class in [w!("KirizenDelay"), w!("KirizenOverlay")] {
+            let hwnd = FindWindowW(class, null());
+            let mut pid = 0;
+            if !hwnd.is_null()
+                && GetWindowThreadProcessId(hwnd, &mut pid) != 0
+                && pid == child.id()
+                && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
+            {
+                WaitForSingleObject(child.as_raw_handle(), 1500);
+                break;
+            }
         }
     }
 }

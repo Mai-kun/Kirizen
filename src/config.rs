@@ -24,6 +24,7 @@ pub enum Action {
     Save,
     Both,
     Ask,
+    Edit,
 }
 
 /// Persist only the user chord. MOD_NOREPEAT is a registration flag.
@@ -71,6 +72,7 @@ pub struct Settings {
     /// 0xRRGGBB, independent of any native drawing API's channel order.
     pub accent: u32,
     pub action: Action,
+    pub delay: u8,
     pub hotkey: Hotkey,
     pub resident: bool,
     pub tray: bool,
@@ -88,6 +90,7 @@ impl Default for Settings {
             theme: Theme::System,
             accent: 0x14796c,
             action: Action::Copy,
+            delay: 0,
             hotkey: Hotkey {
                 modifiers: 3,
                 key: 0x77,
@@ -130,7 +133,7 @@ const LIMIT: usize = 32 * 1024;
 
 impl Settings {
     fn validate(&self) -> Result<(), ConfigError> {
-        if !self.hotkey.valid() || self.accent > 0xffffff {
+        if !matches!(self.delay, 0 | 3 | 5 | 10) || !self.hotkey.valid() || self.accent > 0xffffff {
             return Err(Invalid);
         }
         if let Some(path) = &self.directory {
@@ -178,6 +181,9 @@ impl Settings {
         );
         text.make_ascii_lowercase();
         text.push_str(directory);
+        if self.delay != 0 {
+            text.push_str(&format!("\ndelay={}", self.delay));
+        }
         text.push('\n');
         if text.len() > LIMIT {
             return Err(Invalid);
@@ -201,7 +207,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 13 || fields.insert(key, value).is_some() {
+            if fields.len() >= 14 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -237,6 +243,7 @@ impl Settings {
                 "save" => Action::Save,
                 "both" => Action::Both,
                 "ask" => Action::Ask,
+                "edit" => Action::Edit,
                 _ => return Err(Invalid),
             };
             settings.hotkey.modifiers = take("modifiers")?.parse().map_err(|_| Invalid)?;
@@ -249,6 +256,11 @@ impl Settings {
             settings.sound = take("sound")?.parse().map_err(|_| Invalid)?;
             let directory = take("directory")?;
             settings.directory = (!directory.is_empty()).then(|| PathBuf::from(directory));
+        }
+        if version == 1
+            && let Some(delay) = fields.remove("delay")
+        {
+            settings.delay = delay.parse().map_err(|_| Invalid)?;
         }
         if !fields.is_empty() {
             return Err(Invalid);
@@ -486,6 +498,12 @@ mod tests {
                 .unwrap();
         assert_eq!(migrated.language, Language::Russian);
         assert_eq!(migrated.action, Action::Copy);
+        assert_eq!(migrated.delay, 0);
+        migrated.action = Action::Edit;
+        migrated.delay = 5;
+        let stored = migrated.encode().unwrap();
+        assert_eq!(Settings::parse(stored.as_bytes()).unwrap(), migrated);
+        assert!(Settings::parse(stored.replace("delay=5", "delay=1").as_bytes()).is_err());
         migrated.directory = Some(PathBuf::from(r"D:\Снимки\Image=1"));
         let text = migrated.encode().unwrap();
         assert!(text.starts_with("version=1\n"));

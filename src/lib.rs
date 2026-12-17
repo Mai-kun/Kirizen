@@ -19,6 +19,8 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod export;
 pub mod image;
+#[cfg(windows)]
+pub mod input;
 
 #[cfg(windows)]
 pub mod windows;

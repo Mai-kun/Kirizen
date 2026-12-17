@@ -29,8 +29,11 @@ use windows_sys::{
 
 type Status = Result<bool, &'static str>;
 
-pub(crate) fn run(settings: &Settings) -> (bool, bool, bool) {
-    match request(settings) {
+pub(crate) fn run(
+    settings: &Settings,
+    guard: std::os::windows::io::OwnedHandle,
+) -> (bool, bool, bool) {
+    match request(settings, guard) {
         Ok(done) => done,
         Err(message) => {
             error(message);
@@ -39,13 +42,22 @@ pub(crate) fn run(settings: &Settings) -> (bool, bool, bool) {
     }
 }
 
-fn request(settings: &Settings) -> Result<(bool, bool, bool), &'static str> {
+fn request(
+    settings: &Settings,
+    guard: std::os::windows::io::OwnedHandle,
+) -> Result<(bool, bool, bool), &'static str> {
+    if settings.delay > 0
+        && !crate::delay::wait(settings.delay)
+            .map_err(|_| tr(key::COULD_NOT_COMPLETE_THE_SELECTION))?
+    {
+        return Ok((true, false, false));
+    }
     mark("capture");
     let frozen = windows::capture().map_err(capture_message)?;
     mark("pixels");
     let selection = overlay::select(&frozen, settings);
     let output = match selection {
-        Ok(Some((rect, action))) => {
+        Ok(Some((rect, action, mask))) => {
             // A display change may have occurred during interaction.
             if windows::discover().as_ref() != Ok(frozen.source()) {
                 Err(capture_message(CaptureError::TopologyChanged))
@@ -54,7 +66,15 @@ fn request(settings: &Settings) -> Result<(bool, bool, bool), &'static str> {
                 let result = frozen.view().crop(rect);
                 mark("cropped");
                 result
-                    .map(|image| Some((image, action)))
+                    .map_err(|_| ())
+                    .and_then(|mut image| {
+                        if let Some(mask) = mask {
+                            mask.apply(&mut image)?;
+                        } else {
+                            crate::previous::remember(frozen.source(), rect);
+                        }
+                        Ok(Some((image, action)))
+                    })
                     .map_err(|_| tr(key::COULD_NOT_CROP_THE_IMAGE))
             }
         }
@@ -71,6 +91,11 @@ fn request(settings: &Settings) -> Result<(bool, bool, bool), &'static str> {
             return Ok((true, false, false));
         };
         action = choice;
+    }
+    if action == Action::Edit {
+        drop(guard);
+        crate::editor::run(settings, image, true).map_err(|_| tr(key::EDIT_FAILED))?;
+        return Ok((true, false, false));
     }
     let result = publish(image.view(), action, settings.directory.as_deref());
     drop(image);
@@ -94,6 +119,7 @@ fn choice(id: i32) -> Option<Action> {
         1 => Some(Action::Copy),
         2 => Some(Action::Save),
         3 => Some(Action::Both),
+        4 => Some(Action::Edit),
         _ => None,
     }
 }
@@ -104,6 +130,7 @@ fn choose() -> Result<Option<Action>, &'static str> {
         tr(key::COPY),
         tr(key::SAVE_PNG),
         tr(key::COPY_AN_D_SAVE),
+        tr(key::EDIT_LABEL),
         tr(key::C_ANCEL),
     ];
     // SAFETY: the owner is a temporary window of a system class on this thread.
@@ -167,6 +194,17 @@ struct Outputs {
     // Ok(false) means unrequested or canceled. Only Ok(true) published a file.
     save: Status,
     copy_error_shown: bool,
+}
+
+pub(crate) fn edited_output(
+    image: ImageView<'_>,
+    action: Action,
+    settings: &Settings,
+) -> (bool, bool) {
+    let result = publish(image, action, settings.directory.as_deref());
+    let done = result.successes();
+    result.report();
+    done
 }
 
 fn publish(image: ImageView<'_>, action: Action, directory: Option<&Path>) -> Outputs {
@@ -310,6 +348,9 @@ impl Drop for DialogLibrary {
 }
 
 fn destination() -> Result<Option<PathBuf>, ()> {
+    picker(false)
+}
+pub(crate) fn picker(open: bool) -> Result<Option<PathBuf>, ()> {
     let mut name = vec![0u16; 32_768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -319,7 +360,8 @@ fn destination() -> Result<Option<PathBuf>, ()> {
         lpstrDefExt: w!("png"),
         lpstrFile: name.as_mut_ptr(),
         nMaxFile: name.len() as u32,
-        Flags: OFN_EXPLORER
+        Flags: (if open { OFN_FILEMUSTEXIST } else { 0 })
+            | OFN_EXPLORER
             | OFN_HIDEREADONLY
             | OFN_NOCHANGEDIR
             | OFN_PATHMUSTEXIST
@@ -328,7 +370,7 @@ fn destination() -> Result<Option<PathBuf>, ()> {
             | OFN_NODEREFERENCELINKS,
         ..Default::default()
     };
-    // SAFETY: Load the system DLL only on explicit save. The two signatures
+    // SAFETY: Load the system DLL only on explicit save or open. The two signatures
     // match commdlg.h. Both procedures are used only within the module guard.
     // The single-selection buffer holds nMaxFile UTF-16 units. The filter
     // ends in two NULs. All pointers remain valid for the synchronous dialog.
@@ -342,7 +384,15 @@ fn destination() -> Result<Option<PathBuf>, ()> {
         type ExtendedError = unsafe extern "system" fn() -> u32;
         type Proc = unsafe extern "system" fn() -> isize;
         let show = std::mem::transmute::<Proc, Save>(
-            GetProcAddress(library.0, s!("GetSaveFileNameW")).ok_or(())?,
+            GetProcAddress(
+                library.0,
+                if open {
+                    s!("GetOpenFileNameW")
+                } else {
+                    s!("GetSaveFileNameW")
+                },
+            )
+            .ok_or(())?,
         );
         let last_error = std::mem::transmute::<Proc, ExtendedError>(
             GetProcAddress(library.0, s!("CommDlgExtendedError")).ok_or(())?,
@@ -364,7 +414,8 @@ mod tests {
         assert_eq!(choice(1), Some(Action::Copy));
         assert_eq!(choice(2), Some(Action::Save));
         assert_eq!(choice(3), Some(Action::Both));
-        for id in [-1, 0, 4, 5] {
+        assert_eq!(choice(4), Some(Action::Edit));
+        for id in [-1, 0, 5] {
             assert_eq!(choice(id), None);
         }
     }

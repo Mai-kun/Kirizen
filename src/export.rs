@@ -212,7 +212,7 @@ fn save(
     })
 }
 
-mod local {
+pub(crate) mod local {
     use super::*;
     use std::{
         fs::{File, OpenOptions},
@@ -250,7 +250,7 @@ mod local {
         )
     }
 
-    pub(super) fn validate(path: &Path) -> Result<Vec<File>, Error> {
+    pub(crate) fn validate(path: &Path) -> Result<Vec<File>, Error> {
         let s = path.to_str().ok_or(Error::InvalidPath)?;
         if !path.is_absolute()
             || s.len() > 32767

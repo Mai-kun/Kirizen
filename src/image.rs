@@ -221,6 +221,18 @@ pub struct OwnedImage {
 }
 
 impl OwnedImage {
+    /// Mutable pixel content, without authority to resize or alter the layout.
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+
+    /// Take ownership of exactly one packed, top-down BGRX image.
+    pub fn from_packed(width: u32, height: u32, bytes: Vec<u8>) -> Result<Self, ImageError> {
+        let layout = Layout::packed(width, height)?;
+        ImageView::new(layout, &bytes)?;
+        Ok(Self { layout, bytes })
+    }
+
     pub fn view(&self) -> ImageView<'_> {
         ImageView {
             layout: self.layout,

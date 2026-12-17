@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 3.2 authorizes configurable Windows capture, settings and optional integration. Stop before editor and parity work. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Combined Phases 4–5 authorize a local image editor and offline still-image capture parity on Windows. Stop before Phase 6. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
 
 ## Permanent coordination
 

@@ -2,8 +2,13 @@
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod delay;
+mod editor;
 mod feedback;
+mod lasso;
+mod modes;
 mod overlay;
+mod previous;
 mod session;
 mod timing;
 
@@ -25,6 +30,52 @@ use windows_sys::{
 };
 
 fn request() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next();
+    if let Some(ref arg) = command
+        && (arg != "--open" || args.len() > 1)
+    {
+        error(tr(key::BAD_PNG));
+        return ExitCode::FAILURE;
+    }
+    // SAFETY: valid DPI context, local to this dedicated request thread until
+    // it exits. No window creation or coordinate access precedes this call.
+    if unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.is_null()
+    {
+        error(tr(key::CANNOT_READ_PHYSICAL_DISPLAY_COORDINATES));
+        return ExitCode::FAILURE;
+    }
+    mark("settings");
+    let Ok(settings) = config::load() else {
+        error(tr(key::CANNOT_READ_SETTINGS_OPEN_KIRIZEN));
+        return ExitCode::FAILURE;
+    };
+    mark("configured");
+    set_language(settings.language);
+    if command.is_some() {
+        let path = match args.next() {
+            Some(path) => Ok(Some(std::path::PathBuf::from(path))),
+            None => session::picker(true),
+        };
+        return match path.and_then(|path| {
+            path.map(|p| kirizen::input::open(&p).map_err(|_| ()))
+                .transpose()
+        }) {
+            Ok(None) => ExitCode::SUCCESS,
+            Ok(Some(image)) => {
+                if editor::run(&settings, image, false).is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    error(tr(key::EDIT_FAILED));
+                    ExitCode::FAILURE
+                }
+            }
+            Err(()) => {
+                error(tr(key::BAD_PNG));
+                ExitCode::FAILURE
+            }
+        };
+    }
     // SAFETY: default security, fixed session-local name, no ownership wait.
     // A name collision can deny launch. This guard never authenticates a peer.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, w!("Local\\KirizenCapture_v1")) };
@@ -36,23 +87,11 @@ fn request() -> ExitCode {
     }
     // SAFETY: one new, valid handle, even on an existing mutex. Keep its name
     // pinned through selection, any output dialog and resource teardown.
-    let _guard = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let guard = unsafe { OwnedHandle::from_raw_handle(handle) };
     if status == ERROR_ALREADY_EXISTS {
         return ExitCode::from(2);
     }
 
-    // SAFETY: valid DPI context, local to this dedicated request thread until
-    // it exits. No window creation or coordinate access precedes this call.
-    if unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.is_null()
-    {
-        error(tr(key::CANNOT_READ_PHYSICAL_DISPLAY_COORDINATES));
-        return ExitCode::FAILURE;
-    }
-    let Ok(settings) = config::load() else {
-        error(tr(key::CANNOT_READ_SETTINGS_OPEN_KIRIZEN));
-        return ExitCode::FAILURE;
-    };
-    set_language(settings.language);
     // SAFETY: private pointer-free dismissal only, never close an output dialog.
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -61,8 +100,7 @@ fn request() -> ExitCode {
             PostMessageW(old, WM_APP + 42, 0, 0);
         }
     }
-    let (ok, copied, saved) = session::run(&settings);
-    drop(_guard);
+    let (ok, copied, saved) = session::run(&settings, guard);
     if copied || saved {
         feedback::success(&settings, copied, saved);
     }

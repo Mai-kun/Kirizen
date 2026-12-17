@@ -1,5 +1,6 @@
 //! An opaque, physical-pixel selection surface. The source remains immutable.
 //! One worker creates exactly one popup. Callbacks retain no borrowed data.
+use crate::{lasso, modes};
 use kirizen::locale::key;
 use kirizen::{
     config::{Action, Settings},
@@ -257,7 +258,7 @@ impl Hints {
         let shortcuts = settings.hints;
         let width = scale(if shortcuts { 600 } else { 168 });
         let line = scale(23);
-        let height = line * if shortcuts { 2 } else { 1 };
+        let height = line * if shortcuts { 3 } else { 1 };
         let cost = width as usize * height as usize * 4;
         if d.layout().byte_len() > (MAX_LIVE_BYTES - cost) / 2 {
             return Err(());
@@ -337,9 +338,18 @@ impl Hints {
                 Action::Save => tr(key::SAVE),
                 Action::Both => tr(key::COPY_SAVE),
                 Action::Ask => tr(key::CHOOSE_ACTION),
+                Action::Edit => tr(key::EDIT_LABEL),
             };
             let commands = tr(key::CTRL_C_COPY_CTRL_S);
             hints.text(1, &format!("Enter  {primary}      {commands}"))?;
+            hints.text(
+                2,
+                &format!(
+                    "{}    {}",
+                    tr(key::MODE_HINT),
+                    tr(("F Lasso · white outside", "F Лассо · белый фон"))
+                ),
+            )?;
             hints.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
         }
         // SAFETY: One bounded opaque accent strip. No text data requested.
@@ -392,18 +402,48 @@ impl Hints {
         Ok(())
     }
 
-    fn compose(&mut self, frame: &mut Frame<'_>, next: Option<Rect>) -> Result<(), ()> {
-        if let Some(rect) = next {
-            for panel in &mut self.placements {
-                if let Some(old) = panel.avoid(rect) {
-                    frame.restore(old);
-                }
+    fn miss(&mut self, frame: &mut Frame<'_>, label: &str) -> Result<(), ()> {
+        // A failed mode shortcut must never leave the old region actionable.
+        if let Some(rect) = frame.rect.take() {
+            frame.restore(rect);
+        }
+        self.last_size = None;
+        if self.shortcuts {
+            self.text(0, label)?;
+            // SAFETY: Complete private text drawing before composition.
+            if unsafe { GdiFlush() } == 0 {
+                return Err(());
             }
-            frame.update(rect);
+        } else {
+            for panel in &self.placements {
+                frame.restore(panel.current);
+            }
+        }
+        Ok(())
+    }
+
+    fn avoid(&mut self, frame: &mut Frame<'_>, rect: Rect) {
+        for panel in &mut self.placements {
+            if let Some(old) = panel.avoid(rect) {
+                frame.restore(old);
+            }
+        }
+    }
+    fn compose(&mut self, frame: &mut Frame<'_>, next: Option<Rect>, free: bool) -> Result<(), ()> {
+        if let Some(rect) = next {
+            self.avoid(frame, rect);
+            if frame.rect != next {
+                frame.update(rect);
+            }
             let [l, t, r, b] = rect.bounds();
             let size = (r - l, b - t);
             if self.last_size != Some(size) {
-                let suffix = if self.shortcuts {
+                let suffix = if self.shortcuts && free {
+                    crate::tr((
+                        "    ·    Lasso · white outside · F Rectangle",
+                        "    ·    Лассо · белый фон · F Прямоугольник",
+                    ))
+                } else if self.shortcuts {
                     crate::tr(key::ARROWS_MOVE)
                 } else {
                     ""
@@ -419,7 +459,7 @@ impl Hints {
             return Ok(());
         }
         let stride = self.width as usize * 4;
-        let len = stride * self.line as usize * if self.shortcuts { 2 } else { 1 };
+        let len = stride * self.line as usize * if self.shortcuts { 3 } else { 1 };
         if self.bits.is_null() {
             return Err(());
         }
@@ -523,8 +563,8 @@ impl<'a> Frame<'a> {
     }
 
     fn update(&mut self, next: Rect) {
-        // Only selection and nudge produce rectangles. Their endpoints
-        // stay within w and h. Every row below is nonempty and packed.
+        // Selection endpoints stay within w and h, including clipped window
+        // bounds and topology-checked repeats. Every row is nonempty and packed.
         if let Some(old) = self.rect {
             self.restore(old);
         }
@@ -543,6 +583,62 @@ impl<'a> Frame<'a> {
         }
 
         self.rect = Some(next);
+    }
+
+    fn remove_lens(&mut self, area: Rect) {
+        self.restore(area);
+        let Some(rect) = self.rect else { return };
+        let [l, t, r, b] = rect.bounds();
+        let [x0, y0, x1, y1] = area.bounds();
+        for y in t.max(y0)..b.min(y1) {
+            for x in l.max(x0)..r.min(x1) {
+                let i = (y as usize * self.w as usize + x as usize) * 4;
+                if y == t || y + 1 == b || x == l || x + 1 == r {
+                    self.display[i..i + 4].fill(255);
+                } else {
+                    self.display[i..i + 4].copy_from_slice(&self.source[i..i + 4]);
+                }
+            }
+        }
+    }
+
+    /// Eleven source pixels per side. Offset or flip inside the active
+    /// monitor. A black/white ring identifies the exact center pixel.
+    fn lens(&mut self, (x, y): (u32, u32), monitor: Rect) -> Option<Rect> {
+        const SIDE: u32 = 121;
+        let [l, t, r, b] = monitor.bounds();
+        let place = |p: u32, low: u32, high: u32| {
+            if p + 24 + SIDE <= high {
+                Some(p + 24)
+            } else if low + 24 + SIDE <= p {
+                Some(p - 24 - SIDE)
+            } else {
+                None
+            }
+        };
+        let left = place(x, l, r)?;
+        let top = place(y, t, b)?;
+        for v in 0..SIDE {
+            for u in 0..SIDE {
+                let out = ((top + v) as usize * self.w as usize + (left + u) as usize) * 4;
+                let pixel = &mut self.display[out..out + 4];
+                let radius = u.abs_diff(60).max(v.abs_diff(60));
+                let sx = x as i32 + (u / 11) as i32 - 5;
+                let sy = y as i32 + (v / 11) as i32 - 5;
+                if matches!(radius, 5 | 60) {
+                    pixel.fill(255);
+                } else if matches!(radius, 4 | 59)
+                    || !(0..self.w).contains(&sx)
+                    || !(0..self.h).contains(&sy)
+                {
+                    pixel.fill(0);
+                } else {
+                    let src = (sy as usize * self.w as usize + sx as usize) * 4;
+                    pixel.copy_from_slice(&self.source[src..src + 4]);
+                }
+            }
+        }
+        Rect::new(left, top, left + SIDE, top + SIDE).ok()
     }
 }
 
@@ -566,22 +662,38 @@ fn nudge(rect: Rect, key: usize, w: i32, h: i32) -> Result<Rect, ()> {
     Rect::new(l, t, r, b).map_err(|_| ())
 }
 
+fn resize(rect: Rect, key: u16, w: i32, h: i32) -> Result<Rect, ()> {
+    let [l, t, mut r, mut b] = rect.bounds();
+    match key {
+        VK_LEFT if r > l + 1 => r -= 1,
+        VK_RIGHT if r < w as u32 => r += 1,
+        VK_UP if b > t + 1 => b -= 1,
+        VK_DOWN if b < h as u32 => b += 1,
+        _ => return Ok(rect),
+    }
+    Rect::new(l, t, r, b).map_err(|_| ())
+}
+
 fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Action> {
     match (key as u16, ctrl, repeat) {
         (VK_RETURN, false, false) => Some(default),
         (VK_C, true, false) => Some(Action::Copy),
         (VK_S, true, false) => Some(Action::Save),
+        (VK_E, true, false) => Some(Action::Edit),
         _ => None,
     }
 }
 
-pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rect, Action)>, ()> {
+type Selection = (Rect, Action, Option<lasso::Mask>);
+
+pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Selection>, ()> {
     let mut frame = Frame::new(frozen.view())?;
     CANCELLED.store(false, Ordering::Relaxed);
     let mut popup = Popup::open(frozen.source())?;
     let hwnd = popup.hwnd;
+    crate::mark("window");
     let mut hints = Hints::new(hwnd, frozen.source(), settings)?;
-    hints.compose(&mut frame, None)?;
+    hints.compose(&mut frame, None, false)?;
 
     // Prepare everything before exposing a brushless popup. Submit immediately
     // after show. No assumption that a visible scanout has occurred yet.
@@ -611,6 +723,11 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
     }
     let mut msg = MSG::default();
     let mut anchor = None;
+    let desktop = frozen.source();
+    let mut zoom = None;
+    let mut lens = None;
+    let mut path: Option<lasso::Path> = None;
+    let mut mask: Option<lasso::Mask> = None;
     let outcome = loop {
         // SAFETY: Writable MSG on the sole window thread. Sent callbacks may
         // run here. A cancellation takes precedence over queued completion.
@@ -623,12 +740,18 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
         }
         let current = frame.rect;
         let mut next = current;
+        let mut next_zoom = zoom;
+        let mut miss = None;
+        let mut redraw = false;
         if msg.hwnd != hwnd {
             // SAFETY: Other windows on this thread retain their own messages.
             unsafe {
                 DispatchMessageW(&msg);
             }
             continue;
+        }
+        if zoom.is_some() && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            next_zoom = Some(point(msg.lParam, frame.w, frame.h));
         }
         match msg.message {
             WM_LBUTTONDOWN if anchor.is_none() => {
@@ -644,8 +767,20 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
                 }
                 let p = point(msg.lParam, frame.w, frame.h);
                 anchor = Some(p);
-                next = Some(Rect::from_drag(p, p).map_err(|_| ())?);
+                if let Some(trace) = path.as_mut() {
+                    if let Some(old) = frame.rect.take() {
+                        frame.restore(old);
+                    }
+                    mask = None;
+                    hints.last_size = None;
+                    trace.push(p, &mut frame.display, frame.w as u32)?;
+                    next = None;
+                    redraw = true;
+                } else {
+                    next = Some(Rect::from_drag(p, p).map_err(|_| ())?);
+                }
             }
+            WM_MOUSEMOVE if anchor.is_none() => {}
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 let Some(start) = anchor else { continue };
                 // SAFETY: Check the owner before accepting movement. Release
@@ -663,9 +798,30 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
                         break None;
                     }
                 }
-                next = Some(
-                    Rect::from_drag(start, point(msg.lParam, frame.w, frame.h)).map_err(|_| ())?,
-                );
+                let p = point(msg.lParam, frame.w, frame.h);
+                if let Some(trace) = path.as_mut() {
+                    trace.push(p, &mut frame.display, frame.w as u32)?;
+                    if anchor.is_none() {
+                        mask = trace.finish().ok();
+                        if let Some(old) = trace.clear() {
+                            frame.restore(old);
+                        }
+                        if let Some(m) = mask.as_ref() {
+                            next = Some(m.rect);
+                            frame.rect = next;
+                            hints.avoid(&mut frame, m.rect);
+                            m.preview(frame.source, &mut frame.display, frame.w as usize * 4);
+                        } else {
+                            miss = Some(crate::tr((
+                                "No usable area. Draw a simpler loop.",
+                                "Нет области. Нарисуйте контур попроще.",
+                            )));
+                        }
+                    }
+                    redraw = true;
+                } else {
+                    next = Some(Rect::from_drag(start, p).map_err(|_| ())?);
+                }
             }
             LOST => {
                 // SAFETY: Owner query on current UI thread after change.
@@ -675,29 +831,111 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
             }
             WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => break None,
             WM_KEYDOWN if anchor.is_none() => {
-                let Some(rect) = current else { continue };
                 // SAFETY: GetKeyState reads the modifier as of this message.
-                let ctrl = unsafe {
-                    if GetKeyState(VK_SHIFT as i32) < 0 || GetKeyState(VK_MENU as i32) < 0 {
+                let (ctrl, shift) = unsafe {
+                    if GetKeyState(VK_MENU as i32) < 0 {
                         continue;
                     }
-                    GetKeyState(VK_CONTROL as i32) < 0
+                    (
+                        GetKeyState(VK_CONTROL as i32) < 0,
+                        GetKeyState(VK_SHIFT as i32) < 0,
+                    )
                 };
-                if let Some(action) = action(
-                    msg.wParam,
-                    ctrl,
-                    msg.lParam & (1 << 30) != 0,
-                    settings.action,
-                ) {
+                let keycode = msg.wParam as u16;
+                let repeat = msg.lParam & (1 << 30) != 0;
+                if !ctrl && !shift && !repeat && keycode == VK_F {
+                    next = None;
+                    next_zoom = None;
+                    mask = None;
+                    if path.take().is_none() {
+                        let rows = if hints.shortcuts { 3 } else { 1 };
+                        let hint_cost = (hints.width * hints.line * rows * 4) as usize;
+                        if frame.source.len() * 2 + hint_cost + lasso::SCRATCH > MAX_LIVE_BYTES {
+                            return Err(());
+                        }
+                        path = Some(lasso::Path::default());
+                        miss = Some(crate::tr((
+                            "Draw a loop · white outside · F Rectangle",
+                            "Обведите область · белый фон · F Прямоугольник",
+                        )));
+                    } else {
+                        miss = Some(crate::tr(key::DRAG_TO_SELECT_A_REGION));
+                    }
+                } else if shift && !ctrl && path.is_none() {
+                    if let Some(rect) = current {
+                        next = Some(resize(rect, keycode, frame.w, frame.h)?);
+                    }
+                } else if !ctrl
+                    && !shift
+                    && !repeat
+                    && matches!(keycode, VK_M | VK_A | VK_W | VK_R | VK_Z)
+                {
+                    if path.is_some() {
+                        if keycode == VK_Z {
+                            continue;
+                        }
+                        path = None;
+                        mask = None;
+                        if let Some(old) = frame.rect.take() {
+                            frame.restore(old);
+                        }
+                        hints.last_size = None;
+                        redraw = true;
+                    }
+                    match keycode {
+                        VK_M => {
+                            next = modes::cursor(desktop).and_then(|p| modes::monitor(desktop, p))
+                        }
+                        VK_A => {
+                            next = Some(
+                                Rect::new(0, 0, frame.w as u32, frame.h as u32).map_err(|_| ())?,
+                            )
+                        }
+                        VK_W => next = modes::window(desktop, hwnd),
+                        VK_R => {
+                            next = crate::previous::read(desktop).filter(|r| {
+                                let [_, _, right, bottom] = r.bounds();
+                                right <= frame.w as u32 && bottom <= frame.h as u32
+                            })
+                        }
+                        VK_Z => {
+                            next_zoom = if zoom.is_some() {
+                                None
+                            } else {
+                                modes::cursor(desktop)
+                            }
+                        }
+                        _ => {}
+                    }
+                    if next.is_none() && keycode != VK_Z {
+                        miss = Some(crate::tr(match keycode {
+                            VK_R => key::NO_PREVIOUS,
+                            VK_W => key::NO_WINDOW,
+                            _ => key::DRAG_TO_SELECT_A_REGION,
+                        }));
+                    }
+                } else if !shift
+                    && let Some(rect) = current
+                    && let Some(action) = action(msg.wParam, ctrl, repeat, settings.action)
+                {
                     // SAFETY: Require a live, focused foreground popup.
                     if unsafe { GetForegroundWindow() != hwnd || GetFocus() != hwnd }
                         || CANCELLED.load(Ordering::Relaxed)
                     {
                         break None;
                     }
-                    break Some((rect, action));
+                    // A lasso can only publish a complete polygon. Never
+                    // substitute a rectangular crop after a failed trace.
+                    if path.is_some() != mask.is_some() {
+                        return Err(());
+                    }
+                    break Some((rect, action, mask));
+                } else if !ctrl
+                    && path.is_none()
+                    && let Some(rect) = current
+                {
+                    next = Some(nudge(rect, msg.wParam, frame.w, frame.h)?);
                 }
-                next = Some(nudge(rect, msg.wParam, frame.w, frame.h)?);
             }
             WM_PAINT => {
                 // SAFETY: Null output RECT asks only whether repaint is due.
@@ -712,8 +950,20 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<(Rec
                 }
             }
         }
-        if current != next {
-            hints.compose(&mut frame, next)?;
+        if redraw || current != next || zoom != next_zoom || miss.is_some() {
+            if let Some(area) = lens.take() {
+                frame.remove_lens(area);
+            }
+            if let Some(label) = miss {
+                hints.miss(&mut frame, label)?;
+            }
+            hints.compose(&mut frame, next, path.is_some())?;
+            zoom = next_zoom;
+            if let Some(p) = zoom
+                && let Some(output) = modes::monitor(desktop, p)
+            {
+                lens = frame.lens(p, output);
+            }
             popup.present(&frame)?;
         }
     };
@@ -736,22 +986,57 @@ mod tests {
         );
         let edge = Rect::new(3839, 1079, 3840, 1080).unwrap();
         assert_eq!(nudge(edge, VK_RIGHT as usize, 3840, 1080), Ok(edge));
+        for key in [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT] {
+            assert_eq!(resize(edge, key, 3840, 1080), Ok(edge));
+        }
+        assert_eq!(
+            resize(seam, VK_LEFT, 3840, 1080).unwrap().bounds(),
+            [1910, 12, 1925, 21]
+        );
     }
 
     #[test]
     fn explicit_output_only() {
-        for default in [Action::Copy, Action::Save, Action::Both, Action::Ask] {
+        for default in [
+            Action::Copy,
+            Action::Save,
+            Action::Both,
+            Action::Ask,
+            Action::Edit,
+        ] {
             let press = |key: u16, ctrl, repeat| action(key as usize, ctrl, repeat, default);
             assert_eq!(press(VK_RETURN, false, false), Some(default));
             assert_eq!(press(VK_C, true, false), Some(Action::Copy));
             assert_eq!(press(VK_S, true, false), Some(Action::Save));
+            assert_eq!(press(VK_E, true, false), Some(Action::Edit));
             assert_eq!(press(VK_RETURN, true, false), None);
             assert_eq!(press(VK_RETURN, false, true), None);
-            for key in [VK_S, VK_C] {
+            for key in [VK_S, VK_C, VK_E] {
                 assert!(press(key, false, false).is_none());
                 assert!(press(key, true, true).is_none());
             }
         }
+    }
+
+    #[test]
+    fn magnifier_samples_undimmed_pixels_and_restores_selection() {
+        let mut source = [51, 82, 255, 255].repeat(640 * 320);
+        source[0..4].copy_from_slice(&[121, 54, 9, 0]);
+        let view = ImageView::new(Layout::packed(640, 320).unwrap(), &source).unwrap();
+        let mut frame = Frame::new(view).unwrap();
+        frame.update(Rect::new(48, 48, 96, 96).unwrap());
+        let before = frame.display.clone();
+        let screen = Rect::new(0, 0, 640, 320).unwrap();
+        let area = frame.lens((0, 0), screen).unwrap();
+        let [l, t, _, _] = area.bounds();
+        let i = (((t + 60) * 640 + l + 60) * 4) as usize;
+        assert_eq!(&frame.display[i..i + 4], &source[..4]);
+        frame.remove_lens(area);
+        assert_eq!(frame.display, before);
+        let other = frame.lens((639, 319), screen).unwrap();
+        assert_eq!(other.bounds(), [494, 174, 615, 295]);
+        frame.remove_lens(other);
+        assert_eq!(frame.display, before);
     }
 
     #[test]

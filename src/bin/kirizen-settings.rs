@@ -51,6 +51,7 @@ const LANGUAGE: i32 = 110;
 const RESIDENT: i32 = 111;
 const TRAY: i32 = 112;
 const STARTUP: i32 = 113;
+const OPEN: i32 = 125;
 const ACTION: i32 = 120;
 const FOLDER: i32 = 121;
 const HINTS: i32 = 122;
@@ -75,7 +76,15 @@ const MODIFIERS: [(u32, &str); 6] = [
 ];
 const LANGUAGES: [Language; 3] = [Language::System, Language::English, Language::Russian];
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-const ACTIONS: [Action; 4] = [Action::Copy, Action::Save, Action::Both, Action::Ask];
+const ACTIONS: [Action; 5] = [
+    Action::Copy,
+    Action::Save,
+    Action::Both,
+    Action::Ask,
+    Action::Edit,
+];
+const DELAY: i32 = 124;
+const DELAYS: [u8; 4] = [0, 3, 5, 10];
 
 fn keys() -> impl Iterator<Item = u32> {
     (0x70..=0x7a).chain(65..=90).chain(48..=57)
@@ -470,7 +479,14 @@ impl Form {
             26,
         )?;
 
-        self.text(CAPTURE, 0, tr(key::ENTER_AFTER_SELECTION), 87, 23)?;
+        self.child(
+            CAPTURE,
+            0,
+            w!("STATIC"),
+            tr(key::ENTER_AFTER_SELECTION),
+            0,
+            [236, 87, 220, 23],
+        )?;
         self.combo(
             CAPTURE,
             ACTION,
@@ -479,9 +495,26 @@ impl Form {
                 tr(key::SAVE_PNG_LABEL),
                 tr(key::COPY_AND_SAVE),
                 tr(key::ASK_EVERY_TIME),
+                tr(key::EDIT_LABEL),
             ],
             ACTIONS.iter().position(|v| *v == cfg.action).ok_or(())?,
             236,
+            114,
+        )?;
+        self.child(
+            CAPTURE,
+            0,
+            w!("STATIC"),
+            tr(key::DELAY),
+            0,
+            [466, 87, 244, 23],
+        )?;
+        self.combo(
+            CAPTURE,
+            DELAY,
+            &[tr(key::NO_DELAY), "3", "5", "10"],
+            DELAYS.iter().position(|v| *v == cfg.delay).ok_or(())?,
+            466,
             114,
         )?;
         self.text(CAPTURE, 0, tr(key::LOCAL_PNG_FOLDER), 161, 23)?;
@@ -511,6 +544,14 @@ impl Form {
             cfg.notifications,
         )?;
 
+        self.child(
+            CAPTURE,
+            OPEN,
+            w!("BUTTON"),
+            tr(key::OPEN_PNG),
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+            [236, 378, 210, 32],
+        )?;
         self.text(BINDINGS, 0, tr(key::CAPTURE_SHORTCUT), 87, 24)?;
         let labels = MODIFIERS.map(|(_, v)| v);
         self.combo(
@@ -865,6 +906,7 @@ impl Form {
                 .accent()
                 .ok_or(tr(key::ENTER_SIX_HEXADECIMAL_DIGITS_FOR))?,
             action: *ACTIONS.get(self.selected(ACTION)).ok_or(invalid)?,
+            delay: *DELAYS.get(self.selected(DELAY)).ok_or(invalid)?,
             hotkey,
             resident: if self.checked(RESIDENT) == self.initial_resident {
                 integration::running()
@@ -942,7 +984,8 @@ impl Form {
             id,
             RESIDENT..=STARTUP | HINTS | NOTICES | ANIMATIONS | SOUND
         ) && event == 0
-            || matches!(id, LANGUAGE | ACTION | MODIFIER | KEY | THEME) && event == CBN_SELCHANGE
+            || matches!(id, LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME)
+                && event == CBN_SELCHANGE
             || matches!(id, FOLDER | ACCENT) && event == EN_CHANGE
         {
             // SAFETY: status child exists and receives a static empty string.
@@ -951,6 +994,11 @@ impl Form {
             }
         }
         match id {
+            OPEN if event == 0 => {
+                if integration::open_png().is_err() {
+                    error(tr(key::BAD_PNG))
+                }
+            }
             IDCANCEL => return Ok(false),
             IDOK if event == 0 => self.apply()?,
             GENERAL..=ABOUT if event == 0 => self.navigate(id, true),

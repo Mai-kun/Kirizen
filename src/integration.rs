@@ -39,6 +39,21 @@ pub fn startup() -> Result<bool> {
     logon::enabled()
 }
 
+/// Only launch the trusted sibling with an explicit open-dialog request.
+pub fn open_png() -> std::io::Result<()> {
+    let path = env::current_exe()?.with_file_name("kirizen.exe");
+    let file = path.symlink_metadata()?;
+    if !file.is_file() || file.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let child = Command::new(path).arg("--open").spawn()?;
+    // SAFETY: offer foreground to this specific child.
+    unsafe {
+        AllowSetForegroundWindow(child.id());
+    }
+    Ok(())
+}
+
 fn listener() -> Result<PathBuf> {
     let err = tr(key::KEEP_KIRIZEN_LISTENER_EXE_BESIDE);
     let path = env::current_exe()
@@ -94,6 +109,33 @@ fn peer() -> Result<Option<Peer>> {
             _process: process,
         }))
     }
+}
+
+/// Exchange a packed 4×16-bit selection with the same installation only.
+/// Optional, session-local and best effort. A missing peer means no history.
+pub fn region(bounds: usize, fingerprint: u64) -> usize {
+    let Ok(Some(peer)) = peer() else { return 0 };
+    let mut pid = 0;
+    let mut result = 0;
+    // SAFETY: pin the process until the bounded synchronous request returns.
+    // The x64 message carries only scalars and the caller validates the reply.
+    unsafe {
+        if GetWindowThreadProcessId(peer.hwnd, &mut pid) == 0
+            || pid != peer.pid
+            || SendMessageTimeoutW(
+                peer.hwnd,
+                WM_APP + 50,
+                bounds,
+                fingerprint as isize,
+                SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                150,
+                &mut result,
+            ) == 0
+        {
+            return 0;
+        }
+    }
+    result
 }
 
 pub fn running() -> bool {
