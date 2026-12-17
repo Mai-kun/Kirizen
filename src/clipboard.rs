@@ -288,6 +288,15 @@ impl Session {
         let result = prepared.and_then(|_| self.transfer());
         #[cfg(feature = "timing")]
         let sent = std::time::Instant::now();
+        self.finish(result)?;
+        #[cfg(feature = "timing")]
+        let times = [ready - start, sent - ready, sent.elapsed()].map(|d| d.as_nanos() as u64);
+        #[cfg(not(feature = "timing"))]
+        let times = [0; 3];
+        Ok(times)
+    }
+
+    fn finish(&mut self, result: Result<(), Failure>) -> Result<(), ClipboardError> {
         let cleanup = self.cleanup();
         if let Err(cause) = result {
             return Err(ClipboardError::BeforeTransfer { cause, cleanup });
@@ -295,11 +304,7 @@ impl Session {
         if let Some(cleanup) = cleanup {
             return Err(ClipboardError::AfterTransfer { cleanup });
         }
-        #[cfg(feature = "timing")]
-        let times = [ready - start, sent - ready, sent.elapsed()].map(|d| d.as_nanos() as u64);
-        #[cfg(not(feature = "timing"))]
-        let times = [0; 3];
-        Ok(times)
+        Ok(())
     }
 }
 
@@ -468,6 +473,33 @@ mod tests {
                 session.image.is_null() && session.marker.is_null() && session.window.is_null()
             );
         }
+    }
+
+    #[test]
+    fn simulated_handoff_with_failed_cleanup_never_reclaims_image() {
+        let cleanup = Failure::Close(5);
+        let mut source = Session {
+            fault: Some(cleanup),
+            ..Default::default()
+        };
+        source.prepare(pixel()).unwrap();
+        let mut receiver = Session::default();
+        let result = source.submit(9999, |format, block| {
+            match format {
+                9999 => receiver.marker = block,
+                CF_DIB => receiver.image = block,
+                _ => return Err(8),
+            }
+            Ok(())
+        });
+        assert_eq!(
+            source.finish(result),
+            Err(ClipboardError::AfterTransfer { cleanup })
+        );
+        assert!(source.marker.is_null() && source.image.is_null());
+        drop(source);
+        assert!(!receiver.marker.is_null() && !receiver.image.is_null());
+        assert_eq!(receiver.cleanup(), None);
     }
 
     #[test]
