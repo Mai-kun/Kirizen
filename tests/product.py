@@ -201,18 +201,39 @@ def settings(package, write):
             time.sleep(1)
             row["tray"] = snapshot(child)
             row["tray_modules"] = r.modules(child)
-            require("shell32.dll" in [n.lower() for n in row["tray_modules"]], "tray module")
+            # Test the actual registered icon. The listener now releases its
+            # temporary DLL reference at the end of the synchronous call.
+            class Icon(c.Structure):
+                _fields_ = [("cb", U), ("hwnd", P), ("uid", U), ("guid", c.c_byte*16)]
+            icon = Icon(c.sizeof(Icon), listen, 1)
+            get_rect = api(c.WinDLL("shell32",use_last_error=True),
+                           "Shell_NotifyIconGetRect", I, P, P)
+            def registered():
+                rect = wt.RECT()
+                return get_rect(c.byref(icon), c.byref(rect)) >= 0
+            until(registered, "tray icon missing after restart callback")
+            row["registered"] = True
             # Open and dismiss the tray menu via an injected version-4 keyboard callback.
-            check(r.send(listen, 0x801e, 300*65537, 0x10401))
-            menu = until(lambda:r.find("#32768", None), "tray menu")
-            require(pid(menu) == child.pid, "foreign menu")
-            check(r.send(listen, 0x1f, 0, 0))
-            until(lambda:not r.find("#32768", None), "dismiss tray menu")
+            row["menu_cycles"] = []
+            for _ in range(3):
+                check(r.send(listen, 0x801e, 300*65537, 0x10401))
+                menu = until(lambda:r.find("#32768", None), "tray menu")
+                require(pid(menu) == child.pid, "foreign menu")
+                check(r.send(listen, 0x1f, 0, 0))
+                until(lambda:not r.find("#32768", None), "dismiss tray menu")
+                time.sleep(.2)
+                row["menu_cycles"].append(snapshot(child))
+            row["menu_modules"] = r.modules(child)
             check(r.active(h))
             a.command(p, h, 112)
             until(lambda:msg(control(112), 0xf0, 0, 0) == 0, "tray disabled")
             apply()
+            until(lambda: not registered(), "tray icon survived disable")
+            row["removed"] = True
             row["disabled"] = snapshot(child)
+            time.sleep(6)
+            row["after_menu_disable"] = snapshot(child)
+            row["disabled_modules"] = r.modules(child)
             a.command(p, h, 111)
             until(lambda:msg(control(111), 0xf0, 0, 0) == 0, "resident disabled")
             apply()

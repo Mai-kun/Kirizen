@@ -18,6 +18,7 @@ from replay_app import busy, describe, identity, require, resources, sample, sta
 ROOT = Path(__file__).resolve().parents[1]
 BASE = json.loads((ROOT / "docs/research/phase_3_2/resources.jsonl")
                   .read_text(encoding="utf-8").splitlines()[0])
+CONTROL = ROOT / "target/control32"
 VERSIONS = ("32", "45")
 SUITES = ("direct", "resident", "resources", "timing")
 
@@ -33,7 +34,7 @@ def schedule(suite):
     return [(n, state) for state in ("minimal", "tray", "disabled") for n in range(2)]
 
 
-def collect(suite, write):
+def collect(suite, write, timing_dir="target/timing45"):
     import product as product
     from app import r
     a = product.a
@@ -61,8 +62,8 @@ def collect(suite, write):
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         root = Path(tmp)
         builds = {}
-        sources = {"32": ROOT / "target/control32", "45": a.BIN,
-                   "timing": ROOT / "target/timing45"}
+        sources = {"32": CONTROL, "45": a.BIN,
+                   "timing": ROOT / timing_dir}
         variants = ("timing",) if suite == "timing" else ("45",) if suite == "resources" else VERSIONS
         for label in variants:
             dest = root / label

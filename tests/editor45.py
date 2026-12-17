@@ -307,7 +307,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--control45", action="store_true")
     args = parser.parse_args()
+    if args.control45:
+        a.BIN = a.ROOT/"target/control45"
     if not args.replay:
         with args.log.open("x", encoding="utf-8", newline="\n") as out:
             run(lambda row: print(json.dumps(row, separators=(",", ":")), file=out, flush=True))

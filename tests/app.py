@@ -107,10 +107,10 @@ def dismiss(p, warning):
     check(send(warning, 0x10, 0, 0))  # WM_CLOSE, independent of MB_OK button ID
 
 
-def destination(p, path):
+def destination(p, path, title="Kirizen — PNG"):
     # Only the named Save dialog in our pinned worker. No simulated typing
     # or clipboard use. Verify the filename edit's contents before IDOK.
-    h = dialog(p, "Kirizen — PNG")
+    h = dialog(p, title)
     if path is None:
         command(p, h, 2)
         return
