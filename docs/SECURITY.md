@@ -8,6 +8,12 @@
 - Save only to an explicit absolute drive-local PNG in a trusted, existing directory. Reject UNC, device aliases, alternate streams, traversal, remote drives and reparse directories. Pin each directory without delete sharing while staging and publishing. Trust the drive mapping and directory permissions. Do not rely on these checks against a privileged adversary changing mounts. Synced or shared directories can expose the result.
 - The staging file inherits the directory ACL and is opened without sharing. A pre-existing temporary name cannot be overwritten. Rename and failure cleanup target the same open handle. A crash or failed cleanup can leave a sensitive temporary file. No crash recovery, directory sweep, secure erasure or durability promise. Do not retry an uncertain clipboard handoff or create a file to compensate for a failed copy without an explicit request.
 
+## Production activation
+
+Direct launch and Ctrl+Alt+F8 each authorize one visible full-desktop freeze for selection. Cancel on focus loss or topology invalidation. The worker holds its session-local instance guard through output. A pre-existing named object can cause denial of service. It grants no privileges. The listener trusts its own installation directory and starts only the regular, non-reparse sibling worker by absolute path. Keep both files in a directory under trusted control. Portable placement in a directory writable by unrelated users permits substitution.
+
+Enter and Ctrl+C request immediate transfer. Subsequent clipboard access, sync, history suppression and persistence are outside Kirizen's control. Verify paste after exit only with a consenting owner or a suitable isolated session. Ctrl+S loads the system dialog from System32 and requests [no recent-document link or probe file](https://learn.microsoft.com/en-us/windows/win32/api/commdlg/ns-commdlg-openfilenamew). Windows can remember shell navigation. The dialog does not enforce the exporter's destination policy. Use a trusted local folder and avoid synchronized locations. Canceling a dialog does not undo a previous failed clipboard operation.
+
 ## Assets and trust boundaries
 
 A frame may contain credentials, conversations, faces or information from a second monitor the user never meant to save. Treat cropped-away pixels, layers, previews, OCR, audio, paths, filenames, window titles, clipboard formats and diagnostic traces as sensitive. Protect update trust roots and the installed executable separately.

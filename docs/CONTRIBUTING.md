@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 2.2 covers [Windows clipboard and local PNG](ARCHITECTURE.md#image-outputs) and [focused tests](TESTING.md#image-outputs). Preserve the experimental controls. Never replace a personal clipboard during testing. Stop before Phase 3, production UI, listener integration or Mode C.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 3.1 covers the [Windows region application](ARCHITECTURE.md#activation-and-lifetime) and [focused tests](TESTING.md#production-application). Preserve the experimental controls. Never replace a personal clipboard during testing. Stop before Phase 3.2, persistent integration or Mode C.
 
 ## Change workflow
 

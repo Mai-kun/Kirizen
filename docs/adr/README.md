@@ -2,8 +2,8 @@
 
 - [0001 · Product and runtime boundaries](0001-product-boundaries.md) — **Accepted**. Earlier platform scope **Superseded** by 0002. All other requirements stand.
 - [0002 · Platform strategy and distribution](0002-platform-strategy.md) — **Accepted** by owner direction. Windows 11 first, then Linux on Wayland and X11. The minimum Windows 11 build remains open.
-- [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Accepted** by the owner for this path only. Phase 2.1 implements the capture core. Overlay and listener integration remain deferred.
-- [0004 · Windows image outputs](0004-image-outputs.md) — **Proposed** for owner review. The implemented library choices are limited to opaque SDR crops. Independent clipboard handoff remains open.
+- [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Accepted** by the owner for this path only. Phase 3.1 integrates the selection worker and temporary listener.
+- [0004 · Windows image outputs](0004-image-outputs.md) — **Accepted** for the demonstrated local PNG path. Immediate Windows clipboard publication remains **Proposed** pending an independent handoff after publisher exit.
 
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 

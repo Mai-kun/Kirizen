@@ -1,6 +1,6 @@
 # 0004 · Windows image outputs
 
-- Status — Proposed for owner review
+- Status — **Accepted** by owner for local RGB8 PNG within Phase 2.2 coverage. **Proposed** for the conditional clipboard path. Independent handoff and paste after exit remain open in [Phase 3.1](../research/PHASE_3_1_REPORT.md).
 - Date — 2026-12-16
 
 ## Context

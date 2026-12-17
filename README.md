@@ -2,9 +2,21 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Local recording and OCR are longer-term goals.
 
-**Phase 2.2 · Windows clipboard and local PNG.** The root Rust library supports explicit clipboard publishing and lossless file export from an owned crop. See the [API](docs/ARCHITECTURE.md#image-outputs), [verification guide](docs/TESTING.md#image-outputs) and [results and gaps](docs/research/PHASE_2_2_REPORT.md). Paste after exit still requires a successful test on an isolated Windows clipboard. No production GUI is included.
+## Capture on Windows 11
 
-The [experimental worker and temporary listener](experiments/region/README.md) remain available for manual selection. Their [qualification](docs/research/PHASE_1_4_REPORT.md) missed both activation objectives. Output timings are separate from activation.
+Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it authorizes capture of **all displays**. Only the region you confirm can be copied or saved. The [capture limits](docs/ARCHITECTURE.md#visible-sdr-library) apply.
+
+| Action | Control |
+| --- | --- |
+| Select | Left-drag in either direction, including across a seam. Click once for a single pixel. Drag again to replace the region. |
+| Move | Arrow keys shift the selection one physical pixel |
+| Copy | Enter or Ctrl+C replaces the clipboard. Other apps can read the image. [Paste after exit still needs confirmation](docs/research/PHASE_3_1_REPORT.md#owner-checklist). |
+| Save | Ctrl+S opens the Windows Save dialog. Choose a **new** PNG in an existing trusted local folder. |
+| Cancel | Escape dismisses the selection or the save dialog |
+
+For temporary resident mode keep both binaries together in a trusted directory and run `target/release/kirizen-listener.exe`. Press **Ctrl+Alt+F8** to capture, **Ctrl+Alt+F9** to unregister and quit. Finish or cancel an open Save dialog separately. Direct capture needs no listener or installation.
+
+See [building and verification](docs/TESTING.md#production-application), [Phase 3.1 results](docs/research/PHASE_3_1_REPORT.md), [output library](docs/research/PHASE_2_2_REPORT.md) and [capture core](docs/research/PHASE_2_1_REPORT.md). The [region experiment](experiments/region/README.md) remains a regression control. The original [activation targets](docs/PERFORMANCE.md) remain missed.
 
 Earlier work includes the [integrated results](docs/research/PHASE_1_3_REPORT.md), [component comparison](docs/research/PHASE_1_2_REPORT.md), [startup and listener baseline](docs/research/PHASE_1_1_REPORT.md), [platform revision](docs/research/PHASE_0_1_REPORT.md) and [original foundation](docs/research/PHASE_0_REPORT.md).
 

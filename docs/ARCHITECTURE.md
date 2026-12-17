@@ -45,7 +45,7 @@ let copy_result = kirizen::clipboard::publish(crop.view());
 let file_result = kirizen::export::save_png(crop.view(), destination);
 ```
 
-Here `destination` is a borrowed absolute Windows path. Both modules accept the same immutable checked `ImageView`, so a failure leaves the image available. Never infer alpha from X or include padding. Check for cancellation before each action. Once started, native calls and encoding have no cancellation or deadline guarantee. Keep this work off the future overlay readiness path and out of the resident listener.
+Here `destination` is a borrowed absolute Windows path. Both modules accept the same immutable checked `ImageView`, so a failure leaves the image available. Never infer alpha from X or include padding. Check for cancellation before each action. Once started, native calls and encoding have no cancellation or deadline guarantee. Keep this work off the overlay readiness path and out of the resident listener.
 
 ### Windows clipboard
 
@@ -63,11 +63,15 @@ Keep the existing source-plus-crop check. For each output separately, count the 
 
 ## Activation and lifetime
 
-The owner accepted [ADR 0003](adr/0003-visible-sdr.md) for the Windows visible SDR region workflow. Later integration will use a single request worker with a detached GDI source DIB and a separate display buffer for the event-driven Win32 overlay. Direct activation runs that worker alone. Hotkey activation adds a minimal listener that launches one worker at a time and waits for completion. No image transport is needed. See [final qualification](research/PHASE_1_4_REPORT.md) for the limits of this evidence.
+The owner accepted [ADR 0003](adr/0003-visible-sdr.md) for the Windows visible SDR region workflow. The [worker](../src/main.rs) serializes requests by holding a session-local named mutex handle. Duplicate activation returns code 2 before capture. The worker scopes PMv2 to its thread. [Selection](../src/overlay.rs) borrows the detached GDI source and allocates one equally sized packed display buffer under the combined 256 MiB budget. Restore the old rectangle and redraw the new one on changes. Upload the full surface and draw localized hints separately on changes or invalidation. Focus loss, lost drag ownership, display changes and explicit cancellation discard the request.
+
+The [session](../src/session.rs) validates topology again after confirmation, drops the display buffer before allocating the exact crop and closes the frozen bitmap before output. Only explicit confirmation dispatches an action. A pre-transfer copy failure offers a manual PNG alternative. A post-transfer cleanup error warns without retrying. Ctrl+S loads the system dialog on demand, requests no addition to recent documents and retries a rejected destination only through a fresh dialog. Cancellation exits normally. No image transport, success prompt or saved preferences.
+
+The optional [listener](../src/bin/kirizen-listener.rs) registers Ctrl+Alt+F8 and Ctrl+Alt+F9 with repeat suppression. It waits for messages or completion of one child. Busy requests are discarded. F9 unregisters and requests closure of a matching worker overlay after a bounded startup wait. An unfinished dialog, slow startup or output may outlive listener shutdown. Do not terminate an in-progress save. See [application verification](research/PHASE_3_1_REPORT.md) and the [experimental control](research/PHASE_1_4_REPORT.md).
 
 | Mode | Entry and idle | End of request |
 | --- | --- | --- |
-| A · required, subject to Linux capabilities | Register available shortcuts, report conflicts, then block on OS events. Keep only the registration state, bounded dispatch settings and a way to reconfigure or quit. | Return to minimal idle after the last operation and window. Report any retained clipboard payload separately and include it in total idle cost. Explicit quit unregisters and terminates all roles. |
+| A · required, subject to Linux capabilities | Register available shortcuts, report conflicts, then block on OS events. Keep only the registration state, bounded dispatch settings and a way to reconfigure or quit. | Return to minimal idle after the last operation and window. Report any retained clipboard payload separately and include it in total idle cost. Explicit quit unregisters immediately. Pending user work exits on completion or cancellation. |
 | B · required | A user or supported OS launcher starts the executable for a request. With no Kirizen listener there is no Kirizen-owned global registration. | Complete or cancel requested operations, close windows, release resources and exit every owned process. No updater, tray helper or background history process remains. |
 | C · research only | A future study could retain a graphics device or capture initialization state. No continuous idle capture, rendering or polling. | No implementation or adoption without end-to-end evidence, cost accounting and authorization. |
 
