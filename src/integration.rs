@@ -41,12 +41,18 @@ pub fn startup() -> Result<bool> {
 
 /// Only launch the trusted sibling with an explicit open-dialog request.
 pub fn open_png() -> std::io::Result<()> {
+    worker("--open")
+}
+pub fn open_history() -> std::io::Result<()> {
+    worker("--history")
+}
+fn worker(arg: &str) -> std::io::Result<()> {
     let path = env::current_exe()?.with_file_name("kirizen.exe");
     let file = path.symlink_metadata()?;
     if !file.is_file() || file.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
-    let child = Command::new(path).arg("--open").spawn()?;
+    let child = Command::new(path).arg(arg).spawn()?;
     // SAFETY: offer foreground to this specific child.
     unsafe {
         AllowSetForegroundWindow(child.id());

@@ -29,9 +29,12 @@ impl View {
         }
     }
     pub fn layout(&mut self, w: i32, h: i32) {
-        let (w, h) = (w.clamp(1, 32767), h.clamp(1, 32767));
-        self.left += (w - self.width) / 2;
-        self.top += (h - self.height) / 2;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let (w, h) = (w.min(32767), h.min(32767));
+        self.left += w / 2 - self.width / 2;
+        self.top += h / 2 - self.height / 2;
         self.width = w;
         self.height = h;
         if self.fit {
@@ -105,6 +108,33 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resize_modes() {
+        let mut v = View::new(Layout::packed(960, 540).unwrap());
+        v.layout(992, 572);
+        assert!(v.fit);
+        assert_eq!((v.left, v.top, v.w, v.h), (16, 16, 960, 540));
+        v.layout(512, 400);
+        assert_eq!((v.left, v.top, v.w, v.h), (16, 65, 480, 270));
+        v.reset(false);
+        v.layout(1100, 700);
+        assert_eq!(v.factor(), 1.);
+        v.zoom(true, (550, 350));
+        v.pan(-10, -8);
+        let anchor = v.pixel((550, 350));
+        for step in 1..=100 {
+            v.layout(1100 + step, 700 + step);
+        }
+        assert_eq!(v.factor(), 1.25);
+        assert_eq!(v.pixel((600, 400)), anchor);
+        let before = v;
+        v.layout(0, 0);
+        assert_eq!(before, v);
+        v.reset(true);
+        assert!(v.fit);
+        assert_eq!(v.w, 1168);
+    }
+
     #[test]
     fn pointer_round_trip() {
         let mut v = View::new(Layout::packed(4096, 127).unwrap());

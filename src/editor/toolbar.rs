@@ -8,17 +8,33 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        System::LibraryLoader::{
+            GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        },
         UI::{
-            Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
-            Input::KeyboardAndMouse::EnableWindow,
+            Controls::{
+                DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, ODS_DISABLED, ODS_FOCUS,
+                ODS_SELECTED, TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW,
+                TTS_NOANIMATE, TTS_NOFADE, TTS_NOPREFIX, TTTOOLINFOW,
+            },
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus},
             WindowsAndMessaging::*,
         },
     },
-    core::{PCWSTR, w},
+    core::{PCWSTR, s, w},
 };
+
+const SWATCHES: [u32; 7] = [
+    0xeb4747, 0xf19834, 0xffe036, 0x24af79, 0x3577ec, 0x15191c, 0xffffff,
+];
+
+fn swatch(id: i32) -> Option<u32> {
+    SWATCHES
+        .get((id - 170) as usize)
+        .map(|c| c.swap_bytes() >> 8)
+}
 
 const COLOR: i32 = 140;
 const WIDTH: i32 = 141;
@@ -45,6 +61,7 @@ struct Paint {
     colors: Palette,
     dpi: u32,
     active: i32,
+    filled: bool,
     hot: HWND,
     owner: HWND,
 }
@@ -59,7 +76,7 @@ pub(super) fn hover(child: HWND) {
     unsafe {
         let next = if !child.is_null()
             && GetParent(child) == style.owner
-            && matches!(GetDlgCtrlID(child),100..=110|120..=129)
+            && matches!(GetDlgCtrlID(child),100..=116|120..=133|143|170..=180)
         {
             child
         } else {
@@ -77,8 +94,8 @@ pub(super) fn hover(child: HWND) {
     }
 }
 
-// Original 16-unit line glyphs, always paired with localized button names.
-fn glyph(dc: HDC, id: i32, dpi: u32, center: i32) {
+// Original 16-unit line glyphs, with localized native command names and tips.
+fn glyph(dc: HDC, id: i32, dpi: u32, center: i32, mid: i32) {
     let paths: &[&[(i32, i32)]] = match id {
         100 => &[
             &[(1, 15), (2, 10), (12, 0), (16, 4), (6, 14), (1, 15)],
@@ -130,6 +147,70 @@ fn glyph(dc: HDC, id: i32, dpi: u32, center: i32) {
             &[(0, 16), (16, 0), (16, 6)],
             &[(16, 0), (10, 0)],
         ],
+        111 => &[
+            &[
+                (8, 0),
+                (2, 9),
+                (2, 12),
+                (5, 15),
+                (10, 15),
+                (14, 12),
+                (14, 9),
+                (8, 0),
+            ],
+            &[(5, 10), (5, 11), (7, 13)],
+        ],
+        112 => &[
+            &[(1, 1), (15, 1), (15, 15), (1, 15), (1, 1)],
+            &[(1, 8), (15, 8)],
+            &[(8, 1), (8, 15)],
+            &[(3, 4), (5, 4)],
+            &[(11, 12), (13, 12)],
+        ],
+        113 => &[
+            &[
+                (4, 1),
+                (12, 1),
+                (15, 4),
+                (15, 12),
+                (12, 15),
+                (4, 15),
+                (1, 12),
+                (1, 4),
+                (4, 1),
+            ],
+            &[(6, 7), (8, 5), (8, 11)],
+            &[(6, 11), (10, 11)],
+        ],
+        114 => &[
+            &[(1, 15), (2, 11), (12, 1), (15, 4), (5, 14), (1, 15)],
+            &[(7, 3), (13, 9)],
+        ],
+        115 => &[
+            &[(0, 5), (16, 5), (16, 11), (0, 11), (0, 5)],
+            &[(2, 7), (14, 7)],
+            &[(2, 9), (14, 9)],
+            &[(1, 1), (9, 1)],
+            &[(1, 15), (12, 15)],
+        ],
+        116 => &[
+            &[(1, 8), (15, 8)],
+            &[(5, 4), (1, 8), (5, 12)],
+            &[(11, 4), (15, 8), (11, 12)],
+        ],
+        120 => &[
+            &[(6, 1), (1, 6), (6, 11)],
+            &[(1, 6), (10, 6), (14, 8), (15, 14)],
+        ],
+        121 => &[
+            &[(10, 1), (15, 6), (10, 11)],
+            &[(15, 6), (6, 6), (2, 8), (1, 14)],
+        ],
+        122 => &[
+            &[(2, 12), (1, 7), (4, 2), (9, 1), (14, 5), (14, 6)],
+            &[(14, 1), (14, 6), (9, 6)],
+            &[(7, 9), (13, 9), (13, 15), (7, 15), (7, 9)],
+        ],
         _ => return,
     };
     // SAFETY: borrowed owner-draw DC. Every path has at least two
@@ -137,7 +218,7 @@ fn glyph(dc: HDC, id: i32, dpi: u32, center: i32) {
     unsafe {
         for path in paths {
             for (i, &(x, y)) in path.iter().enumerate() {
-                let x = scaled(x + 15, dpi);
+                let x = mid + scaled(x, dpi) - scaled(8, dpi);
                 let y = center + scaled(y, dpi) - scaled(8, dpi);
                 if i == 0 {
                     MoveToEx(dc, x, y, null_mut());
@@ -152,7 +233,7 @@ fn glyph(dc: HDC, id: i32, dpi: u32, center: i32) {
 impl Paint {
     fn draw(self, item: DRAWITEMSTRUCT) {
         let id = item.CtlID as i32;
-        let active = id == self.active;
+        let active = id == self.active || (id == FILL && self.filled);
         let disabled = item.itemState & ODS_DISABLED != 0;
         let hot = item.hwndItem == self.hot && !disabled;
         let pressed = item.itemState & ODS_SELECTED != 0;
@@ -169,28 +250,69 @@ impl Paint {
                 return;
             }
             let brush = GetStockObject(DC_BRUSH);
-            SetDCBrushColor(
-                dc,
-                if pressed || disabled {
-                    p.background
+            let primary = (active || id == 129) && !disabled;
+            let scale = |v| scaled(v, self.dpi);
+            let custom = swatch(id);
+            let hover = if p.background == p.surface {
+                p.surface
+            } else {
+                // Bias each COLORREF channel slightly toward the user's accent.
+                let mut mix = 0u32;
+                for shift in [0, 8, 16] {
+                    let channel = |c: u32| (c >> shift) & 255u32;
+                    mix |= ((7 * channel(p.surface) + channel(p.accent)) / 8) << shift;
+                }
+                mix
+            };
+            let fill = custom.unwrap_or(if primary {
+                p.accent
+            } else if pressed || disabled {
+                p.background
+            } else if hot {
+                hover
+            } else {
+                p.surface
+            });
+            let ink = if primary || custom.is_some() {
+                if 299 * (fill & 255) + 587 * ((fill >> 8) & 255) + 114 * ((fill >> 16) & 255)
+                    > 118000
+                {
+                    0
                 } else {
-                    p.surface
-                },
-            );
+                    0xffffff
+                }
+            } else {
+                ink
+            };
+            let edge = if pressed {
+                ink
+            } else if hot || id == 128 {
+                p.accent
+            } else if custom.is_some() || p.background == p.surface {
+                p.muted
+            } else {
+                fill
+            };
+            SetDCBrushColor(dc, p.background);
             FillRect(dc, &area, brush);
-            if active || hot || pressed || id == 129 {
-                SetDCBrushColor(dc, if pressed { p.text } else { p.accent });
-                FrameRect(dc, &area, brush);
-            }
+            SelectObject(dc, brush);
+            SelectObject(dc, GetStockObject(DC_PEN));
+            SetDCBrushColor(dc, fill);
+            SetDCPenColor(dc, edge);
+            let radius = if custom.is_some() {
+                area.bottom
+            } else {
+                scale(11)
+            };
+            RoundRect(dc, 0, 0, area.right, area.bottom, radius, radius);
             if active {
-                let mut bar = area;
-                bar.right = scaled(5, self.dpi);
-                SetDCBrushColor(dc, p.accent);
-                FillRect(dc, &bar, brush);
-                bar.left = bar.right;
-                bar.right += scaled(1, self.dpi);
-                SetDCBrushColor(dc, p.text);
-                FillRect(dc, &bar, brush);
+                SetDCBrushColor(dc, ink);
+                let mut line = area;
+                line.top = area.bottom - scale(5);
+                line.bottom -= scale(3);
+                line.left = area.right / 3;
+                line.right = area.right - line.left;
+                FillRect(dc, &line, brush);
             }
             let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0);
             if font != 0 {
@@ -200,29 +322,72 @@ impl Paint {
             SetBkMode(dc, TRANSPARENT as i32);
             let mut label = [0u16; 96];
             let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
-            let align = if (100..=110).contains(&id) {
-                SelectObject(dc, GetStockObject(DC_PEN));
-                SetDCPenColor(dc, ink);
-                glyph(dc, id, self.dpi, area.bottom / 2);
-                area.left += scaled(44, self.dpi);
-                DT_LEFT
-            } else {
-                DT_CENTER
-            };
             if pressed {
-                OffsetRect(&mut area, 0, 1);
+                OffsetRect(&mut area, 0, scale(1));
             }
-            DrawTextW(
-                dc,
-                label.as_ptr(),
-                len,
-                &mut area,
-                align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-            );
-            if item.itemState & ODS_FOCUS != 0 {
+            if matches!(id,100..=116|120..=122) {
+                let pen = CreatePen(PS_SOLID, scale(2), ink);
+                SetDCPenColor(dc, ink);
+                if !pen.is_null() {
+                    SelectObject(dc, pen);
+                }
+                glyph(
+                    dc,
+                    id,
+                    self.dpi,
+                    (area.top + area.bottom) / 2,
+                    area.right / 2,
+                );
+                if !pen.is_null() {
+                    SelectObject(dc, GetStockObject(DC_PEN));
+                    DeleteObject(pen);
+                }
+            } else if id == 130 {
+                DrawTextW(
+                    dc,
+                    w!("OCR"),
+                    3,
+                    &mut area,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            } else if (177..=180).contains(&id) {
+                DrawTextW(
+                    dc,
+                    if id % 2 == 1 { w!("−") } else { w!("+") },
+                    1,
+                    &mut area,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            } else if custom.is_none() {
+                DrawTextW(
+                    dc,
+                    label.as_ptr(),
+                    len,
+                    &mut area,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+            }
+            if item.itemState & ODS_FOCUS != 0 || (hot && primary) {
                 let mut focus = item.rcItem;
-                InflateRect(&mut focus, -4, -4);
-                DrawFocusRect(dc, &focus);
+                InflateRect(&mut focus, -scale(2), -scale(2));
+                SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+                SetDCPenColor(dc, ink);
+                for _ in 0..if hot && item.itemState & ODS_FOCUS == 0 {
+                    1
+                } else {
+                    2
+                } {
+                    RoundRect(
+                        dc,
+                        focus.left,
+                        focus.top,
+                        focus.right,
+                        focus.bottom,
+                        radius,
+                        radius,
+                    );
+                    InflateRect(&mut focus, -1, -1);
+                }
             }
             RestoreDC(dc, saved);
         }
@@ -240,23 +405,125 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Op
     // supply a child DC synchronously. Stock brush remains owned by Windows.
     unsafe {
         match msg {
-            WM_DRAWITEM if lp != 0 && matches!(wp,100..=110|120..=129) => {
+            WM_DRAWITEM if lp != 0 && matches!(wp,100..=116|120..=133|143|170..=180) => {
                 style.draw(*(lp as *const DRAWITEMSTRUCT));
                 Some(1)
             }
+            WM_COMMAND if matches!((wp >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
+                if lp != 0 && GetParent(lp as HWND) == hwnd {
+                    InvalidateRect(lp as HWND, null(), 0);
+                }
+                None
+            }
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 let dc = wp as HDC;
-                let bg = if msg == WM_CTLCOLOREDIT {
+                let focused = msg == WM_CTLCOLOREDIT && GetFocus() == lp as HWND;
+                let bg = if focused {
+                    style.colors.text
+                } else if msg == WM_CTLCOLOREDIT {
                     style.colors.surface
                 } else {
                     style.colors.background
                 };
                 SetDCBrushColor(dc, bg);
                 SetBkColor(dc, bg);
-                SetTextColor(dc, style.colors.text);
+                SetTextColor(
+                    dc,
+                    if focused {
+                        style.colors.background
+                    } else {
+                        style.colors.text
+                    },
+                );
                 Some(GetStockObject(DC_BRUSH) as LRESULT)
             }
             _ => None,
+        }
+    }
+}
+
+// Load common controls only on demand. All labels outlive the tooltip and
+// are independent of document data, even while a modal window is running.
+struct Tips {
+    library: HMODULE,
+    window: HWND,
+    labels: Vec<Vec<u16>>,
+}
+
+impl Tips {
+    fn new(owner: HWND) -> Self {
+        // SAFETY: resolve only the System32 library and its parameterless
+        // InitCommonControls entry point. Keep the module live until Drop.
+        unsafe {
+            let library =
+                LoadLibraryExW(w!("comctl32.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            let mut window = null_mut();
+            if !library.is_null()
+                && let Some(proc) = GetProcAddress(library, s!("InitCommonControls"))
+            {
+                let init: unsafe extern "system" fn() = std::mem::transmute(proc);
+                init();
+                window = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                    TOOLTIPS_CLASSW,
+                    null(),
+                    WS_POPUP | TTS_NOPREFIX | TTS_NOANIMATE | TTS_NOFADE,
+                    0,
+                    0,
+                    0,
+                    0,
+                    owner,
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+            }
+            Self {
+                library,
+                window,
+                labels: Vec::new(),
+            }
+        }
+    }
+
+    fn register(&mut self, owner: HWND, target: HWND, label: &str) {
+        if self.window.is_null() {
+            return;
+        }
+        let mut words = wide(label);
+        let info = TTTOOLINFOW {
+            cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+            uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+            hwnd: owner,
+            uId: target as usize,
+            lpszText: words.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: all windows belong to the editor thread. The tooltip copies
+        // the descriptor synchronously. Moving the Vec preserves its buffer.
+        unsafe {
+            SendMessageW(
+                self.window,
+                TTM_ADDTOOLW,
+                0,
+                std::ptr::from_ref(&info) as isize,
+            );
+        }
+        self.labels.push(words);
+    }
+}
+
+impl Drop for Tips {
+    fn drop(&mut self) {
+        // SAFETY: destroy the owned tooltip and remove button subclasses
+        // before unloading common controls and dropping the label buffers.
+        unsafe {
+            if !self.window.is_null() {
+                DestroyWindow(self.window);
+            }
+            if !self.library.is_null() {
+                FreeLibrary(self.library);
+            }
         }
     }
 }
@@ -270,6 +537,7 @@ struct Control {
 pub(super) struct Toolbar {
     hwnd: HWND,
     controls: Vec<Control>,
+    tips: Tips,
     font: HFONT,
     tool: Tool,
 }
@@ -305,6 +573,32 @@ impl Toolbar {
         if h.is_null() {
             return Err(());
         }
+        if style & BS_OWNERDRAW as u32 == BS_OWNERDRAW as u32 {
+            let key = match id {
+                120 => "Ctrl+Z",
+                121 => "Ctrl+Y",
+                122 => "Ctrl+R",
+                124 => "Ctrl+0",
+                125 => "Ctrl+1",
+                126 => "Ctrl+−",
+                127 => "Ctrl++",
+                128 => "Ctrl+C",
+                129 => "Ctrl+S",
+                _ => "",
+            };
+            if id == FILL {
+                self.tips.register(
+                    self.hwnd,
+                    h,
+                    tr(("Toggle shape fill", "Переключить заливку фигуры")),
+                );
+            } else if key.is_empty() {
+                self.tips.register(self.hwnd, h, name);
+            } else {
+                self.tips
+                    .register(self.hwnd, h, &format!("{name}    {key}"));
+            }
+        }
         self.controls.push(Control {
             hwnd: h,
             group,
@@ -314,7 +608,23 @@ impl Toolbar {
     }
 
     fn field(&mut self, id: i32, label: &str, value: &str, x: i32, w: i32) -> Result<(), ()> {
-        self.child(w!("STATIC"), 0, label, 0, [x, 54, w, 21], id)?;
+        self.child(
+            w!("STATIC"),
+            0,
+            label,
+            0,
+            [
+                x,
+                54,
+                if matches!(id, WIDTH | TIP | SIZE | ALPHA | DENSITY) {
+                    120
+                } else {
+                    w
+                },
+                21,
+            ],
+            id,
+        )?;
         let style = if matches!(id, COLOR | INK | TEXT) {
             0
         } else {
@@ -324,7 +634,7 @@ impl Toolbar {
             w!("EDIT"),
             id,
             value,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32 | style,
+            WS_TABSTOP | ES_AUTOHSCROLL as u32 | style,
             [x, 75, w, 26],
             id,
         )?;
@@ -341,11 +651,13 @@ impl Toolbar {
             colors,
             dpi: 0,
             active: 100,
+            filled: false,
             hot: null_mut(),
         }));
         let mut bar = Self {
             hwnd,
             controls: Vec::new(),
+            tips: Tips::new(hwnd),
             font: null_mut(),
             tool: Tool::Pen,
         };
@@ -362,54 +674,127 @@ impl Toolbar {
             ("Crop", "Обрезка"),
             ("Pan", "Панорама"),
             ("Resize", "Размер"),
+            ("Blur", "Размытие"),
+            ("Pixelate", "Пикселизация"),
+            ("Step number", "Номер шага"),
+            ("Sample color", "Пипетка"),
+            ("Redact to PNG", "Скрыть в PNG"),
+            ("Double arrow", "Двойная стрелка"),
         ];
-        for (i, name) in names.into_iter().enumerate() {
-            let n = i as i32;
-            let y = 12
-                + n * 40
-                + if n >= 8 {
-                    12
-                } else if n >= 3 {
-                    6
+        for (y, caption, ids) in [
+            (12, ("Draw", "Рисование"), [100, 101, 102, 107, 113, 114]),
+            (134, ("Shapes", "Фигуры"), [103, 104, 116, 105, 106, 109]),
+            (
+                256,
+                ("Image", "Изображение"),
+                [108, 110, 111, 112, 115, 130],
+            ),
+        ] {
+            bar.child(w!("STATIC"), 0, tr(caption), 0, [12, y, 170, 20], 0)?;
+            for (i, id) in ids.into_iter().enumerate() {
+                let n = i as i32;
+                let label = if id == 130 {
+                    tr(("Recognize text", "Распознать текст"))
                 } else {
-                    0
+                    tr(names[(id - 100) as usize])
                 };
-            bar.child(w!("BUTTON"), 100 + n, tr(name), button, [12, y, 172, 37], 0)?;
+                bar.child(
+                    w!("BUTTON"),
+                    id,
+                    label,
+                    button,
+                    [12 + n % 3 * 58, y + 23 + n / 3 * 44, 53, 39],
+                    0,
+                )?;
+            }
         }
+        bar.child(w!("STATIC"), 190, tr(names[0]), 0, [12, 379, 170, 23], 0)?;
+        bar.child(
+            w!("BUTTON"),
+            133,
+            tr(("Choose color…", "Выбрать цвет…")),
+            button,
+            [12, 409, 169, 32],
+            0,
+        )?;
+        for (i, swatch) in SWATCHES.iter().enumerate() {
+            let i = i as i32;
+            bar.child(
+                w!("BUTTON"),
+                170 + i,
+                &format!("#{swatch:06X}"),
+                button,
+                [12 + i * 25, 451, 20, 20],
+                0,
+            )?;
+        }
+        bar.child(
+            w!("STATIC"),
+            0,
+            tr(("F6   Canvas", "F6   Холст")),
+            0,
+            [12, 498, 170, 24],
+            0,
+        )?;
         let row = [
-            (120, ("Undo", "Отменить"), 84),
-            (121, ("Redo", "Повторить"), 88),
-            (122, ("Rotate 90°", "Поворот 90°"), 102),
-            (124, ("Fit", "Вписать"), 72),
-            (125, ("100%", "100%"), 52),
+            (120, ("Undo", "Отменить"), 36),
+            (121, ("Redo", "Повторить"), 36),
+            (122, ("Rotate 90°", "Поворот 90°"), 36),
+            (124, ("Fit", "Вписать"), 70),
+            (125, ("100%", "100%"), 48),
             (126, ("−", "−"), 32),
             (127, ("+", "+"), 32),
-            (128, ("Copy", "Копия"), 64),
-            (129, ("Save PNG", "Сохранить PNG"), 122),
+            (131, ("JPEG", "JPEG"), 54),
+            (132, ("WebP", "WebP"), 59),
+            (128, ("Copy", "Копия"), 74),
+            (129, ("Save PNG", "Сохранить PNG"), 124),
         ];
         let mut x = 196;
         for (id, label, width) in row {
             bar.child(w!("BUTTON"), id, tr(label), button, [x, 12, width, 34], 0)?;
-            x += width + if matches!(id, 121 | 122 | 127) { 8 } else { 4 };
+            x += width
+                + if matches!(id, 121 | 122 | 127 | 132) {
+                    10
+                } else {
+                    4
+                };
         }
         let color = tr(("Color · hex", "Цвет · hex"));
-        let width = tr(("Width · px", "Толщина"));
-        let opacity = tr(("Opacity %", "Плотность %"));
-        bar.field(COLOR, color, "#EB4747", 196, 104)?;
-        bar.field(WIDTH, width, "4", 312, 92)?;
-        bar.field(ALPHA, opacity, "100", 416, 112)?;
+        let width = tr(("Width · px", "Толщина · px"));
+        let opacity = tr(("Opacity %", "Непрозр. %"));
+        bar.field(COLOR, color, "#EB4747", 196, 100)?;
+        bar.field(WIDTH, width, "4", 312, 60)?;
+        bar.field(ALPHA, opacity, "100", 444, 60)?;
         bar.child(
             w!("BUTTON"),
             FILL,
-            tr(("Fill shape", "Заливка")),
-            WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            [542, 74, 164, 26],
+            tr(("Outline", "Контур")),
+            button,
+            [580, 74, 148, 28],
             FILL,
         )?;
-        bar.field(INK, color, "#FFE036", 196, 104)?;
-        bar.field(TIP, width, "20", 312, 92)?;
-        bar.field(DENSITY, opacity, "40", 416, 112)?;
-        bar.field(SIZE, tr(("Size · px", "Кегль · px")), "28", 312, 92)?;
+        bar.field(INK, color, "#FFE036", 196, 100)?;
+        bar.field(TIP, width, "20", 312, 60)?;
+        bar.field(DENSITY, opacity, "40", 444, 60)?;
+        bar.field(SIZE, tr(("Size · px", "Кегль · px")), "28", 312, 60)?;
+        for (id, x, group, label) in [
+            (177, 376, 177, ("Decrease size", "Уменьшить размер")),
+            (178, 406, 177, ("Increase size", "Увеличить размер")),
+            (
+                179,
+                508,
+                179,
+                ("Decrease opacity", "Уменьшить непрозрачность"),
+            ),
+            (
+                180,
+                538,
+                179,
+                ("Increase opacity", "Увеличить непрозрачность"),
+            ),
+        ] {
+            bar.child(w!("BUTTON"), id, tr(label), button, [x, 74, 26, 28], group)?;
+        }
         bar.field(
             TEXT,
             tr((
@@ -417,8 +802,8 @@ impl Toolbar {
                 "Текст · щёлкните на изображении",
             )),
             "",
-            540,
-            342,
+            580,
+            301,
         )?;
         bar.field(NEW_W, tr(("Width · px", "Ширина · px")), "", 196, 112)?;
         bar.field(NEW_H, tr(("Height · px", "Высота · px")), "", 320, 112)?;
@@ -449,8 +834,29 @@ impl Toolbar {
                     "Восстанавливает исходные пиксели.",
                 ),
             ),
+            (
+                163,
+                (
+                    "Drag over sensitive pixels, then confirm a separate blacked-out PNG.",
+                    "Обведите секретные данные и подтвердите сохранение отдельного PNG с заливкой.",
+                ),
+            ),
+            (
+                164,
+                (
+                    "Click a pixel to pick its color.",
+                    "Щёлкните по пикселю для выбора цвета.",
+                ),
+            ),
+            (165, ("Cosmetic effect only", "Только визуальный эффект")),
         ] {
-            let x = if id == 162 { 420 } else { 196 };
+            let x = if id == 162 {
+                450
+            } else if id == 165 {
+                580
+            } else {
+                196
+            };
             bar.child(w!("STATIC"), 0, tr(label), 0, [x, 75, 876 - x, 26], id)?;
         }
         bar.update(Tool::Pen, false, false);
@@ -519,6 +925,10 @@ impl Toolbar {
                     self.font = font;
                 }
                 for child in &self.controls {
+                    if matches!(GetDlgCtrlID(child.hwnd),140..=142|144|148..=153) {
+                        let pad = px(5) as isize;
+                        SendMessageW(child.hwnd, EM_SETMARGINS, 3, pad | (pad << 16));
+                    }
                     let [x, y, width, height] = child.bounds.map(px);
                     MoveWindow(child.hwnd, x, y, width, height, 1);
                 }
@@ -544,6 +954,15 @@ impl Toolbar {
         // SAFETY: only our native controls on this GUI thread. Hidden groups
         // leave the dialog tab order. Button state changes request repaint.
         unsafe {
+            if prior != tool {
+                let mut title = [0u16; 80];
+                GetWindowTextW(
+                    self.control(100 + tool as i32),
+                    title.as_mut_ptr(),
+                    title.len() as i32,
+                );
+                SetWindowTextW(self.control(190), title.as_ptr());
+            }
             EnableWindow(self.control(120), undo as i32);
             EnableWindow(self.control(121), redo as i32);
             for id in [prior, tool] {
@@ -552,22 +971,34 @@ impl Toolbar {
             for child in &self.controls {
                 let show = match child.group {
                     0 => true,
-                    COLOR | ALPHA => matches!(
+                    ALPHA | 179
+                        if matches!(tool, Tool::Blur | Tool::Pixelate | Tool::Highlight) =>
+                    {
+                        child.group != ALPHA || tool != Tool::Highlight
+                    }
+                    177 if matches!(tool, Tool::Highlight | Tool::Text) => true,
+                    COLOR | ALPHA | 179 => matches!(
                         tool,
                         Tool::Pen
                             | Tool::Line
                             | Tool::Arrow
+                            | Tool::DoubleArrow
+                            | Tool::Step
                             | Tool::Rectangle
                             | Tool::Ellipse
                             | Tool::Text
                     ),
-                    WIDTH => matches!(
+                    WIDTH | 177 => matches!(
                         tool,
                         Tool::Pen
                             | Tool::Line
                             | Tool::Arrow
+                            | Tool::DoubleArrow
+                            | Tool::Step
                             | Tool::Rectangle
                             | Tool::Ellipse
+                            | Tool::Blur
+                            | Tool::Pixelate
                             | Tool::Erase
                     ),
                     FILL => matches!(tool, Tool::Rectangle | Tool::Ellipse),
@@ -577,6 +1008,9 @@ impl Toolbar {
                     160 => tool == Tool::Crop,
                     161 => tool == Tool::Pan,
                     162 => tool == Tool::Erase,
+                    163 => tool == Tool::Redact,
+                    164 => tool == Tool::Sample,
+                    165 => matches!(tool, Tool::Blur | Tool::Pixelate),
                     _ => false,
                 };
                 ShowWindow(child.hwnd, if show { SW_SHOWNA } else { SW_HIDE });
@@ -589,6 +1023,78 @@ impl Toolbar {
         // SAFETY: writable buffer includes room for the terminator.
         let n = unsafe { GetWindowTextW(self.control(id), buf.as_mut_ptr(), buf.len() as i32) };
         String::from_utf16(&buf[..n as usize]).map_err(|_| ())
+    }
+
+    fn write(&self, id: i32, text: &str) {
+        // SAFETY: text copied synchronously into a child of this toolbar.
+        unsafe {
+            SetWindowTextW(self.control(id), wide(text).as_ptr());
+        }
+    }
+
+    fn color_field(&self) -> i32 {
+        if self.tool == Tool::Highlight {
+            INK
+        } else {
+            COLOR
+        }
+    }
+
+    pub(super) fn set_color(&self, rgb: u32) {
+        self.write(self.color_field(), &format!("#{:06X}", rgb & 0xffffff));
+    }
+    pub(super) fn color(&self) -> u32 {
+        self.value(self.color_field())
+            .ok()
+            .and_then(|v| u32::from_str_radix(v.trim_start_matches('#'), 16).ok())
+            .unwrap_or_default()
+            & 0xffffff
+    }
+    pub(super) fn command(&self, id: i32) -> bool {
+        match id {
+            170..=176 => self.set_color(SWATCHES[(id - 170) as usize]),
+            177..=180 => {
+                let high = self.tool == Tool::Highlight;
+                let (field, min, max, step) = if id >= 179 {
+                    (if high { DENSITY } else { ALPHA }, 1, 100, 5)
+                } else if self.tool == Tool::Text {
+                    (SIZE, 8, 128, 1)
+                } else {
+                    (
+                        if high { TIP } else { WIDTH },
+                        if self.tool == Tool::Pixelate { 2 } else { 1 },
+                        64,
+                        1,
+                    )
+                };
+                let delta = if id % 2 == 1 { -step } else { step };
+                let old = self
+                    .value(field)
+                    .ok()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .unwrap_or(min);
+                self.write(
+                    field,
+                    &old.saturating_add(delta).clamp(min, max).to_string(),
+                );
+            }
+            FILL => {
+                if let Some(mut style) = PAINT.get() {
+                    style.filled = !style.filled;
+                    PAINT.set(Some(style));
+                    self.write(
+                        FILL,
+                        if style.filled {
+                            tr(("Filled", "Заливка"))
+                        } else {
+                            tr(("Outline", "Контур"))
+                        },
+                    );
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn options(&self) -> Result<Options, ()> {
@@ -614,7 +1120,7 @@ impl Toolbar {
                 options.resize = Some((number(NEW_W, 1, 16384)?, number(NEW_H, 1, 16384)?));
                 return Ok(options);
             }
-            Tool::Crop | Tool::Pan => return Ok(options),
+            Tool::Crop | Tool::Pan | Tool::Redact | Tool::Sample => return Ok(options),
             Tool::Erase => {
                 options.width = number(WIDTH, 1, 64)?;
                 return Ok(options);
@@ -628,17 +1134,18 @@ impl Toolbar {
             }
             _ => options.width = number(if high { TIP } else { WIDTH }, 1, 64)?,
         }
-        let color = self.value(if high { INK } else { COLOR })?;
-        let hex = color.strip_prefix('#').unwrap_or(&color);
-        if hex.len() != 6 || !hex.bytes().all(|v| v.is_ascii_hexdigit()) {
-            return Err(());
+        if !matches!(self.tool, Tool::Blur | Tool::Pixelate) {
+            let color = self.value(if high { INK } else { COLOR })?;
+            let hex = color.strip_prefix('#').unwrap_or(&color);
+            if hex.len() != 6 || !hex.bytes().all(|v| v.is_ascii_hexdigit()) {
+                return Err(());
+            }
+            options.color = u32::from_str_radix(hex, 16).map_err(|_| ())?;
         }
-        options.color = u32::from_str_radix(hex, 16).map_err(|_| ())?;
         let percent = number(if high { DENSITY } else { ALPHA }, 1, 100)?;
         options.opacity = ((percent * 255 + 50) / 100) as u8;
-        // SAFETY: reading our own checkbox state uses no pointers.
         options.fill = matches!(self.tool, Tool::Rectangle | Tool::Ellipse)
-            && unsafe { SendMessageW(self.control(FILL), BM_GETCHECK, 0, 0) } == 1;
+            && PAINT.get().is_some_and(|p| p.filled);
         Ok(options)
     }
 }

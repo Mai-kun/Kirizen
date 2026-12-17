@@ -25,6 +25,9 @@ pub enum Action {
     Both,
     Ask,
     Edit,
+    Ocr,
+    Scroll,
+    Sample,
 }
 
 /// Persist only the user chord. MOD_NOREPEAT is a registration flag.
@@ -73,6 +76,10 @@ pub struct Settings {
     pub accent: u32,
     pub action: Action,
     pub delay: u8,
+    pub history: bool,
+    pub history_limit: u16,
+    pub quality: u8,
+    pub template: String,
     pub hotkey: Hotkey,
     pub resident: bool,
     pub tray: bool,
@@ -91,6 +98,10 @@ impl Default for Settings {
             accent: 0x14796c,
             action: Action::Copy,
             delay: 0,
+            history: false,
+            history_limit: 20,
+            quality: 90,
+            template: crate::naming::DEFAULT.into(),
             hotkey: Hotkey {
                 modifiers: 3,
                 key: 0x77,
@@ -133,6 +144,13 @@ const LIMIT: usize = 32 * 1024;
 
 impl Settings {
     fn validate(&self) -> Result<(), ConfigError> {
+        if matches!(self.action, Action::Scroll | Action::Sample)
+            || !(1..=200).contains(&self.history_limit)
+            || !(1..=100).contains(&self.quality)
+            || !crate::naming::valid(&self.template)
+        {
+            return Err(Invalid);
+        }
         if !matches!(self.delay, 0 | 3 | 5 | 10) || !self.hotkey.valid() || self.accent > 0xffffff {
             return Err(Invalid);
         }
@@ -181,6 +199,10 @@ impl Settings {
         );
         text.make_ascii_lowercase();
         text.push_str(directory);
+        text.push_str(&format!(
+            "\nhistory={}\nhistory_limit={}\nquality={}\ntemplate={}",
+            self.history, self.history_limit, self.quality, self.template
+        ));
         if self.delay != 0 {
             text.push_str(&format!("\ndelay={}", self.delay));
         }
@@ -207,7 +229,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 14 || fields.insert(key, value).is_some() {
+            if fields.len() >= 18 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -244,6 +266,7 @@ impl Settings {
                 "both" => Action::Both,
                 "ask" => Action::Ask,
                 "edit" => Action::Edit,
+                "ocr" => Action::Ocr,
                 _ => return Err(Invalid),
             };
             settings.hotkey.modifiers = take("modifiers")?.parse().map_err(|_| Invalid)?;
@@ -262,6 +285,20 @@ impl Settings {
         {
             settings.delay = delay.parse().map_err(|_| Invalid)?;
         }
+        if version == 1 {
+            if let Some(v) = fields.remove("history") {
+                settings.history = v.parse().map_err(|_| Invalid)?
+            }
+            if let Some(v) = fields.remove("history_limit") {
+                settings.history_limit = v.parse().map_err(|_| Invalid)?
+            }
+            if let Some(v) = fields.remove("quality") {
+                settings.quality = v.parse().map_err(|_| Invalid)?
+            }
+            if let Some(v) = fields.remove("template") {
+                settings.template = v.to_owned()
+            }
+        }
         if !fields.is_empty() {
             return Err(Invalid);
         }
@@ -271,7 +308,7 @@ impl Settings {
 }
 
 #[cfg(windows)]
-pub use storage::{load, recover, save};
+pub use storage::{load, path, recover, save};
 
 #[cfg(windows)]
 mod storage {
@@ -324,7 +361,7 @@ mod storage {
         }
     }
 
-    fn path() -> Result<PathBuf, ConfigError> {
+    pub fn path() -> Result<PathBuf, ConfigError> {
         let exe = env::current_exe()?;
         local(&exe)?;
         if check(&exe.with_file_name("kirizen.portable"), false)? {
@@ -486,8 +523,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shortcuts_are_not_defaults() {
+        for action in [Action::Sample, Action::Scroll] {
+            assert!(
+                Settings {
+                    action,
+                    ..Default::default()
+                }
+                .encode()
+                .is_err()
+            );
+        }
+    }
+    #[test]
     fn defaults_migration_and_unicode_round_trip() {
         let defaults = Settings::default();
+        assert!(!defaults.history);
+        let text = defaults.encode().unwrap();
+        for (original, bad) in [
+            ("history_limit=20", "history_limit=0"),
+            ("quality=90", "quality=101"),
+            ("template=Kirizen", "template=..\\Kirizen"),
+            ("history=false", "history=yes"),
+        ] {
+            assert!(Settings::parse(text.replace(original, bad).as_bytes()).is_err())
+        }
         assert_eq!(defaults.hotkey.to_string(), "Ctrl+Alt+F8");
         assert_eq!(
             Settings::parse(defaults.encode().unwrap().as_bytes()).unwrap(),

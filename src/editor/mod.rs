@@ -7,6 +7,11 @@ mod raster;
 mod text;
 mod toolbar;
 mod viewport;
+#[cfg(test)]
+pub(crate) fn ocr_fixture(text: &str) -> (u32, u32, Vec<u8>) {
+    let m = text::render(text, 40).unwrap();
+    (m.width, m.height, m.coverage)
+}
 
 use document::{Document, Op};
 use kirizen::{
@@ -44,8 +49,14 @@ enum Tool {
     Crop,
     Pan,
     Resize,
+    Blur,
+    Pixelate,
+    Step,
+    Sample,
+    Redact,
+    DoubleArrow,
 }
-const TOOLS: [Tool; 11] = [
+const TOOLS: [Tool; 17] = [
     Tool::Pen,
     Tool::Highlight,
     Tool::Erase,
@@ -57,6 +68,12 @@ const TOOLS: [Tool; 11] = [
     Tool::Crop,
     Tool::Pan,
     Tool::Resize,
+    Tool::Blur,
+    Tool::Pixelate,
+    Tool::Step,
+    Tool::Sample,
+    Tool::Redact,
+    Tool::DoubleArrow,
 ];
 
 struct Mask {
@@ -65,6 +82,7 @@ struct Mask {
     coverage: Vec<u8>,
 }
 struct Mark {
+    number: u32,
     tool: Tool,
     points: Vec<(u32, u32)>,
     color: u32,
@@ -118,12 +136,29 @@ fn px(v: i32, dpi: u32) -> i32 {
 }
 
 impl Canvas {
+    fn resize(&mut self, mut area: RECT) {
+        self.bar = RECT {
+            top: area.bottom - px(32, self.dpi),
+            ..area
+        };
+        area.bottom = self.bar.top;
+        self.area = area;
+        self.view
+            .layout(area.right - area.left, area.bottom - area.top);
+    }
     fn paint(&mut self, dc: HDC, client: RECT) -> Result<(), ()> {
         let v = self.view;
         let mut status = format!(
-            "  {} × {}    ·    {:.0}%    ·    {} KiB    {}",
+            "  {} × {}    ·    {} {:.0}%    ·    {} KiB    {}",
             v.iw,
             v.ih,
+            if v.fit {
+                tr(("Fit", "Вписать"))
+            } else if v.factor() == 1.0 {
+                tr(("Actual", "Оригинал"))
+            } else {
+                tr(("Zoom", "Масштаб"))
+            },
             100. * v.factor(),
             self.doc.history_bytes().div_ceil(1024),
             self.feedback
@@ -208,6 +243,10 @@ impl Canvas {
         let Some(m) = self.drag.take() else {
             return Ok(());
         };
+        if m.tool == Tool::Redact {
+            let area = Rect::from_drag(m.points[0], *m.points.last().ok_or(())?).map_err(|_| ())?;
+            return crate::redact::release(self.doc.view(), area, self.doc.has_filter());
+        }
         let op = if m.tool == Tool::Crop {
             Op::Crop(Rect::from_drag(m.points[0], *m.points.last().ok_or(())?).map_err(|_| ())?)
         } else {
@@ -217,6 +256,9 @@ impl Canvas {
     }
     fn point(&mut self, p: (u32, u32)) -> Result<(), ()> {
         if let Some(m) = &mut self.drag {
+            if m.tool == Tool::Step {
+                return Ok(());
+            }
             if m.points.last() == Some(&p) {
                 return Ok(());
             }
@@ -243,7 +285,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         let command = match msg {
             WM_COMMAND => COMMAND,
             WM_CLOSE => CLOSE,
-            WM_SIZE => LAYOUT,
+            WM_SIZE => {
+                if wp as u32 == SIZE_MINIMIZED {
+                    return 0;
+                }
+                // The system sizing loop dispatches WM_SIZE synchronously and
+                // can defer our private layout message until mouse-up. Keep
+                // cached hit testing and paint geometry current inside it.
+                let mut client = RECT::default();
+                if GetClientRect(hwnd, &mut client) != 0 && client.right > 0 && client.bottom > 0 {
+                    STATE.with(|slot| {
+                        if let Ok(mut state) = slot.try_borrow_mut()
+                            && let Some(s) = state.as_mut()
+                        {
+                            s.resize(RECT {
+                                left: px(196, s.dpi),
+                                top: px(112, s.dpi),
+                                right: client.right - px(12, s.dpi),
+                                bottom: client.bottom,
+                            });
+                        }
+                    });
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                LAYOUT
+            }
             WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => THEME,
             WM_CANCELMODE => {
                 if GetCapture() == hwnd {
@@ -367,18 +433,10 @@ impl Editor<'_> {
         if r.bottom == 0 {
             return;
         }
-        let mut area = self.toolbar.layout(r.right, r.bottom, dpi);
-        let bar = RECT {
-            top: area.bottom - px(32, dpi),
-            ..area
-        };
-        area.bottom = bar.top;
+        let area = self.toolbar.layout(r.right, r.bottom, dpi);
         canvas(|s| {
             s.dpi = dpi;
-            s.area = area;
-            s.bar = bar;
-            s.view
-                .layout(area.right - area.left, area.bottom - area.top);
+            s.resize(area)
         });
         self.invalidate();
     }
@@ -436,17 +494,32 @@ impl Editor<'_> {
         if self.mouse {
             return Ok(());
         }
+        if self.toolbar.command(id) {
+            return Ok(());
+        }
         if canvas(|s| s.drag.is_some()) {
-            if matches!(id, 128 | 129) {
+            if matches!(id, 128..=132) && self.tool == Tool::Redact {
+                canvas(Canvas::finish)?;
+                self.refresh();
+                return Ok(());
+            }
+            if matches!(id, 128..=132) {
                 canvas(Canvas::finish)?;
                 self.refresh();
             } else {
                 self.cancel_drag();
             }
         }
+        if matches!(id, 128..=132) && self.tool == Tool::Redact {
+            error(tr((
+                "Drag a rectangle to export a redacted PNG. Switch tools to use the original document.",
+                "Выделите прямоугольник для сохранения PNG со скрытыми данными. Для работы с исходным документом смените инструмент.",
+            )));
+            return Ok(());
+        }
         canvas(|s| s.feedback = "");
         match id {
-            100..=110 => {
+            100..=116 => {
                 self.tool = TOOLS[(id - 100) as usize];
             }
             120 if canvas(|s| s.doc.can_undo()) => canvas(|s| s.doc.undo())?,
@@ -461,6 +534,26 @@ impl Editor<'_> {
                 s.view
                     .zoom(id == 127, (s.view.width / 2, s.view.height / 2))
             }),
+            130 => {
+                if let Err(message) = canvas(|s| crate::ocr::show(s.doc.view())) {
+                    error(message)
+                }
+            }
+            131 | 132 => {
+                let extension = if id == 131 { "jpg" } else { "webp" };
+                match canvas(|s| {
+                    crate::codecs::save(s.doc.view(), extension, self.settings.quality)
+                }) {
+                    Ok(true) => canvas(|s| s.feedback = tr(("Exported", "Экспортировано"))),
+                    Ok(false) => {}
+                    Err(message) => error(message),
+                }
+            }
+            133 => {
+                if let Some(rgb) = crate::color::choose(self.hwnd, self.toolbar.color()) {
+                    self.toolbar.set_color(rgb)
+                }
+            }
             128 | 129 => {
                 let action = if id == 128 {
                     Action::Copy
@@ -494,6 +587,14 @@ impl Editor<'_> {
         Ok(())
     }
 
+    fn sample(&mut self, point: (u32, u32)) -> Result<(), ()> {
+        let value = canvas(|s| crate::color::sample(s.doc.view(), point))?;
+        let Some(rgb) = crate::color::inspect(value)? else {
+            return Ok(());
+        };
+        self.toolbar.set_color(rgb);
+        self.command(100)
+    }
     fn start(&mut self, point: (u32, u32)) -> Result<(), ()> {
         let opt = self.toolbar.options()?;
         let mask = if self.tool == Tool::Text {
@@ -502,6 +603,7 @@ impl Editor<'_> {
             None
         };
         let m = Mark {
+            number: canvas(|s| s.doc.next_number()),
             tool: self.tool,
             points: vec![point],
             color: opt.color,
@@ -583,6 +685,10 @@ impl Editor<'_> {
                     unsafe {
                         ReleaseCapture();
                     }
+                    if self.tool == Tool::Sample && !self.middle {
+                        canvas(|s| s.drag = None);
+                        return self.sample(hit);
+                    }
                     canvas(|s| {
                         s.pan = None;
                         s.finish()
@@ -634,6 +740,7 @@ impl Editor<'_> {
             (VK_OEM_MINUS | VK_SUBTRACT, true) => 126,
             (VK_OEM_PLUS | VK_ADD, true) => 127,
             (VK_R, true) => 122,
+            (VK_T, true) => 130,
             _ => 0,
         };
         if id != 0 {
@@ -688,6 +795,10 @@ impl Editor<'_> {
             } else if let Some(point) = canvas(|s| s.cursor)
                 && !matches!(self.tool, Tool::Resize | Tool::Pan)
             {
+                if self.tool == Tool::Sample {
+                    self.sample(point)?;
+                    return Ok(true);
+                }
                 self.start(point)?;
                 if self.tool == Tool::Text {
                     canvas(Canvas::finish)?;

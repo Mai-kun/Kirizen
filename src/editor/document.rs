@@ -136,10 +136,17 @@ impl Canvas {
         let h = after.height();
         if let Op::Draw(mark) = op {
             if !matches!(mark.tool, Tool::Erase) {
-                return raster::draw(&mut self.pixels, &[], w, h, mark);
+                return raster::draw(&mut self.pixels, &[], w, h, mark, original.has_alpha());
             }
             if past.iter().all(|e| matches!(e.op, Op::Draw(_))) {
-                return raster::draw(&mut self.pixels, original.bytes(), w, h, mark);
+                return raster::draw(
+                    &mut self.pixels,
+                    original.bytes(),
+                    w,
+                    h,
+                    mark,
+                    original.has_alpha(),
+                );
             }
             // Reverse-map only the eraser's conservative bounds. Keep no
             // permanent transformed base or extra copy per history entry.
@@ -171,7 +178,7 @@ impl Canvas {
                     base[to..to + 4].copy_from_slice(&original.bytes()[from..from + 4]);
                 }
             }
-            return raster::draw(&mut self.pixels, &base, w, h, mark);
+            return raster::draw(&mut self.pixels, &base, w, h, mark, original.has_alpha());
         }
         let mut next = buffer(after.byte_len())?;
         for y in 0..h {
@@ -213,7 +220,24 @@ impl Document {
     }
 
     pub(super) fn view(&self) -> ImageView<'_> {
+        if self.original.view().has_alpha() {
+            return ImageView::bgra(self.current.layout, &self.current.pixels)
+                .expect("packed editor alpha");
+        }
         ImageView::new(self.current.layout, &self.current.pixels).expect("packed editor surface")
+    }
+
+    pub(super) fn has_filter(&self) -> bool {
+        self.log[..self.cursor]
+            .iter()
+            .any(|e| matches!(&e.op,Op::Draw(m) if matches!(m.tool,Tool::Blur|Tool::Pixelate)))
+    }
+
+    pub(super) fn next_number(&self) -> u32 {
+        1 + self.log[..self.cursor]
+            .iter()
+            .filter(|e| matches!(&e.op,Op::Draw(m) if m.tool==Tool::Step))
+            .count() as u32
     }
 
     pub(super) fn history_bytes(&self) -> usize {
@@ -301,6 +325,46 @@ impl Document {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "explicit synthetic long-history profile"]
+    fn profile() {
+        use std::time::Instant;
+        let mut d =
+            Document::new(OwnedImage::from_packed(3840, 1080, vec![255; 3840 * 1080 * 4]).unwrap())
+                .unwrap();
+        for n in 0..200 {
+            let stroke = Op::Draw(Mark {
+                tool: Tool::Pen,
+                number: 1,
+                points: vec![(300, n * 5 + 5), (600, n * 5 + 5)],
+                color: 0x588332,
+                width: 4,
+                opacity: 255,
+                fill: false,
+                mask: None,
+            });
+            let t = Instant::now();
+            d.apply(stroke).unwrap();
+            let draw = t.elapsed().as_nanos();
+            let t = Instant::now();
+            d.undo().unwrap();
+            let undo = t.elapsed().as_nanos();
+            let t = Instant::now();
+            d.redo().unwrap();
+            let redo = t.elapsed().as_nanos();
+            println!(
+                "history n={n} draw_ns={draw} undo_ns={undo} redo_ns={redo} bytes={}",
+                d.history_bytes()
+            );
+        }
+        for i in 0..3 {
+            d.apply(Op::Rotate).unwrap();
+            let t = Instant::now();
+            d.undo().unwrap();
+            println!("replay n={i} undo_ns={}", t.elapsed().as_nanos());
+        }
+    }
+
     fn indexed() -> Document {
         let bytes = (1..=6).flat_map(|b| [b, 7, 9, 47]).collect();
         Document::new(OwnedImage::from_packed(3, 2, bytes).unwrap()).unwrap()
@@ -319,6 +383,7 @@ mod tests {
     fn dot(tool: Tool, x: u32, y: u32) -> Op {
         Op::Draw(Mark {
             tool,
+            number: 1,
             points: vec![(x, y)],
             color: 0x55eeaa,
             width: 1,
@@ -326,6 +391,31 @@ mod tests {
             fill: false,
             mask: None,
         })
+    }
+
+    #[test]
+    fn alpha_and_steps_survive_geometry_and_undo() {
+        let mut d =
+            Document::new(OwnedImage::from_bgra(2, 1, vec![0, 0, 0, 0, 1, 2, 3, 111]).unwrap())
+                .unwrap();
+        assert_eq!(d.next_number(), 1);
+        d.apply(dot(Tool::Step, 0, 0)).unwrap();
+        assert_eq!(d.next_number(), 2);
+        assert_eq!(d.view().bytes()[3], 255);
+        d.undo().unwrap();
+        assert_eq!(d.next_number(), 1);
+        d.redo().unwrap();
+        d.apply(Op::Rotate).unwrap();
+        d.apply(dot(Tool::Erase, 0, 0)).unwrap();
+        assert!(d.view().has_alpha());
+        assert_eq!(&d.view().bytes()[..4], &[0; 4]);
+        d.apply(dot(Tool::Erase, 0, 1)).unwrap();
+        assert_eq!(&d.view().bytes()[4..], &[1, 2, 3, 111]);
+        assert!(!d.has_filter());
+        d.apply(dot(Tool::Blur, 0, 1)).unwrap();
+        assert!(d.has_filter());
+        d.undo().unwrap();
+        assert!(!d.has_filter());
     }
 
     #[test]

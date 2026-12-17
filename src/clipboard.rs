@@ -106,13 +106,21 @@ fn write_dib(image: ImageView<'_>, stride: usize, dst: &mut [u8]) {
             .iter()
             .zip(bgr.as_chunks_mut::<3>().0)
         {
-            output.copy_from_slice(&input[..3]);
+            if image.has_alpha() {
+                let a = u32::from(input[3]);
+                for i in 0..3 {
+                    output[i] = ((u32::from(input[i]) * a + 255 * (255 - a) + 127) / 255) as u8;
+                }
+            } else {
+                output.copy_from_slice(&input[..3]);
+            }
         }
     }
 }
 
 #[derive(Default)]
 struct Session {
+    text: bool,
     image: HGLOBAL,
     marker: HGLOBAL,
     window: HWND,
@@ -128,6 +136,9 @@ impl Session {
         if let Some(error @ Failure::Allocation(_)) = self.fault {
             return Err(error);
         }
+        self.allocate(size, |bytes| write_dib(image, stride, bytes))
+    }
+    fn allocate(&mut self, size: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), Failure> {
         // SAFETY: Both allocations are movable and exclusively owned until
         // transferred. The locked zeroed block covers the checked slice extent.
         // The borrow ends before unlocking. No pointer survives the call.
@@ -144,11 +155,7 @@ impl Session {
             if bits.is_null() {
                 return Err(Failure::Lock(GetLastError()));
             }
-            write_dib(
-                image,
-                stride,
-                std::slice::from_raw_parts_mut(bits.cast(), size),
-            );
+            fill(std::slice::from_raw_parts_mut(bits.cast(), size));
             // A final unlock returns zero on success and clears last error.
             SetLastError(0);
             let locked = GlobalUnlock(self.image);
@@ -240,7 +247,15 @@ impl Session {
     ) -> Result<(), Failure> {
         set(format, self.marker).map_err(Failure::SetMarker)?;
         self.marker = null_mut();
-        set(CF_DIB, self.image).map_err(Failure::SetImage)?;
+        set(
+            if self.text {
+                13 /* CF_UNICODETEXT */
+            } else {
+                CF_DIB
+            },
+            self.image,
+        )
+        .map_err(Failure::SetImage)?;
         self.image = null_mut();
         Ok(())
     }
@@ -312,6 +327,32 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.cleanup();
     }
+}
+
+/// Immediate Unicode text, with the same exclusion marker and ownership rules.
+pub fn publish_text(text: &str) -> Result<(), ClipboardError> {
+    let mut session = Session {
+        text: true,
+        ..Default::default()
+    };
+    let result = if text.is_empty() || text.len() > 1024 * 1024 || text.contains('\0') {
+        Err(Failure::InvalidPayload)
+    } else {
+        let size = (text.encode_utf16().count() + 1) * 2;
+        session
+            .allocate(size, |out| {
+                for (dest, u) in out
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(text.encode_utf16().chain([0]))
+                {
+                    dest.copy_from_slice(&u.to_le_bytes());
+                }
+            })
+            .and_then(|_| session.transfer())
+    };
+    session.finish(result)
 }
 
 /// Replace the Windows clipboard with an opaque 24-bit CF_DIB from a checked view.

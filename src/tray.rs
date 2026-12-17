@@ -96,7 +96,6 @@ fn capture_icon() -> HICON {
 }
 
 pub struct Tray {
-    shell: Option<Shell>,
     data: NOTIFYICONDATAW,
     restart: u32,
     enabled: bool,
@@ -110,7 +109,6 @@ impl Tray {
         // treated as failure and never matched as a WM_NULL notification.
         let restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         Self {
-            shell: Shell::open(),
             data: NOTIFYICONDATAW {
                 cbSize: size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
@@ -129,27 +127,31 @@ impl Tray {
         }
     }
 
-    fn notify(&self, message: u32) -> bool {
-        self.shell.as_ref().is_some_and(|shell| {
-            // SAFETY: complete, initialized, borrowed structure. The Shell
-            // copies the data during the call. Its module and the icon remain
-            // alive until after NIM_DELETE. The callback has no Rust pointer.
-            unsafe { (shell.notify)(message, &self.data) != 0 }
-        })
+    fn remove(&self) -> bool {
+        Shell::open().is_some_and(|shell| self.notify(&shell, NIM_DELETE))
+    }
+    fn notify(&self, shell: &Shell, message: u32) -> bool {
+        // SAFETY: complete, initialized, borrowed structure. The Shell
+        // copies the data during the call. Pin the module through this
+        // call, keep the icon until deletion. The callback has no Rust pointer.
+        unsafe { (shell.notify)(message, &self.data) != 0 }
     }
 
     fn install(&self) -> bool {
+        let Some(shell) = Shell::open() else {
+            return false;
+        };
         // TaskbarCreated also fires on primary DPI changes. In that case the
         // icon can still exist, so an ADD failure can be recovered by MODIFY.
         self.restart != 0
             && !self.data.hIcon.is_null()
-            && (self.notify(NIM_ADD) || self.notify(NIM_MODIFY))
-            && self.notify(NIM_SETVERSION)
+            && (self.notify(&shell, NIM_ADD) || self.notify(&shell, NIM_MODIFY))
+            && self.notify(&shell, NIM_SETVERSION)
     }
 
     pub fn update(&mut self, enabled: bool, binding: &str) -> bool {
         if !enabled {
-            let removed = !self.enabled || self.notify(NIM_DELETE);
+            let removed = !self.enabled || self.remove();
             self.enabled = !removed;
             return removed;
         }
@@ -239,7 +241,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         if self.enabled {
-            self.notify(NIM_DELETE);
+            self.remove();
         }
         if !self.data.hIcon.is_null() {
             // SAFETY: this is the unique nonshared icon from CreateIcon.

@@ -21,6 +21,7 @@ pub mod export;
 pub mod image;
 #[cfg(windows)]
 pub mod input;
+pub mod naming;
 
 #[cfg(windows)]
 pub mod windows;

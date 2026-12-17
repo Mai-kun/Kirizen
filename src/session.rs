@@ -12,7 +12,7 @@ use kirizen::{
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr::{null, null_mut},
 };
 use windows_sys::{
@@ -56,6 +56,34 @@ fn request(
     let frozen = windows::capture().map_err(capture_message)?;
     mark("pixels");
     let selection = overlay::select(&frozen, settings);
+    if let Ok(Some((rect, Action::Sample, _))) = selection {
+        let [x, y, _, _] = rect.bounds();
+        let preview = crate::color::sample(frozen.view(), (x, y));
+        frozen.close().map_err(capture_message)?;
+        preview
+            .and_then(crate::color::inspect)
+            .map_err(|_| tr(("Cannot inspect that pixel.", "Не удалось прочитать цвет.")))?;
+        return Ok((true, false, false));
+    }
+    if let Ok(Some((rect, Action::Scroll, ref mask))) = selection {
+        if mask.is_some() {
+            return Err(tr((
+                "Scroll capture needs a rectangle.",
+                "Для прокрутки нужен прямоугольник.",
+            )));
+        }
+        let source = windows::discover().map_err(capture_message)?;
+        if &source != frozen.source() {
+            return Err(tr(key::COULD_NOT_COMPLETE_THE_SELECTION));
+        }
+        frozen.close().map_err(capture_message)?;
+        let result = crate::scroll::run(&source, rect)?;
+        drop(guard);
+        if let Some(image) = result {
+            crate::editor::run(settings, image, true).map_err(|_| tr(key::EDIT_FAILED))?;
+        }
+        return Ok((true, false, false));
+    }
     let output = match selection {
         Ok(Some((rect, action, mask))) => {
             // A display change may have occurred during interaction.
@@ -73,7 +101,26 @@ fn request(
                         } else {
                             crate::previous::remember(frozen.source(), rect);
                         }
-                        Ok(Some((image, action)))
+                        let mode = if image.has_alpha() {
+                            "freeform"
+                        } else if image.view().layout() == frozen.source().layout() {
+                            "desktop"
+                        } else if frozen.source().outputs().iter().any(|o| {
+                            let (x, y) = frozen.source().origin();
+                            let [a, b, c, d] = o.bounds;
+                            rect.bounds()
+                                == [
+                                    (a - x) as u32,
+                                    (b - y) as u32,
+                                    (c - x) as u32,
+                                    (d - y) as u32,
+                                ]
+                        }) {
+                            "monitor"
+                        } else {
+                            "region"
+                        };
+                        Ok(Some((image, action, mode)))
                     })
                     .map_err(|_| tr(key::COULD_NOT_CROP_THE_IMAGE))
             }
@@ -83,7 +130,7 @@ fn request(
     };
     frozen.close().map_err(capture_message)?;
     mark("closed");
-    let Some((image, mut action)) = output? else {
+    let Some((image, mut action, mode)) = output? else {
         return Ok((true, false, false));
     };
     if action == Action::Ask {
@@ -92,12 +139,23 @@ fn request(
         };
         action = choice;
     }
+    if action == Action::Ocr {
+        drop(guard);
+        crate::ocr::show(image.view())?;
+        return Ok((true, false, false));
+    }
+    if crate::history::record(image.view(), settings).is_err() {
+        error(tr((
+            "Could not update local history. Check access and space.",
+            "Не удалось обновить историю. Проверьте права и место.",
+        )));
+    }
     if action == Action::Edit {
         drop(guard);
         crate::editor::run(settings, image, true).map_err(|_| tr(key::EDIT_FAILED))?;
         return Ok((true, false, false));
     }
-    let result = publish(image.view(), action, settings.directory.as_deref());
+    let result = publish(image.view(), action, settings, mode);
     drop(image);
     let (copy, save) = result.successes();
     Ok((result.report(), copy, save))
@@ -120,6 +178,7 @@ fn choice(id: i32) -> Option<Action> {
         2 => Some(Action::Save),
         3 => Some(Action::Both),
         4 => Some(Action::Edit),
+        5 => Some(Action::Ocr),
         _ => None,
     }
 }
@@ -131,6 +190,7 @@ fn choose() -> Result<Option<Action>, &'static str> {
         tr(key::SAVE_PNG),
         tr(key::COPY_AN_D_SAVE),
         tr(key::EDIT_LABEL),
+        tr(("Recognize text", "Распознать текст")),
         tr(key::C_ANCEL),
     ];
     // SAFETY: the owner is a temporary window of a system class on this thread.
@@ -201,23 +261,41 @@ pub(crate) fn edited_output(
     action: Action,
     settings: &Settings,
 ) -> (bool, bool) {
-    let result = publish(image, action, settings.directory.as_deref());
+    let result = publish(image, action, settings, "edited");
     let done = result.successes();
     result.report();
     done
 }
 
-fn publish(image: ImageView<'_>, action: Action, directory: Option<&Path>) -> Outputs {
-    let copy = matches!(action, Action::Copy | Action::Both).then(|| clipboard::publish(image));
+pub(crate) fn confirm(message: &str) -> bool {
+    let words: Vec<_> = message.encode_utf16().chain([0]).collect();
+    // SAFETY: modal prompt copies live terminated text on this thread.
+    unsafe {
+        MessageBoxW(
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow(),
+            words.as_ptr(),
+            w!("Kirizen"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
+    }
+}
+fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str) -> Outputs {
+    let copy = (matches!(action, Action::Copy | Action::Both)
+        && (!image.has_alpha()
+            || confirm(tr((
+                "Copy on an opaque white background? PNG preserves transparency.",
+                "Скопировать на белом фоне? PNG сохраняет прозрачность.",
+            )))))
+    .then(|| clipboard::publish(image));
     let mut copy_error_shown = false;
     let save = if matches!(action, Action::Save | Action::Both) {
         // Attempt the requested save regardless of the clipboard outcome.
-        save(image, directory)
+        save(image, Some(settings), mode)
     } else if let Some(Err(e @ ClipboardError::BeforeTransfer { .. })) = copy {
         let answer = offer_save(copy_error(e));
         copy_error_shown = answer != 0;
         if answer == IDYES {
-            save(image, None)
+            save(image, None, mode)
         } else {
             Ok(false)
         }
@@ -289,6 +367,7 @@ fn offer_save(reason: &str) -> i32 {
     }
 }
 
+#[cfg(test)]
 fn filename(utc: SYSTEMTIME) -> String {
     format!(
         "Kirizen-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}Z.png",
@@ -296,16 +375,39 @@ fn filename(utc: SYSTEMTIME) -> String {
     )
 }
 
-fn save(image: ImageView<'_>, directory: Option<&Path>) -> Status {
-    let mut automatic = directory.map(|folder| {
-        let mut utc = SYSTEMTIME::default();
-        // SAFETY: writable local SYSTEMTIME. Windows fills it synchronously.
-        unsafe { GetSystemTime(&mut utc) };
-        folder.join(filename(utc))
-    });
+pub(crate) fn save(image: ImageView<'_>, settings: Option<&Settings>, mode: &str) -> Status {
+    let mut automatic = None;
+    let mut seq = 1u16;
+    let mut utc = SYSTEMTIME::default();
+    // SAFETY: Windows fills this writable stack value synchronously.
+    unsafe { GetSystemTime(&mut utc) };
+    let generated = |seq: u16| {
+        let config = settings?;
+        let root = config.directory.as_ref()?;
+        let date = format!("{:04}{:02}{:02}", utc.wYear, utc.wMonth, utc.wDay);
+        let time = format!(
+            "{:02}{:02}{:02}-{:03}Z",
+            utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds
+        );
+        let name = kirizen::naming::stem(
+            &config.template,
+            &date,
+            &time,
+            image.layout().width(),
+            image.layout().height(),
+            mode,
+            seq,
+        )?;
+        Some(root.join(format!("{name}.png")))
+    };
+    if settings.is_some_and(|s| s.directory.is_some()) {
+        automatic = generated(seq);
+        if automatic.is_none() {
+            return Err(tr(key::CHOOSE_A_NEW_PNG_FILE));
+        }
+    }
     loop {
-        // Try the configured path only once. The existing no-replace
-        // publisher arbitrates races. Any retry needs a fresh dialog.
+        // Retry only confirmed name collisions using the no-replace publisher.
         let was_automatic = automatic.is_some();
         let path = match automatic.take() {
             Some(path) => path,
@@ -320,6 +422,14 @@ fn save(image: ImageView<'_>, directory: Option<&Path>) -> Status {
             Ok(()) => {
                 mark("saved");
                 return Ok(true);
+            }
+            Err(ExportError::AlreadyExists)
+                if was_automatic
+                    && seq < 100
+                    && settings.is_some_and(|s| s.template.contains("{seq}")) =>
+            {
+                seq += 1;
+                automatic = generated(seq);
             }
             Err(ExportError::AlreadyExists) => error(tr(key::FILE_ALREADY_EXISTS_CHOOSE_A)),
             Err(ExportError::InvalidPath | ExportError::Create(_) | ExportError::Publish(_)) => {
@@ -351,13 +461,25 @@ fn destination() -> Result<Option<PathBuf>, ()> {
     picker(false)
 }
 pub(crate) fn picker(open: bool) -> Result<Option<PathBuf>, ()> {
+    file_dialog(open, "png")
+}
+pub(crate) fn file_dialog(open: bool, ext: &str) -> Result<Option<PathBuf>, ()> {
     let mut name = vec![0u16; 32_768];
+    let (title, filter, extension) = match ext {
+        "jpg" => (w!("Kirizen — JPEG"), w!("JPEG (*.jpg)\0*.jpg\0"), w!("jpg")),
+        "webp" => (
+            w!("Kirizen — WebP"),
+            w!("WebP (*.webp)\0*.webp\0"),
+            w!("webp"),
+        ),
+        _ => (w!("Kirizen — PNG"), w!("PNG (*.png)\0*.png\0"), w!("png")),
+    };
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
-        lpstrTitle: w!("Kirizen — PNG"),
-        lpstrFilter: w!("PNG (*.png)\0*.png\0"),
+        lpstrTitle: title,
+        lpstrFilter: filter,
         nFilterIndex: 1,
-        lpstrDefExt: w!("png"),
+        lpstrDefExt: extension,
         lpstrFile: name.as_mut_ptr(),
         nMaxFile: name.len() as u32,
         Flags: (if open { OFN_FILEMUSTEXIST } else { 0 })
@@ -415,7 +537,8 @@ mod tests {
         assert_eq!(choice(2), Some(Action::Save));
         assert_eq!(choice(3), Some(Action::Both));
         assert_eq!(choice(4), Some(Action::Edit));
-        for id in [-1, 0, 5] {
+        assert_eq!(choice(5), Some(Action::Ocr));
+        for id in [-1, 0, 6] {
             assert_eq!(choice(id), None);
         }
     }

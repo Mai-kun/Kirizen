@@ -8,6 +8,12 @@ use kirizen::{
 use std::ptr::null_mut;
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
+fn checker(pixel: [u8; 4], x: i32, y: i32) -> [u8; 3] {
+    let matte = if (x ^ y) & 8 == 0 { 220 } else { 170 };
+    let [b, g, r, a] = pixel.map(u32::from);
+    [b, g, r].map(|c| ((c * a + matte * (255 - a) + 127) / 255) as u8)
+}
+
 #[derive(Default)]
 pub(super) struct Surface {
     dc: HDC,
@@ -91,8 +97,14 @@ impl Surface {
         Ok(())
     }
 
-    fn preview(&mut self, view: View, mark: &Mark) -> Result<(), ()> {
-        if matches!(mark.tool, Tool::Pan | Tool::Resize | Tool::Text) || mark.points.is_empty() {
+    fn preview(&mut self, view: View, image: ImageView<'_>, drag: Option<&Mark>) -> Result<(), ()> {
+        let drag = drag.filter(|mark| {
+            !matches!(
+                mark.tool,
+                Tool::Pan | Tool::Resize | Tool::Text | Tool::Sample
+            ) && !mark.points.is_empty()
+        });
+        if drag.is_none() && !image.has_alpha() {
             return Ok(());
         }
         if self.axes != Some(view) {
@@ -111,7 +123,28 @@ impl Surface {
             std::slice::from_raw_parts_mut(self.bits, (self.width * self.height * 4) as usize)
         };
         let row = (self.width * 4) as usize;
-        if mark.tool == Tool::Crop {
+        let w = view.iw as u32;
+        let h = view.ih as u32;
+        let sample = |x: usize, y: usize| {
+            let i = (y * view.iw as usize + x) * 4;
+            let bytes = image.bytes();
+            [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
+        };
+        if image.has_alpha() {
+            for j in self.y[0]..self.y[view.ih as usize] {
+                for i in self.x[0]..self.x[view.iw as usize] {
+                    let (x, y) = view.pixel((i, j));
+                    let start = j as usize * row + i as usize * 4;
+                    pixels[start..start + 3].copy_from_slice(&checker(
+                        sample(x as usize, y as usize),
+                        i,
+                        j,
+                    ));
+                }
+            }
+        }
+        let Some(mark) = drag else { return Ok(()) };
+        if matches!(mark.tool, Tool::Crop | Tool::Redact) {
             let (x, y) = mark.points[0];
             let &(u, v) = mark.points.last().ok_or(())?;
             if x.max(u) >= view.iw as u32 || y.max(v) >= view.ih as u32 {
@@ -123,7 +156,12 @@ impl Surface {
                 for i in self.x[0]..self.x[view.iw as usize] {
                     let start = j as usize * row + i as usize * 4;
                     let rgb = &mut pixels[start..start + 3];
-                    if i < left || i >= right || j < top || j >= bottom {
+                    let outside = i < left || i >= right || j < top || j >= bottom;
+                    if mark.tool == Tool::Redact {
+                        if !outside {
+                            rgb.fill(0)
+                        }
+                    } else if outside {
                         for c in rgb {
                             *c >>= 1;
                         }
@@ -134,7 +172,32 @@ impl Surface {
             }
             return Ok(());
         }
-        raster::visit(view.iw as u32, view.ih as u32, mark, |x, y, coverage| {
+        if matches!(mark.tool, Tool::Blur | Tool::Pixelate) {
+            return raster::filter(
+                image.bytes(),
+                w,
+                h,
+                mark,
+                image.has_alpha(),
+                |x, y, color| {
+                    let (x, y) = (x as usize, y as usize);
+                    for j in self.y[y]..self.y[y + 1] {
+                        for i in self.x[x]..self.x[x + 1] {
+                            let start = j as usize * row + i as usize * 4;
+                            if image.has_alpha() {
+                                pixels[start..start + 3].copy_from_slice(&checker(color, i, j));
+                            } else {
+                                pixels[start..start + 3].copy_from_slice(&color[..3]);
+                            }
+                        }
+                    }
+                },
+            );
+        }
+        raster::visit(w, h, mark, |x, y, coverage| {
+            let mut color = sample(x as usize, y as usize);
+            let n = if image.has_alpha() { 4 } else { 3 };
+            raster::blend(&mut color[..n], mark, coverage, x, y);
             let (x, y) = (x as usize, y as usize);
             for j in self.y[y]..self.y[y + 1] {
                 for i in self.x[x]..self.x[x + 1] {
@@ -144,8 +207,10 @@ impl Surface {
                         // Restoration requires document history. Show its
                         // footprint until release without replaying on move.
                         rgb.fill(if (i ^ j) & 4 == 0 { 220 } else { 92 });
+                    } else if image.has_alpha() {
+                        rgb.copy_from_slice(&checker(color, i, j))
                     } else {
-                        raster::blend(rgb, mark, coverage)
+                        rgb.copy_from_slice(&color[..3]);
                     }
                 }
             }
@@ -186,28 +251,27 @@ impl Surface {
             let brush = GetStockObject(DC_BRUSH);
             SetDCBrushColor(self.dc, colors.surface);
             if FillRect(self.dc, &canvas, brush) == 0
-                || StretchDIBits(
-                    self.dc,
-                    view.left,
-                    view.top,
-                    view.w,
-                    view.h,
-                    0,
-                    0,
-                    view.iw,
-                    view.ih,
-                    image.bytes().as_ptr().cast(),
-                    &header(view.iw, view.ih),
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                ) <= 0
+                || (!image.has_alpha()
+                    && StretchDIBits(
+                        self.dc,
+                        view.left,
+                        view.top,
+                        view.w,
+                        view.h,
+                        0,
+                        0,
+                        view.iw,
+                        view.ih,
+                        image.bytes().as_ptr().cast(),
+                        &header(view.iw, view.ih),
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    ) <= 0)
             {
                 return Err(());
             }
         }
-        if let Some(mark) = drag {
-            self.preview(view, mark)?;
-        }
+        self.preview(view, image, drag)?;
         // SAFETY: caller lends the current paint DC. Cursor coordinates
         // and rectangles are client-local. GDI never retains their pointers.
         // Subsequent CPU writes are preceded by GdiFlush in preview().
@@ -227,7 +291,8 @@ impl Surface {
                         FillRect(self.dc, &r, brush);
                     }
                 }
-                DrawFocusRect(self.dc, &canvas);
+                SetDCBrushColor(self.dc, colors.accent);
+                FrameRect(self.dc, &canvas, brush);
             }
             if BitBlt(dc, area.left, area.top, w, h, self.dc, 0, 0, SRCCOPY) == 0 {
                 return Err(());
@@ -252,6 +317,12 @@ fn edges(out: &mut Vec<i32>, len: i32, scaled: i32, offset: i32, extent: i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checker_ignores_hidden_colors() {
+        assert_eq!(checker([255, 0, 0, 0], 0, 0), [220; 3]);
+        assert_eq!(checker([1, 2, 3, 255], 0, 0), [1, 2, 3]);
+        assert_eq!(checker([0, 0, 0, 128], 8, 0), [85; 3]);
+    }
     #[test]
     fn preview_projects_the_same_pixels_as_hit_testing() {
         let mut x = Vec::new();

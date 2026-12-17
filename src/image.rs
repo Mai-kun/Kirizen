@@ -1,6 +1,5 @@
-//! Checked, top-down BGRX8 images. Bytes are blue, green, red, reserved.
-//! Crops preserve X verbatim. Consumers must ignore it and discard it or
-//! explicitly replace it with opaque alpha (255) before any RGBA conversion.
+//! Checked, top-down BGRX8 or straight (unassociated) BGRA8 images. Byte
+//! three is reserved unless the view explicitly reports an alpha channel.
 
 use std::fmt;
 
@@ -46,7 +45,7 @@ fn row_bytes(width: u32) -> Result<usize, ImageError> {
         .ok_or(ImageError::Overflow)
 }
 
-/// A top-down BGRX8 layout with an exact stride for every row, including the last.
+/// A four-byte layout with an exact stride for every row, including the last.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Layout {
     width: u32,
@@ -163,6 +162,7 @@ impl Rect {
 pub struct ImageView<'a> {
     layout: Layout,
     bytes: &'a [u8],
+    alpha: bool,
 }
 
 impl<'a> ImageView<'a> {
@@ -172,7 +172,22 @@ impl<'a> ImageView<'a> {
         if bytes.len() != layout.byte_len {
             return Err(ImageError::StorageMismatch);
         }
-        Ok(Self { layout, bytes })
+        Ok(Self {
+            layout,
+            bytes,
+            alpha: false,
+        })
+    }
+
+    /// Borrow straight BGRA8 samples. Never call this on a native BGRX DIB.
+    pub fn bgra(layout: Layout, bytes: &'a [u8]) -> Result<Self, ImageError> {
+        let mut view = Self::new(layout, bytes)?;
+        view.alpha = true;
+        Ok(view)
+    }
+
+    pub fn has_alpha(self) -> bool {
+        self.alpha
     }
 
     pub fn validate_layout(self, expected: Layout) -> Result<(), ImageError> {
@@ -210,7 +225,28 @@ impl<'a> ImageView<'a> {
         {
             bytes.extend_from_slice(&row[range.clone()]);
         }
-        Ok(OwnedImage { layout, bytes })
+        Ok(OwnedImage {
+            layout,
+            bytes,
+            alpha: self.alpha,
+        })
+    }
+
+    /// Explicit conversion to opaque BGRX on white, in sample space.
+    /// Retaining both images must fit the normal crop budget.
+    pub fn on_white(self) -> Result<OwnedImage, ImageError> {
+        let mut image = self.crop(Rect::new(0, 0, self.layout.width, self.layout.height)?)?;
+        if self.alpha {
+            for px in image.bytes.as_chunks_mut::<4>().0 {
+                let a = u16::from(px[3]);
+                for v in &mut px[..3] {
+                    *v = 255 - ((u16::from(255 - *v) * a + 127) / 255) as u8;
+                }
+                px[3] = 0;
+            }
+            image.alpha = false;
+        }
+        Ok(image)
     }
 }
 
@@ -218,6 +254,7 @@ impl<'a> ImageView<'a> {
 pub struct OwnedImage {
     layout: Layout,
     bytes: Vec<u8>,
+    alpha: bool,
 }
 
 impl OwnedImage {
@@ -230,13 +267,38 @@ impl OwnedImage {
     pub fn from_packed(width: u32, height: u32, bytes: Vec<u8>) -> Result<Self, ImageError> {
         let layout = Layout::packed(width, height)?;
         ImageView::new(layout, &bytes)?;
-        Ok(Self { layout, bytes })
+        Ok(Self {
+            layout,
+            bytes,
+            alpha: false,
+        })
+    }
+
+    /// Take ownership of packed straight BGRA8. Ignore fully transparent
+    /// colors when displaying or publishing untrusted pixel buffers.
+    pub fn from_bgra(width: u32, height: u32, bytes: Vec<u8>) -> Result<Self, ImageError> {
+        let mut image = Self::from_packed(width, height, bytes)?;
+        image.alpha = true;
+        Ok(image)
+    }
+
+    pub fn has_alpha(&self) -> bool {
+        self.alpha
+    }
+
+    /// Initialize coverage before masking an opaque desktop selection.
+    pub fn make_opaque_bgra(&mut self) {
+        for pixel in self.bytes.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        self.alpha = true;
     }
 
     pub fn view(&self) -> ImageView<'_> {
         ImageView {
             layout: self.layout,
             bytes: &self.bytes,
+            alpha: self.alpha,
         }
     }
 }
@@ -244,6 +306,21 @@ impl OwnedImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_is_explicit_and_survives_cropping() {
+        let source = [0, 0, 0, 128, 9, 8, 7, 0, 22];
+        let layout = Layout::new(2, 1, 9).unwrap();
+        let raw = ImageView::new(layout, &source).unwrap();
+        let alpha = ImageView::bgra(layout, &source).unwrap();
+        assert!(!raw.has_alpha());
+        assert_eq!(raw.on_white().unwrap().view().bytes(), &source[..8]);
+        let crop = alpha.crop(Rect::new(0, 0, 2, 1).unwrap()).unwrap();
+        assert!(crop.has_alpha() && crop.view().has_alpha());
+        let white = crop.view().on_white().unwrap();
+        assert!(!white.has_alpha());
+        assert_eq!(white.view().bytes(), &[127, 127, 127, 0, 255, 255, 255, 0]);
+    }
 
     #[test]
     fn single_pixel_preserves_bgr_and_reserved_byte() {

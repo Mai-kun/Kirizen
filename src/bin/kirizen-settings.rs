@@ -25,11 +25,16 @@ use windows_sys::{
         },
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
         UI::{
-            Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, ODS_FOCUS, ODS_SELECTED},
+            Controls::{
+                DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT,
+                ODS_COMBOBOXEDIT, ODS_SELECTED, ODT_COMBOBOX, WM_MOUSELEAVE,
+            },
             HiDpi::*,
             Input::KeyboardAndMouse::{
-                EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT, VK_TAB,
+                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, TME_LEAVE,
+                TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_SHIFT, VK_TAB,
             },
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
     },
@@ -47,6 +52,12 @@ const BINDINGS: i32 = 102;
 const APPEARANCE: i32 = 103;
 const PRIVACY: i32 = 104;
 const ABOUT: i32 = 105;
+const FILES: i32 = 106;
+const TEMPLATE: i32 = 160;
+const QUALITY: i32 = 161;
+const HISTORY: i32 = 162;
+const LIMIT: i32 = 163;
+const BROWSE: i32 = 164;
 const LANGUAGE: i32 = 110;
 const RESIDENT: i32 = 111;
 const TRAY: i32 = 112;
@@ -76,12 +87,13 @@ const MODIFIERS: [(u32, &str); 6] = [
 ];
 const LANGUAGES: [Language; 3] = [Language::System, Language::English, Language::Russian];
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-const ACTIONS: [Action; 5] = [
+const ACTIONS: [Action; 6] = [
     Action::Copy,
     Action::Save,
     Action::Both,
     Action::Ask,
     Action::Edit,
+    Action::Ocr,
 ];
 const DELAY: i32 = 124;
 const DELAYS: [u8; 4] = [0, 3, 5, 10];
@@ -122,11 +134,270 @@ struct Paint {
     section: i32,
     indicator: i32,
     dpi: u32,
+    hover: i32,
 }
 
 thread_local! { static PAINT: Cell<Paint> = Cell::new(Paint::default()); }
 
+fn toggle(id: i32) -> bool {
+    matches!(
+        id,
+        RESIDENT..=STARTUP | HINTS | NOTICES | ANIMATIONS | SOUND | HISTORY
+    )
+}
+
+fn combo(id: i32) -> bool {
+    matches!(id, LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME)
+}
+
+fn field(id: i32) -> bool {
+    matches!(id, FOLDER | ACCENT | QUALITY | LIMIT | TEMPLATE)
+}
+
+// Keep native input, accessibility providers and the OS-managed popup. This
+// subclass only changes the closed field, toggle and edit presentation.
+unsafe extern "system" fn field_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    token: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: installed only on children in this thread. No application pointers
+    // cross the subclass boundary. WM_PRINTCLIENT borrows its caller's DC.
+    unsafe {
+        let id = GetDlgCtrlID(hwnd);
+        match msg {
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, Some(field_proc), token);
+            }
+            WM_MOUSEMOVE if PAINT.get().hover != id => {
+                let mut watch = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                if TrackMouseEvent(&mut watch) != 0 {
+                    PAINT.set(Paint {
+                        hover: id,
+                        ..PAINT.get()
+                    });
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            WM_MOUSELEAVE if PAINT.get().hover == id => {
+                PAINT.set(Paint {
+                    hover: 0,
+                    ..PAINT.get()
+                });
+                InvalidateRect(hwnd, null(), 0);
+            }
+            WM_PAINT | WM_PRINTCLIENT if combo(id) || toggle(id) || field(id) => {
+                let printing = msg == WM_PRINTCLIENT;
+                let edit = field(id);
+                if edit {
+                    DefSubclassProc(hwnd, msg, wp, lp);
+                }
+                let mut ps = PAINTSTRUCT::default();
+                let dc = if printing {
+                    wp as HDC
+                } else if edit {
+                    GetDC(hwnd)
+                } else {
+                    BeginPaint(hwnd, &mut ps)
+                };
+                if !dc.is_null() {
+                    PAINT.get().draw_field(hwnd, dc, id);
+                }
+                if !printing {
+                    if edit {
+                        ReleaseDC(hwnd, dc);
+                    } else {
+                        EndPaint(hwnd, &ps);
+                    }
+                }
+                return 0;
+            }
+            WM_SETFOCUS | WM_KILLFOCUS | BM_SETCHECK | CB_SETCURSEL | WM_LBUTTONUP
+            | WM_LBUTTONDOWN | WM_ENABLE => {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
+
+fn mix(a: u32, b: u32, weight: u32) -> u32 {
+    let c =
+        |shift: u32| (((a >> shift) & 255) * (100 - weight) + ((b >> shift) & 255) * weight) / 100;
+    c(0) | (c(8) << 8) | (c(16) << 16)
+}
+
+fn contrasting(color: u32) -> u32 {
+    if (color & 255) * 299 + ((color >> 8) & 255) * 587 + ((color >> 16) & 255) * 114 > 145000 {
+        0
+    } else {
+        0xffffff
+    }
+}
+
 impl Paint {
+    fn draw_field(self, hwnd: HWND, dc: HDC, id: i32) {
+        // SAFETY: all queried controls are native children. Text is copied into
+        // a bounded stack buffer. Restore stock objects before returning.
+        unsafe {
+            let saved = SaveDC(dc);
+            if saved == 0 {
+                return;
+            }
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r);
+            let px = |n| scale(n, self.dpi.max(96));
+            let brush = GetStockObject(DC_BRUSH);
+            let focused = GetFocus() == hwnd;
+            let enabled = IsWindowEnabled(hwnd) != 0;
+            let hot = self.hover == id && enabled;
+            let edge = if focused {
+                self.text
+            } else if hot {
+                self.accent
+            } else {
+                mix(self.surface, self.text, 22)
+            };
+            let ink = if enabled { self.text } else { self.muted };
+            if field(id) {
+                SetDCBrushColor(dc, edge);
+                FrameRect(dc, &r, brush);
+                RestoreDC(dc, saved);
+                return;
+            }
+            SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ);
+            SelectObject(dc, brush);
+            SelectObject(dc, GetStockObject(DC_PEN));
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, ink);
+            SetDCBrushColor(dc, self.background);
+            FillRect(dc, &r, brush);
+            let mut area = r;
+            if toggle(id) {
+                let checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == 1;
+                let center = r.bottom / 2;
+                let base = if !enabled {
+                    self.muted
+                } else if checked {
+                    self.accent
+                } else {
+                    self.surface
+                };
+                let knob = if checked {
+                    contrasting(base)
+                } else {
+                    self.muted
+                };
+                SetDCPenColor(dc, if hot { self.text } else { self.muted });
+                SetDCBrushColor(dc, base);
+                RoundRect(
+                    dc,
+                    px(4),
+                    center - px(10),
+                    px(40),
+                    center + px(10),
+                    px(20),
+                    px(20),
+                );
+                SetDCBrushColor(dc, knob);
+                SetDCPenColor(dc, knob);
+                let x = if checked { px(30) } else { px(14) };
+                Ellipse(dc, x - px(6), center - px(6), x + px(6), center + px(6));
+                area.left = px(52);
+            } else {
+                SetDCPenColor(dc, edge);
+                SetDCBrushColor(dc, self.surface);
+                RoundRect(dc, 0, 0, r.right, r.bottom, px(9), px(9));
+                SetDCPenColor(dc, ink);
+                let (x, y) = (r.right - px(17), r.bottom / 2);
+                for dy in [0, 1] {
+                    MoveToEx(dc, x - px(5), y - px(2) + dy, null_mut());
+                    LineTo(dc, x, y + px(3) + dy);
+                    LineTo(dc, x + px(5), y - px(2) + dy);
+                }
+                area.left = px(11);
+                area.right -= px(32);
+            }
+            let mut label = [0u16; 160];
+            let n = GetWindowTextW(hwnd, label.as_mut_ptr(), label.len() as i32);
+            DrawTextW(
+                dc,
+                label.as_ptr(),
+                n,
+                &mut area,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+            if focused {
+                InflateRect(&mut r, -1, -1);
+                SetDCBrushColor(dc, self.text);
+                FrameRect(dc, &r, brush);
+            }
+            RestoreDC(dc, saved);
+        }
+    }
+
+    fn popup_item(self, item: DRAWITEMSTRUCT) {
+        if item.itemID == u32::MAX {
+            return;
+        }
+        // SAFETY: The combo owns immutable strings inserted by populate.
+        // Bound each item by its native length before the synchronous copy.
+        unsafe {
+            let mut label = [0u16; 128];
+            let idx = item.itemID as usize;
+            let len = SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, idx, 0);
+            if len < 0 || len as usize >= label.len() {
+                return;
+            }
+            if SendMessageW(
+                item.hwndItem,
+                CB_GETLBTEXT,
+                idx,
+                label.as_mut_ptr() as LPARAM,
+            ) != len
+            {
+                return;
+            }
+            let dc = item.hDC;
+            let saved = SaveDC(dc);
+            if saved == 0 {
+                return;
+            }
+            let mut area = item.rcItem;
+            let active =
+                item.itemState & ODS_SELECTED != 0 && item.itemState & ODS_COMBOBOXEDIT == 0;
+            SetDCBrushColor(dc, if active { self.accent } else { self.surface });
+            FillRect(dc, &area, GetStockObject(DC_BRUSH));
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(
+                dc,
+                if active {
+                    contrasting(self.accent)
+                } else {
+                    self.text
+                },
+            );
+            area.left += scale(10, self.dpi);
+            DrawTextW(
+                dc,
+                label.as_ptr(),
+                len as i32,
+                &mut area,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            RestoreDC(dc, saved);
+        }
+    }
+
     fn draw_button(self, item: DRAWITEMSTRUCT) {
         let id = item.CtlID as i32;
         let active = self.section == id;
@@ -138,27 +409,80 @@ impl Paint {
             let dc = item.hDC;
             let saved = SaveDC(dc);
             let brush = GetStockObject(DC_BRUSH);
-            SetDCBrushColor(
+            let navigation = (GENERAL..=FILES).contains(&id);
+            let base = if navigation {
+                self.surface
+            } else {
+                self.background
+            };
+            let hot = self.hover == id;
+            let color = if id == IDOK {
+                mix(
+                    self.accent,
+                    self.text,
+                    if pressed {
+                        28
+                    } else if hot {
+                        12
+                    } else {
+                        0
+                    },
+                )
+            } else if active || pressed || hot {
+                mix(
+                    self.surface,
+                    self.accent,
+                    if pressed {
+                        32
+                    } else if active {
+                        21
+                    } else {
+                        10
+                    },
+                )
+            } else {
+                self.surface
+            };
+            SetDCBrushColor(dc, base);
+            FillRect(dc, &area, brush);
+            SelectObject(dc, brush);
+            SelectObject(dc, GetStockObject(DC_PEN));
+            SetDCBrushColor(dc, color);
+            SetDCPenColor(
                 dc,
-                if active ^ pressed {
-                    self.background
+                if GetFocus() == item.hwndItem {
+                    self.text
+                } else if !navigation && id != IDOK {
+                    mix(self.surface, self.text, 20)
                 } else {
-                    self.surface
+                    color
                 },
             );
-            FillRect(dc, &area, brush);
-            if id == IDOK || pressed {
-                SetDCBrushColor(dc, self.accent);
-                FrameRect(dc, &area, brush);
-            }
+            let radius = scale(10, self.dpi);
+            RoundRect(
+                dc,
+                area.left,
+                area.top,
+                area.right,
+                area.bottom,
+                radius,
+                radius,
+            );
             let mut label = [0u16; 96];
             let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
-            SetTextColor(dc, self.text);
+            SetTextColor(
+                dc,
+                if id == IDOK {
+                    contrasting(color)
+                } else {
+                    self.text
+                },
+            );
             SetBkMode(dc, TRANSPARENT as i32);
-            if id >= GENERAL {
+            if navigation {
                 area.left += scale(14, self.dpi);
             }
-            let align = if id >= GENERAL { DT_LEFT } else { DT_CENTER };
+            let align = if navigation { DT_LEFT } else { DT_CENTER };
             DrawTextW(
                 dc,
                 label.as_ptr(),
@@ -166,11 +490,6 @@ impl Paint {
                 &mut area,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | align,
             );
-            if item.itemState & ODS_FOCUS != 0 {
-                let mut focus = item.rcItem;
-                InflateRect(&mut focus, -3, -3);
-                DrawFocusRect(dc, &focus);
-            }
             RestoreDC(dc, saved);
         }
     }
@@ -230,8 +549,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_PAINT => style.draw_background(hwnd),
             WM_ERASEBKGND => return 1,
+            WM_MEASUREITEM if lp != 0 && combo(wp as i32) => {
+                let info = &mut *(lp as *mut MEASUREITEMSTRUCT);
+                info.itemHeight = scale(32, GetDpiForWindow(hwnd).max(96)) as u32;
+                return 1;
+            }
             WM_DRAWITEM if lp != 0 => {
-                style.draw_button(*(lp as *const DRAWITEMSTRUCT));
+                let item = *(lp as *const DRAWITEMSTRUCT);
+                if item.CtlType == ODT_COMBOBOX {
+                    style.popup_item(item);
+                } else {
+                    style.draw_button(item);
+                }
                 return 1;
             }
             WM_CTLCOLORBTN | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
@@ -319,6 +648,13 @@ impl Form {
         if hwnd.is_null() {
             return Err(());
         }
+        // SAFETY: all controls are thread-local. The subclass has static
+        // lifetime and drops its registration as the child is destroyed.
+        if style & WS_TABSTOP != 0
+            && unsafe { SetWindowSubclass(hwnd, Some(field_proc), 1, 0) } == 0
+        {
+            return Err(());
+        }
         self.controls.push(Control {
             hwnd,
             id,
@@ -363,7 +699,9 @@ impl Form {
             id,
             w!("COMBOBOX"),
             "",
-            WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+            WS_TABSTOP
+                | WS_VSCROLL
+                | (CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED) as u32,
             [x, y, 210, 270],
         )?;
         // SAFETY: string combo copies each NUL-terminated item synchronously.
@@ -386,7 +724,7 @@ impl Form {
             id,
             w!("EDIT"),
             label,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
             [236, y, width, 28],
         )?;
         // SAFETY: scalar limit, in UTF-16 code units.
@@ -412,6 +750,7 @@ impl Form {
             tr(key::APPEARANCE),
             tr(key::PRIVACY),
             tr(key::ABOUT),
+            tr(("Files", "Файлы")),
         ];
         self.child(0, BRAND, w!("STATIC"), "Kirizen", 0, [32, 28, 155, 40])?;
         let button = WS_TABSTOP | BS_OWNERDRAW as u32;
@@ -496,6 +835,7 @@ impl Form {
                 tr(key::COPY_AND_SAVE),
                 tr(key::ASK_EVERY_TIME),
                 tr(key::EDIT_LABEL),
+                tr(("Recognize text", "Распознать текст")),
             ],
             ACTIONS.iter().position(|v| *v == cfg.action).ok_or(())?,
             236,
@@ -549,7 +889,7 @@ impl Form {
             OPEN,
             w!("BUTTON"),
             tr(key::OPEN_PNG),
-            WS_TABSTOP | BS_PUSHBUTTON as u32,
+            button,
             [236, 378, 210, 32],
         )?;
         self.text(BINDINGS, 0, tr(key::CAPTURE_SHORTCUT), 87, 24)?;
@@ -664,6 +1004,63 @@ impl Form {
         )?;
         self.text(ABOUT, 0, "MIT  ·  © 2026 Mai-kun", 265, 28)?;
 
+        self.text(
+            FILES,
+            0,
+            tr((
+                "Automatic PNG name · UTC",
+                "Имя PNG при автосохранении · UTC",
+            )),
+            79,
+            22,
+        )?;
+        self.edit(FILES, TEMPLATE, &cfg.template, 103, 470)?;
+        self.text(
+            FILES,
+            HELP,
+            "{date}   {time}   {width}   {height}   {mode}   {seq}",
+            139,
+            24,
+        )?;
+        self.text(
+            FILES,
+            0,
+            tr(("JPEG quality · 1–100", "Качество JPEG · 1–100")),
+            173,
+            22,
+        )?;
+        self.edit(FILES, QUALITY, &cfg.quality.to_string(), 197, 90)?;
+        self.check(
+            FILES,
+            HISTORY,
+            tr((
+                "Keep local screenshot history",
+                "Хранить снимки на этом устройстве",
+            )),
+            236,
+            cfg.history,
+        )?;
+        self.text(FILES,HELP,tr((
+            "Anyone with folder access can see originals stored beside settings, even after redaction or a canceled save. Turning this off keeps past images.",
+            "Оригиналы видны всем с доступом к папке настроек даже после скрытия данных или отмены сохранения. Отключение не очистит историю."
+        )),272,74)?;
+        self.text(
+            FILES,
+            0,
+            tr(("Keep 1–200 entries", "Хранить 1–200 снимков")),
+            354,
+            23,
+        )?;
+        self.edit(FILES, LIMIT, &cfg.history_limit.to_string(), 380, 90)?;
+        self.child(
+            FILES,
+            BROWSE,
+            w!("BUTTON"),
+            tr(("Open history", "Открыть историю")),
+            button,
+            [469, 375, 235, 38],
+        )?;
+
         self.child(0, STATUS, w!("STATIC"), "", 0, [236, 447, 194, 30])?;
         self.child(
             0,
@@ -729,6 +1126,22 @@ impl Form {
                     _ => fonts[0],
                 };
                 SendMessageW(control.hwnd, WM_SETFONT, font as WPARAM, 0);
+                if combo(control.id) {
+                    SendMessageW(control.hwnd, CB_SETITEMHEIGHT, 0, scale(32, dpi) as LPARAM);
+                    SendMessageW(
+                        control.hwnd,
+                        CB_SETITEMHEIGHT,
+                        usize::MAX,
+                        scale(30, dpi) as LPARAM,
+                    );
+                } else if field(control.id) {
+                    SendMessageW(
+                        control.hwnd,
+                        EM_SETMARGINS,
+                        EC_LEFTMARGIN as usize,
+                        scale(8, dpi) as LPARAM,
+                    );
+                }
                 MoveWindow(control.hwnd, x, y, w, h, 0);
             }
             for f in std::mem::replace(&mut self.fonts, fonts) {
@@ -899,7 +1312,34 @@ impl Form {
         {
             return Err(tr(key::ENTER_A_FULL_LOCAL_FOLDER));
         }
+        let template = self.value(TEMPLATE).ok_or(invalid)?;
+        if !kirizen::naming::valid(&template) {
+            return Err(tr((
+                "Check the name template in Files.",
+                "Проверьте шаблон имени в разделе «Файлы».",
+            )));
+        }
+        let quality = self
+            .value(QUALITY)
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|v| (1..=100).contains(v))
+            .ok_or(tr((
+                "JPEG quality must be 1–100.",
+                "Качество JPEG должно быть от 1 до 100.",
+            )))?;
+        let history_limit = self
+            .value(LIMIT)
+            .and_then(|v| v.parse::<u16>().ok())
+            .filter(|v| (1..=200).contains(v))
+            .ok_or(tr((
+                "History limit must be 1–200.",
+                "Число снимков должно быть от 1 до 200.",
+            )))?;
         Ok(Settings {
+            history: self.checked(HISTORY),
+            history_limit,
+            quality,
+            template,
             language: *LANGUAGES.get(self.selected(LANGUAGE)).ok_or(invalid)?,
             theme: *THEMES.get(self.selected(THEME)).ok_or(invalid)?,
             accent: self
@@ -980,13 +1420,9 @@ impl Form {
     fn command(&mut self, wp: usize) -> Result<bool, ()> {
         let id = (wp & 0xffff) as i32;
         let event = (wp >> 16) as u32;
-        if matches!(
-            id,
-            RESIDENT..=STARTUP | HINTS | NOTICES | ANIMATIONS | SOUND
-        ) && event == 0
-            || matches!(id, LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME)
-                && event == CBN_SELCHANGE
-            || matches!(id, FOLDER | ACCENT) && event == EN_CHANGE
+        if toggle(id) && event == 0
+            || combo(id) && event == CBN_SELCHANGE
+            || field(id) && event == EN_CHANGE
         {
             // SAFETY: status child exists and receives a static empty string.
             unsafe {
@@ -994,6 +1430,14 @@ impl Form {
             }
         }
         match id {
+            BROWSE if event == 0 => {
+                if integration::open_history().is_err() {
+                    error(tr((
+                        "Cannot open screenshot history.",
+                        "Не удалось открыть историю снимков.",
+                    )))
+                }
+            }
             OPEN if event == 0 => {
                 if integration::open_png().is_err() {
                     error(tr(key::BAD_PNG))
@@ -1001,7 +1445,7 @@ impl Form {
             }
             IDCANCEL => return Ok(false),
             IDOK if event == 0 => self.apply()?,
-            GENERAL..=ABOUT if event == 0 => self.navigate(id, true),
+            GENERAL..=FILES if event == 0 => self.navigate(id, true),
             THEME if event == CBN_SELCHANGE => self.preview(),
             ACCENT if event == EN_CHANGE && self.accent().is_some() => self.preview(),
             _ => {}
@@ -1052,11 +1496,11 @@ impl Form {
                     && GetKeyState(VK_CONTROL as i32) < 0
                 {
                     let delta = if GetKeyState(VK_SHIFT as i32) < 0 {
-                        5
+                        6
                     } else {
                         1
                     };
-                    self.navigate(GENERAL + (PAINT.get().section - GENERAL + delta) % 6, true);
+                    self.navigate(GENERAL + (PAINT.get().section - GENERAL + delta) % 7, true);
                     continue;
                 }
                 if IsDialogMessageW(self.hwnd, &msg) == 0 {

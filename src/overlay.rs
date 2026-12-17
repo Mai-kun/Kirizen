@@ -339,16 +339,15 @@ impl Hints {
                 Action::Both => tr(key::COPY_SAVE),
                 Action::Ask => tr(key::CHOOSE_ACTION),
                 Action::Edit => tr(key::EDIT_LABEL),
+                Action::Ocr => "OCR",
+                Action::Sample => tr(("Color", "Цвет")),
+                Action::Scroll => tr(("Scroll", "Прокрутка")),
             };
             let commands = tr(key::CTRL_C_COPY_CTRL_S);
             hints.text(1, &format!("Enter  {primary}      {commands}"))?;
             hints.text(
                 2,
-                &format!(
-                    "{}    {}",
-                    tr(key::MODE_HINT),
-                    tr(("F Lasso · white outside", "F Лассо · белый фон"))
-                ),
+                &format!("{}    {}", tr(key::MODE_HINT), tr(("F Lasso", "F Лассо"))),
             )?;
             hints.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
         }
@@ -440,8 +439,8 @@ impl Hints {
             if self.last_size != Some(size) {
                 let suffix = if self.shortcuts && free {
                     crate::tr((
-                        "    ·    Lasso · white outside · F Rectangle",
-                        "    ·    Лассо · белый фон · F Прямоугольник",
+                        "    ·    Lasso · transparent PNG · F Rectangle",
+                        "    ·    Лассо · прозрачный PNG · F Прямоугольник",
                     ))
                 } else if self.shortcuts {
                     crate::tr(key::ARROWS_MOVE)
@@ -680,6 +679,8 @@ fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Actio
         (VK_C, true, false) => Some(Action::Copy),
         (VK_S, true, false) => Some(Action::Save),
         (VK_E, true, false) => Some(Action::Edit),
+        (VK_O, false, false) => Some(Action::Ocr),
+        (VK_S, false, false) => Some(Action::Scroll),
         _ => None,
     }
 }
@@ -688,6 +689,7 @@ type Selection = (Rect, Action, Option<lasso::Mask>);
 
 pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Selection>, ()> {
     let mut frame = Frame::new(frozen.view())?;
+    crate::mark("frame");
     CANCELLED.store(false, Ordering::Relaxed);
     let mut popup = Popup::open(frozen.source())?;
     let hwnd = popup.hwnd;
@@ -843,6 +845,10 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                 };
                 let keycode = msg.wParam as u16;
                 let repeat = msg.lParam & (1 << 30) != 0;
+                if !ctrl && !shift && !repeat && keycode == VK_P && path.is_none() {
+                    let p = modes::cursor(desktop).ok_or(())?;
+                    break Some((Rect::from_drag(p, p).map_err(|_| ())?, Action::Sample, None));
+                }
                 if !ctrl && !shift && !repeat && keycode == VK_F {
                     next = None;
                     next_zoom = None;
@@ -855,8 +861,8 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                         }
                         path = Some(lasso::Path::default());
                         miss = Some(crate::tr((
-                            "Draw a loop · white outside · F Rectangle",
-                            "Обведите область · белый фон · F Прямоугольник",
+                            "Draw a loop · transparent PNG · F Rectangle",
+                            "Обведите область · прозрачный PNG · F Прямоугольник",
                         )));
                     } else {
                         miss = Some(crate::tr(key::DRAG_TO_SELECT_A_REGION));
@@ -1011,7 +1017,9 @@ mod tests {
             assert_eq!(press(VK_E, true, false), Some(Action::Edit));
             assert_eq!(press(VK_RETURN, true, false), None);
             assert_eq!(press(VK_RETURN, false, true), None);
-            for key in [VK_S, VK_C, VK_E] {
+            assert_eq!(press(VK_S, false, false), Some(Action::Scroll));
+            assert_eq!(press(VK_O, false, false), Some(Action::Ocr));
+            for key in [VK_C, VK_E] {
                 assert!(press(key, false, false).is_none());
                 assert!(press(key, true, true).is_none());
             }

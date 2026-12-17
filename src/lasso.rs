@@ -113,8 +113,8 @@ pub(crate) struct Mask {
 }
 
 impl Mask {
-    /// Prepare exactly the same white matte for the preview and all
-    /// destinations. A span indexes packed pixels relative to the crop.
+    /// Preview on white. Output keeps straight alpha. Both use hard
+    /// pixel-center coverage and the same packed crop-relative spans.
     fn spans(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
         let [l, t, _, _] = self.rect.bounds();
         self.crossings.as_chunks::<2>().0.iter().map(move |pair| {
@@ -141,17 +141,18 @@ impl Mask {
     pub fn apply(self, image: &mut OwnedImage) -> Result<(), ()> {
         let [l, t, r, b] = self.rect.bounds();
         let layout = image.view().layout();
-        if layout.width() != r - l || layout.height() != b - t {
+        if image.has_alpha() || layout.width() != r - l || layout.height() != b - t {
             return Err(());
         }
+        image.make_opaque_bgra();
         let pixels = image.pixels_mut();
         let mut pos = 0;
         for (row, left, right) in self.spans() {
             let offset = row * layout.stride();
-            pixels[pos..offset + left * 4].fill(255);
+            pixels[pos..offset + left * 4].fill(0);
             pos = offset + right * 4;
         }
-        pixels[pos..].fill(255);
+        pixels[pos..].fill(0);
         Ok(())
     }
 }
@@ -176,11 +177,18 @@ mod tests {
             .crop(mask.rect)
             .unwrap();
         mask.apply(&mut image).unwrap();
+        assert!(image.has_alpha());
+        let preview = image.view().on_white().unwrap();
         for y in 0..3 {
             let dest = &image.view().bytes()[12 * y..12 * y + 12];
-            assert_eq!(dest, &display[24 + 20 * y..36 + 20 * y]);
+            for x in 0..3 {
+                let i = 12 * y + 4 * x;
+                let j = 24 + 20 * y + 4 * x;
+                assert_eq!(&preview.view().bytes()[i..i + 3], &display[j..j + 3]);
+                assert_eq!(dest[4 * x + 3], if x == 0 || y == 0 { 255 } else { 0 });
+            }
             if y != 0 {
-                assert_eq!(dest[4..], [255; 8]);
+                assert_eq!(dest[4..], [0; 8]);
             }
         }
     }

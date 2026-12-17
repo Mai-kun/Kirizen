@@ -59,9 +59,10 @@ pub(super) fn bounds(w: u32, h: u32, mark: &Mark) -> Result<Rect, ()> {
             }
             mark.width / 2
         }
-        Tool::Arrow => 2 * head_length(mark) + mark.width,
+        Tool::Arrow | Tool::DoubleArrow => 2 * head_length(mark) + mark.width,
+        Tool::Step if (1..=999).contains(&mark.number) => radius(mark),
         Tool::Line => mark.width / 2,
-        Tool::Ellipse | Tool::Rectangle => 0,
+        Tool::Ellipse | Tool::Rectangle | Tool::Blur | Tool::Pixelate => 0,
         _ => return Err(()),
     };
     Rect::new(
@@ -75,6 +76,126 @@ pub(super) fn bounds(w: u32, h: u32, mark: &Mark) -> Result<Rect, ()> {
 
 fn head_length(mark: &Mark) -> u32 {
     8 + mark.width * 3
+}
+
+fn radius(mark: &Mark) -> u32 {
+    14 + mark.width
+}
+
+// Original 3x5 glyphs, top row first. Ink contrast is chosen against the disc.
+fn digit(mark: &Mark, x: u32, y: u32) -> bool {
+    const DIGITS: [[u8; 5]; 10] = [
+        [7, 5, 5, 5, 7],
+        [2, 6, 2, 2, 7],
+        [7, 1, 7, 4, 7],
+        [7, 1, 7, 1, 7],
+        [5, 5, 7, 1, 1],
+        [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7],
+        [7, 1, 1, 1, 1],
+        [7, 5, 7, 5, 7],
+        [7, 5, 7, 1, 7],
+    ];
+    let n = mark.number;
+    let len = n.ilog10() + 1;
+    let cols = len * 4 - 1;
+    let scale = radius(mark) * 3 / (2 * cols.max(5));
+    let (cx, cy) = mark.points[0];
+    let Some(dx) = (x + cols * scale / 2).checked_sub(cx) else {
+        return false;
+    };
+    let Some(dy) = (y + 5 * scale / 2).checked_sub(cy) else {
+        return false;
+    };
+    let (i, j) = (dx / scale, dy / scale);
+    if i >= cols || j >= 5 || i % 4 == 3 {
+        return false;
+    }
+    let index = n / 10u32.pow(len - 1 - i / 4) % 10;
+    DIGITS[index as usize][j as usize] & (4 >> (i % 4)) != 0
+}
+
+// Alpha-weight color samples and preserve each destination's original alpha.
+// The largest sum is 129*129*255*255 < u32::MAX. Reuse column totals for
+// both a sliding box blur and fixed cells, touching only the selected area.
+pub(super) fn filter(
+    src: &[u8],
+    w: u32,
+    h: u32,
+    mark: &Mark,
+    alpha: bool,
+    mut emit: impl FnMut(u32, u32, [u8; 4]),
+) -> Result<(), ()> {
+    let [l, t, r, b] = bounds(w, h, mark)?.bounds();
+    if src.len() != (w * h * 4) as usize {
+        return Err(());
+    }
+    let mut columns = Vec::new();
+    columns
+        .try_reserve_exact((r - l) as usize)
+        .map_err(|_| ())?;
+    columns.resize((r - l) as usize, [0u32; 4]);
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [src[i], src[i + 1], src[i + 2], src[i + 3]]
+    };
+    let span = |i: u32, min: u32, end: u32| {
+        if mark.tool == Tool::Blur {
+            (
+                i.saturating_sub(mark.width).max(min),
+                (i + mark.width + 1).min(end),
+            )
+        } else {
+            let side = mark.width.max(2);
+            let start = i - (i - min) % side;
+            (start, (start + side).min(end))
+        }
+    };
+    let mut rows = t..t;
+    for y in t..b {
+        let (top, bottom) = span(y, t, b);
+        for (range, add) in [(rows.start..top, false), (rows.end..bottom, true)] {
+            for j in range {
+                for (x, col) in (l..r).zip(&mut columns) {
+                    let [blue, green, red, a] = pixel(x, j).map(u32::from);
+                    let a = if alpha { a } else { 255 };
+                    for (dst, s) in col.iter_mut().zip([blue * a, green * a, red * a, a]) {
+                        if add { *dst += s } else { *dst -= s }
+                    }
+                }
+            }
+        }
+        rows = top..bottom;
+        let mut sum = [0u32; 4];
+        let mut cols = l..l;
+        for x in l..r {
+            let (left, right) = span(x, l, r);
+            for i in cols.start..left {
+                for (v, c) in sum.iter_mut().zip(columns[(i - l) as usize]) {
+                    *v -= c
+                }
+            }
+            for i in cols.end..right {
+                for (v, c) in sum.iter_mut().zip(columns[(i - l) as usize]) {
+                    *v += c
+                }
+            }
+            cols = left..right;
+            let mut out = pixel(x, y);
+            if alpha && out[3] == 0 {
+                out = [0; 4];
+            } else {
+                // Each box includes the current nontransparent pixel.
+                let a = u32::from(mark.opacity);
+                for (v, s) in out[..3].iter_mut().zip(sum) {
+                    let mean = (s + sum[3] / 2) / sum[3];
+                    *v = ((u32::from(*v) * (255 - a) + mean * a + 127) / 255) as u8;
+                }
+            }
+            emit(x, y, out);
+        }
+    }
+    Ok(())
 }
 
 /// For each scanline of a round brush, stamp a run of at most 64 bits.
@@ -159,7 +280,7 @@ impl Stroke {
         let point = |&(x, y): &(u32, u32)| (x as i32, y as i32);
         let a = point(&mark.points[0]);
         let b = point(&mark.points[mark.points.len() - 1]);
-        if !matches!(mark.tool, Tool::Arrow | Tool::Line) {
+        if !matches!(mark.tool, Tool::Arrow | Tool::DoubleArrow | Tool::Line) {
             self.stamp(a.0, a.1);
             for pair in mark.points.windows(2) {
                 self.segment(point(&pair[0]), point(&pair[1]));
@@ -167,7 +288,10 @@ impl Stroke {
             return;
         }
         self.segment(a, b);
-        if mark.tool == Tool::Arrow && a != b {
+        if mark.tool == Tool::Line || a == b {
+            return;
+        }
+        for (a, b) in [(a, b), (b, a)] {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let length = (dx * dx + dy * dy).isqrt();
             let head = (head_length(mark) as i32).min(length / 2);
@@ -175,6 +299,9 @@ impl Stroke {
                 let x = b.0 - (2 * dx + sign * dy) * head / (2 * length);
                 let y = b.1 - (2 * dy - sign * dx) * head / (2 * length);
                 self.segment(b, (x, y));
+            }
+            if mark.tool == Tool::Arrow {
+                break;
             }
         }
     }
@@ -188,7 +315,14 @@ fn ellipse(x: i64, y: i64, w: i64, h: i64) -> bool {
 
 /// Validation and scratch allocation finish before any destination write.
 /// Only Erase requires the original, transformed background. X remains untouched.
-pub(super) fn draw(dst: &mut [u8], base: &[u8], w: u32, h: u32, mark: &Mark) -> Result<(), ()> {
+pub(super) fn draw(
+    dst: &mut [u8],
+    base: &[u8],
+    w: u32,
+    h: u32,
+    mark: &Mark,
+    alpha: bool,
+) -> Result<(), ()> {
     if Some(dst.len())
         != (w as usize)
             .checked_mul(h as usize)
@@ -197,21 +331,60 @@ pub(super) fn draw(dst: &mut [u8], base: &[u8], w: u32, h: u32, mark: &Mark) -> 
     {
         return Err(());
     }
+    if matches!(mark.tool, Tool::Blur | Tool::Pixelate) {
+        let [l, t, r, b] = bounds(w, h, mark)?.bounds();
+        let pitch = (r - l) as usize * 4;
+        let mut patch = Vec::new();
+        patch
+            .try_reserve_exact(pitch * (b - t) as usize)
+            .map_err(|_| ())?;
+        filter(dst, w, h, mark, alpha, |_, _, pixel| {
+            patch.extend_from_slice(&pixel)
+        })?;
+        for (y, row) in (t..b).zip(patch.chunks_exact(pitch)) {
+            let i = ((y * w + l) * 4) as usize;
+            dst[i..i + pitch].copy_from_slice(row);
+        }
+        return Ok(());
+    }
     visit(w, h, mark, |x, y, coverage| {
         let offset = ((y * w + x) * 4) as usize;
-        let rgb = &mut dst[offset..offset + 3];
+        let rgb = &mut dst[offset..offset + if alpha { 4 } else { 3 }];
         if mark.tool == Tool::Erase {
-            rgb.copy_from_slice(&base[offset..offset + 3]);
+            rgb.copy_from_slice(&base[offset..offset + rgb.len()]);
             return;
         }
-        blend(rgb, mark, coverage);
+        blend(rgb, mark, coverage, x, y);
     })
 }
 
-pub(super) fn blend(rgb: &mut [u8], mark: &Mark, coverage: u8) {
+pub(super) fn blend(rgb: &mut [u8], mark: &Mark, coverage: u8, x: u32, y: u32) {
     let alpha = (u32::from(mark.opacity) * u32::from(coverage) + 127) / 255;
-    for (c, ink) in rgb.iter_mut().zip(mark.color.to_le_bytes()) {
-        *c = ((u32::from(*c) * (255 - alpha) + u32::from(ink) * alpha + 127) / 255) as u8;
+    if alpha == 0 {
+        return;
+    }
+    let color = if mark.tool == Tool::Step && digit(mark, x, y) {
+        let [b, g, r, _] = mark.color.to_le_bytes();
+        if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) > 130000 {
+            0
+        } else {
+            0xffffff
+        }
+    } else {
+        mark.color
+    };
+    // Source-over in straight color, retaining precision until final division.
+    let (front, back) = if rgb.len() == 4 {
+        let front = 255 * alpha;
+        let back = u32::from(rgb[3]) * (255 - alpha);
+        rgb[3] = ((front + back + 127) / 255) as u8;
+        (front, back)
+    } else {
+        (alpha, 255 - alpha)
+    };
+    let weight = front + back;
+    for (c, ink) in rgb[..3].iter_mut().zip(color.to_le_bytes()) {
+        *c = ((u32::from(*c) * back + u32::from(ink) * front + weight / 2) / weight) as u8;
     }
 }
 
@@ -225,7 +398,17 @@ pub(super) fn visit(
 ) -> Result<(), ()> {
     let rect = bounds(w, h, mark)?;
     let [l, t, r, b] = rect.bounds();
-    if let Some(mask) = &mark.mask {
+    if mark.tool == Tool::Step {
+        let (cx, cy) = mark.points[0];
+        let r2 = radius(mark).pow(2);
+        for y in t..b {
+            for x in l..r {
+                if x.abs_diff(cx).pow(2) + y.abs_diff(cy).pow(2) <= r2 {
+                    paint(x, y, 255);
+                }
+            }
+        }
+    } else if let Some(mask) = &mark.mask {
         for y in t..b {
             for x in l..r {
                 paint(x, y, mask.coverage[((y - t) * mask.width + x - l) as usize]);
@@ -268,9 +451,101 @@ mod tests {
     use super::*;
     use crate::editor::Mask;
 
+    fn draw(dst: &mut [u8], base: &[u8], w: u32, h: u32, mark: &Mark) -> Result<(), ()> {
+        super::draw(dst, base, w, h, mark, false)
+    }
+
+    #[test]
+    fn sliding_filter_matches_direct_neighbors() {
+        let mut pixels: Vec<_> = (0..35u8).flat_map(|i| [i % 7, i, 0, 251]).collect();
+        let src = pixels.clone();
+        for tool in [Tool::Blur, Tool::Pixelate] {
+            pixels.copy_from_slice(&src);
+            let mut effect = mark(tool, &[(5, 4), (1, 1)]);
+            effect.width = 2;
+            draw(&mut pixels, &[], 7, 5, &effect).unwrap();
+            for y in 1u32..5 {
+                for x in 1u32..6 {
+                    let mut sum = 0;
+                    let mut count = 0;
+                    for j in 1u32..5 {
+                        for i in 1u32..6 {
+                            let includes = |a: u32, b: u32| {
+                                if tool == Tool::Blur {
+                                    a.abs_diff(b) <= 2
+                                } else {
+                                    (a - 1) / 2 == (b - 1) / 2
+                                }
+                            };
+                            if includes(i, x) && includes(j, y) {
+                                sum += 7 * j + i;
+                                count += 1;
+                            }
+                        }
+                    }
+                    let start = ((7 * y + x) * 4) as usize;
+                    assert_eq!(u32::from(pixels[start + 1]), (sum + count / 2) / count);
+                    assert_eq!(pixels[start + 3], 251);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn boxes_clip_and_preserve_alpha() {
+        let mut img = [201, 2, 7, 0, 4, 0, 0, 255, 12, 0, 0, 255, 120, 0, 0, 255];
+        let mut effect = mark(Tool::Blur, &[(2, 0), (0, 0)]);
+        super::draw(&mut img, &[], 4, 1, &effect, true).unwrap();
+        assert_eq!(
+            img,
+            [0, 0, 0, 0, 8, 0, 0, 255, 8, 0, 0, 255, 120, 0, 0, 255]
+        );
+        effect.tool = Tool::Pixelate;
+        effect.points = vec![(0, 0), (1, 1)];
+        super::draw(&mut img, &[], 2, 2, &effect, true).unwrap();
+        assert_eq!(
+            img,
+            [0, 0, 0, 0, 45, 0, 0, 255, 45, 0, 0, 255, 45, 0, 0, 255]
+        );
+    }
+
+    #[test]
+    fn straight_alpha_has_no_dark_halo() {
+        let mut ink = mark(Tool::Pen, &[(0, 0)]);
+        ink.opacity = 128;
+        let mut img = [0; 4];
+        super::draw(&mut img, &[], 1, 1, &ink, true).unwrap();
+        assert_eq!(img, [64, 128, 255, 128]);
+        ink.color = 0;
+        super::draw(&mut img, &[], 1, 1, &ink, true).unwrap();
+        assert_eq!(img, [21, 43, 85, 192]);
+    }
+
+    #[test]
+    fn number_changes_disc_and_two_heads_are_symmetric() {
+        let mut a = [0; 41 * 41 * 4];
+        let mut b = a;
+        let mut step = mark(Tool::Step, &[(20, 20)]);
+        draw(&mut a, &[], 41, 41, &step).unwrap();
+        step.number = 999;
+        draw(&mut b, &[], 41, 41, &step).unwrap();
+        assert_ne!(a, b);
+        let mut arrow = mark(Tool::DoubleArrow, &[(0, 20), (40, 20)]);
+        a.fill(0);
+        b.fill(0);
+        draw(&mut a, &[], 41, 41, &arrow).unwrap();
+        arrow.points.reverse();
+        draw(&mut b, &[], 41, 41, &arrow).unwrap();
+        assert_eq!(a, b);
+        for x in [11, 29] {
+            assert_ne!(a[(25 * 41 + x) * 4], 0);
+        }
+    }
+
     fn mark(tool: Tool, points: &[(u32, u32)]) -> Mark {
         Mark {
             tool,
+            number: 1,
             points: points.to_vec(),
             color: 0xff8040,
             opacity: 255,

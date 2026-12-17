@@ -2,14 +2,22 @@
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod browser;
+mod codecs;
+mod color;
 mod delay;
 mod editor;
 mod feedback;
+mod history;
 mod lasso;
 mod modes;
+mod ocr;
 mod overlay;
 mod previous;
+mod redact;
+mod scroll;
 mod session;
+mod stitch;
 mod timing;
 
 use kirizen::config;
@@ -33,7 +41,7 @@ fn request() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     if let Some(ref arg) = command
-        && (arg != "--open" || args.len() > 1)
+        && !(arg == "--open" && args.len() <= 1 || arg == "--history" && args.len() == 0)
     {
         error(tr(key::BAD_PNG));
         return ExitCode::FAILURE;
@@ -52,6 +60,18 @@ fn request() -> ExitCode {
     };
     mark("configured");
     set_language(settings.language);
+    if command.as_deref() == Some(std::ffi::OsStr::new("--history")) {
+        return match browser::show(&settings).and_then(|choice| match choice {
+            Some(image) => editor::run(&settings, image, false).map_err(|_| tr(key::EDIT_FAILED)),
+            None => Ok(()),
+        }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                error(reason);
+                ExitCode::FAILURE
+            }
+        };
+    }
     if command.is_some() {
         let path = match args.next() {
             Some(path) => Ok(Some(std::path::PathBuf::from(path))),

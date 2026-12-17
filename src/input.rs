@@ -1,6 +1,6 @@
-//! Explicit, synchronous local PNG import. The editor works with opaque BGRX8.
+//! Explicit, synchronous local PNG import into BGRX8 or straight BGRA8.
 //! Ignore color profiles and text, take the high byte of 16-bit samples and
-//! composite alpha over white in sample space. Saving writes only the result.
+//! clear the color of fully transparent pixels before editing.
 use crate::image::{Layout, OwnedImage};
 use png::{BitDepth, ColorType, DecodeOptions, Decoder, DecodingError};
 use std::{
@@ -124,6 +124,7 @@ fn decode(source: impl BufRead + Seek) -> Result<OwnedImage, InputError> {
 
     // Expand from the back so each destination pixel can only overwrite
     // already-consumed samples. No second full-size conversion surface.
+    let alpha = matches!(color, ColorType::GrayscaleAlpha | ColorType::Rgba);
     for i in (0..len / 4).rev() {
         let s = &pixels[i * channels..][..channels];
         let (r, g, b, a) = match *s {
@@ -133,10 +134,19 @@ fn decode(source: impl BufRead + Seek) -> Result<OwnedImage, InputError> {
             [r, g, b, a] => (r, g, b, a),
             _ => return Err(Invalid),
         };
-        let white = |v: u8| 255 - ((u16::from(255 - v) * u16::from(a) + 127) / 255) as u8;
-        pixels[i * 4..][..4].copy_from_slice(&[white(b), white(g), white(r), 0]);
+        let pixel = if a == 0 {
+            [0; 4]
+        } else {
+            [b, g, r, if alpha { a } else { 0 }]
+        };
+        pixels[i * 4..][..4].copy_from_slice(&pixel);
     }
-    OwnedImage::from_packed(width, height, pixels).map_err(|_| Invalid)
+    if alpha {
+        OwnedImage::from_bgra(width, height, pixels)
+    } else {
+        OwnedImage::from_packed(width, height, pixels)
+    }
+    .map_err(|_| Invalid)
 }
 
 #[cfg(test)]
@@ -156,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn packed_samples_and_opaque_white_matte() {
+    fn packed_samples_and_straight_alpha() {
         for (color, pixels, expected) in [
             (
                 ColorType::Rgb,
@@ -167,15 +177,19 @@ mod tests {
             (
                 ColorType::GrayscaleAlpha,
                 &[0, 128, 80, 255],
-                [127, 127, 127, 0, 80, 80, 80, 0],
+                [0, 0, 0, 128, 80, 80, 80, 255],
             ),
             (
                 ColorType::Rgba,
                 &[82, 91, 67, 0, 255, 0, 0, 128],
-                [255, 255, 255, 0, 127, 127, 255, 0],
+                [0, 0, 0, 0, 0, 0, 255, 128],
             ),
         ] {
             let image = decode(Cursor::new(png(color, 2, pixels))).unwrap();
+            assert_eq!(
+                image.has_alpha(),
+                matches!(color, ColorType::GrayscaleAlpha | ColorType::Rgba)
+            );
             assert_eq!(image.view().bytes(), expected);
         }
     }

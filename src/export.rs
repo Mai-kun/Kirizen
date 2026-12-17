@@ -1,5 +1,5 @@
-//! Explicit lossless RGB8 output. Encoding borrows the crop and streams one row
-//! at a time. Only the file publication code depends on Windows.
+//! Explicit lossless RGB8 or straight RGBA8 output. PNG streams one row
+//! at a time. Encoded JPEG and WebP use the same local publication rules.
 
 use crate::image::{ImageView, Layout, MAX_LIVE_BYTES};
 use png::{DeflateCompression as Compression, EncodingError};
@@ -32,7 +32,7 @@ use ExportError as Error;
 
 impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PNG export failed ({self:?})")
+        write!(f, "Image export failed ({self:?})")
     }
 }
 
@@ -47,6 +47,27 @@ impl std::error::Error for ExportError {}
 /// only the independent crop is needed.
 pub fn save_png(image: ImageView<'_>, destination: &Path) -> Result<(), ExportError> {
     save(image, destination, Compression::Level(1)).map(|_| ())
+}
+
+/// Publish a completed, in-memory encoder result. The caller is responsible
+/// for codec validity and accounting for any concurrently retained images.
+/// The extension must match the chosen encoder and actual destination.
+pub fn save_encoded(bytes: &[u8], destination: &Path, extension: &str) -> Result<(), ExportError> {
+    if bytes.is_empty() || bytes.len() > MAX_LIVE_BYTES {
+        return Err(Error::BudgetExceeded);
+    }
+    if !matches!(extension, "jpg" | "jpeg" | "webp") {
+        return Err(Error::InvalidPath);
+    }
+    let _directory = local::validate_extension(destination, extension)?;
+    let mut stage = local::Stage::create(destination)?;
+    stage
+        .file()
+        .write_all(bytes)
+        .and_then(|_| stage.file().flush())
+        .map_err(Error::Write)
+        .and_then(|_| stage.publish(destination))
+        .map_err(|err| stage.abort(err))
 }
 
 /// Nanoseconds spent converting, encoding, writing/publishing and releasing.
@@ -78,12 +99,12 @@ impl Timer {
     }
 }
 
-fn row_size(layout: Layout) -> Result<usize, Error> {
+fn row_size(layout: Layout, alpha: bool) -> Result<usize, Error> {
     // One conversion row plus png 0.18.1's previous, current and filtered
     // rows. Reserve a further 2 MiB for compression, chunks and buffered I/O.
     // This allowance is a planning bound, not a limit on the allocator.
     let rgb = (layout.width() as usize)
-        .checked_mul(3)
+        .checked_mul(if alpha { 4 } else { 3 })
         .ok_or(Error::BudgetExceeded)?;
     let live = rgb
         .checked_mul(4)
@@ -146,7 +167,11 @@ fn encode(
     let mut conversion = 0;
     let result = (|| {
         let mut encoder = png::Encoder::new(&mut sink, layout.width(), layout.height());
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(if image.has_alpha() {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::Rgb
+        });
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_filter(png::Filter::Adaptive);
         encoder.set_deflate_compression(compression);
@@ -156,13 +181,28 @@ fn encode(
             let start = Timer::start();
             // The output row length bounds zip, excluding padding even when
             // the extra bytes form complete groups of four.
-            for (dst, src) in rgb
-                .as_chunks_mut::<3>()
-                .0
-                .iter_mut()
-                .zip(row.as_chunks::<4>().0)
-            {
-                *dst = [src[2], src[1], src[0]];
+            if image.has_alpha() {
+                for (dst, src) in rgb
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(row.as_chunks::<4>().0)
+                {
+                    *dst = if src[3] == 0 {
+                        [0; 4]
+                    } else {
+                        [src[2], src[1], src[0], src[3]]
+                    };
+                }
+            } else {
+                for (dst, src) in rgb
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(row.as_chunks::<4>().0)
+                {
+                    *dst = [src[2], src[1], src[0]];
+                }
             }
             conversion += start.ns();
             stream.write_all(rgb)?;
@@ -182,7 +222,7 @@ fn save(
     destination: &Path,
     compression: Compression,
 ) -> Result<[u64; 4], Error> {
-    let size = row_size(image.layout())?;
+    let size = row_size(image.layout(), image.has_alpha())?;
     let mut rgb = Vec::new();
     rgb.try_reserve_exact(size).map_err(|_| Error::Allocation)?;
     rgb.resize(size, 0);
@@ -251,6 +291,10 @@ pub(crate) mod local {
     }
 
     pub(crate) fn validate(path: &Path) -> Result<Vec<File>, Error> {
+        validate_extension(path, "png")
+    }
+
+    pub(super) fn validate_extension(path: &Path, extension: &str) -> Result<Vec<File>, Error> {
         let s = path.to_str().ok_or(Error::InvalidPath)?;
         if !path.is_absolute()
             || s.len() > 32767
@@ -258,7 +302,7 @@ pub(crate) mod local {
             || !s[3..].split(['\\', '/']).all(ordinary)
             || !path
                 .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         {
             return Err(Error::InvalidPath);
         }
@@ -432,15 +476,54 @@ mod tests {
     #[test]
     fn includes_padding_and_encoder_rows_in_budget() {
         let limit = MAX_LIVE_BYTES - 2 * 1024 * 1024 - 12;
-        assert_eq!(row_size(Layout::new(1, 1, limit).unwrap()).unwrap(), 3);
+        assert_eq!(
+            row_size(Layout::new(1, 1, limit).unwrap(), false).unwrap(),
+            3
+        );
         assert!(matches!(
-            row_size(Layout::new(1, 1, limit + 1).unwrap()),
+            row_size(Layout::new(1, 1, limit).unwrap(), true),
             Err(Error::BudgetExceeded)
         ));
         assert!(matches!(
-            row_size(Layout::packed(20_000_000, 1).unwrap()),
+            row_size(Layout::new(1, 1, limit + 1).unwrap(), false),
             Err(Error::BudgetExceeded)
         ));
+        assert!(matches!(
+            row_size(Layout::packed(20_000_000, 1).unwrap(), false),
+            Err(Error::BudgetExceeded)
+        ));
+    }
+
+    #[test]
+    fn straight_alpha_excludes_hidden_color_and_padding() {
+        let pixels = [
+            3, 5, 7, 9, 8, 8, 8, 0, 100, 103, 1, 2, 3, 255, 4, 5, 6, 127, 44, 44,
+        ];
+        let view = ImageView::bgra(Layout::new(2, 2, 10).unwrap(), &pixels).unwrap();
+        let mut bytes = Vec::new();
+        encode(view, &mut bytes, &mut [0; 8], Compression::Level(1)).unwrap();
+        let mut reader = png::Decoder::new(io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut output = [0; 16];
+        let info = reader.next_frame(&mut output).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(output, [7, 5, 3, 9, 0, 0, 0, 0, 3, 2, 1, 255, 6, 5, 4, 127]);
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn extension_must_match_known_encoder() {
+        for (path, ext) in [
+            (r"C:\file.jpg", "webp"),
+            (r"C:\file.exe", "exe"),
+            (r"C:\file.png", "png"),
+        ] {
+            assert!(matches!(
+                save_encoded(&[1], Path::new(path), ext),
+                Err(Error::InvalidPath)
+            ));
+        }
     }
 
     struct Partial {
