@@ -4,6 +4,7 @@
 - [0002 · Platform strategy and distribution](0002-platform-strategy.md) — **Accepted** by owner direction. Windows 11 first, then Linux on Wayland and X11. The minimum Windows 11 build remains open.
 - [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Accepted** by the owner for this path only. Phase 3.1 integrates the selection worker and temporary listener.
 - [0004 · Windows image outputs](0004-image-outputs.md) — **Accepted** for the demonstrated local PNG path. The owner also accepted immediate clipboard handoff to Paint after exit.
+- [0005 · Settings and Windows integration](0005-settings-integration.md) — **Proposed** for the implemented Windows preferences and lifecycle.
 
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
@@ -14,16 +15,16 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |
 | Other capture sources | [WGC isolation](../research/PHASE_1_2_REPORT.md) remains conditional. Reassess GPU paths for sustained workloads | Protected surfaces, topology changes, HDR, WGC closure and lifetime stability. Later test grants, format and stream placement |
-| UI framework | Editor and settings using native controls, Slint or egui | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
+| UI framework | Editor using native controls, Slint or egui | UI Automation, later AT-SPI, keyboard, bilingual layout, dependency and license review |
 | Rendering beyond the SDR overlay | Editor, text, scaled controls and Linux overlay | Validate first presentation, sustained drag, DPI, accessibility and recovery. Check Wayland placement |
 | Output interoperability | Immediate CF_DIB and local RGB8 PNG under [0004](0004-image-outputs.md) | Verify independent RGB, marker behavior and compatibility in isolated sessions. Revisit compression on representative content and storage. |
-| Process lifetime beyond one selection | Clipboard retention, concurrent editing, service ownership and recovery | Validate paste after exit and repeated cleanup. Require material benefit and owner review before investigating preload |
+| Process lifetime beyond one selection | Clipboard retention, concurrent editing, service ownership and recovery | Check additional consumers and repeated cleanup. Require material benefit and owner review before investigating preload |
 | Packaging and crate layout | Protect worker discovery and preserve listener import isolation | Test relocation, signing and portable distribution. Justify additional package boundaries by actual dependencies |
-| IPC beyond launch and completion | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
+| IPC beyond launch, preference reload and quit | Revisit only for real peer requests | Require peer security, bounded data, latency and error tests. Diagnostic stdout is test-only |
 | Durable image representation | Owned crop for consumers, alternative source formats and edit history | Verify lifetime, scale, color and copy counts. Keep native handles out of durable data and avoid global geometry assumptions |
 | Color management | Preserve source precision or convert at a defined boundary | HDR/SDR reference scenes, gamut mapping, export profile round trips, missing stream metadata |
-| Configuration format | Small local text or platform-backed settings | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |
-| Localization implementation | Embedded tables, Windows resources, toolkit catalogs | English/Russian plurals, offline packaging, hotkey labels and layout |
+| Configuration format | Versioned UTF-8 file in 0005 | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |
+| Localization implementation | Embedded keyed pairs in 0005 | English/Russian plurals, offline packaging, hotkey labels and layout |
 | Minimum Windows 11 build | [25H2 build 26200](../research/WINDOWS_11_REVISION.md) proposal vs managed 24H2 and newer releases | Owner approval, edition lifecycle, API tests and both distributions on actual builds |
 | Installer technology | MSI, MSIX, conventional per-user setup | Standard-user lifecycle, signing, portable comparison, repair and removal |
 | Linux distribution baseline | Required AppImage and native executable, host ABI and bundled dependencies | Phase 9–11 clean sessions across named distros, glibc symbol needs, FUSE, graphics drivers and relocation |

@@ -11,7 +11,7 @@ Read and apply [SKILL.md](SKILL.md). The main agent alone orchestrates, owns sha
 1. Read [README](README.md), [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md) and [ADRs](docs/adr/README.md), in order.
 2. Check [performance](docs/PERFORMANCE.md), [security](docs/SECURITY.md), [testing](docs/TESTING.md) and the [current phase](docs/ROADMAP.md). Read [design](docs/DESIGN.md), relevant research and [contributing](docs/CONTRIBUTING.md) for the change.
 3. Inspect Git status and surrounding files. Preserve unrelated work. Never use destructive Git operations without explicit approval. Stage only owned changes.
-4. Use actual subagents for independent research or parallel tasks when useful and authorized. Report unavailable delegation. Assign one writer per file and agree on interfaces first. Share a checkout for disjoint docs. Use isolated worktrees when overlapping edits or build state justify them. The lead reviews, reconciles and verifies all results.
+4. Follow the coordination workflow above. Assign a single writer per file and agree on interfaces before dependent edits.
 
 ## Engineering rules
 

@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Current authorization.** Phase 3.1 integrates the accepted Windows visible SDR region workflow, explicit copy and local PNG save, direct launch and a temporary listener. [ADR 0004](adr/0004-image-outputs.md) records PNG acceptance and the open clipboard handoff. See [production evidence and limitations](research/PHASE_3_1_REPORT.md). Stop before Phase 3.2.
+**Current authorization.** [Phase 3.2](research/PHASE_3_2_REPORT.md) covers settings, local workflows, optional Windows integration and qualification of the visible SDR application. Stop before the combined Phase 4–5 milestone. No accelerated resident mode.
 
 ## Stage gates
 
@@ -35,13 +35,13 @@ Phase 2.1 covers steps 1–4 in one [root library](ARCHITECTURE.md#visible-sdr-l
 3. **Acquisition and lifetime.** Promote the DIB and DC guards with explicit fallible finalization and drop fallback. Reserve a checked total live-byte budget. Keep handles on the owning thread, flush and detach before borrowing, invalidate on failure and release partial state. Use `src/lib.rs` for one bounded request returning an owned crop or typed failure. Exercise cancellation, allocation failures, DC selection and cleanup failures. No retry through a denied source.
 4. **Regression gate.** In `tests/native_sdr.rs` compare indexed RGB and crops over both outputs and the seam, including a layered fixture. Verify complete cleanup, bounded handles and no unintended writes. Run locked release tests and compare acquisition to F, crop duration, copies and peak bytes against the experiment on the same host and geometry. Investigate regressions under matched load before accepting the core. Preserve the separate end-to-end goals for overlay integration.
 
-Phase 2.2 uses the owned crop for independent [Windows clipboard and local PNG outputs](ARCHITECTURE.md#image-outputs). Verify RGB, file safety, process exit and resource ownership with [output tests](TESTING.md#image-outputs). Clipboard handoff remains conditional until an independent consumer retrieves the image after producer exit.
+Phase 2.2 uses the owned crop for independent [Windows clipboard and local PNG outputs](ARCHITECTURE.md#image-outputs). Verify RGB, file safety, process exit and resource ownership with [output tests](TESTING.md#image-outputs). The owner confirmed handoff to Paint after exit in [ADR 0004](adr/0004-image-outputs.md).
 
 ## Windows application increments
 
 Phase 3.1 promotes the event-driven DIB overlay and separate listener into the root package. Check cancellation, exact saved pixels, output errors, temporary shortcuts, both execution modes and post-work idle cost. Retain the experimental binaries and harness as controls. Never make clipboard or file work a condition for seeing the first frame.
 
-Phase 3.2 is proposed only. Prioritize closing outstanding handoff and interaction gaps, accessible controls and user-configurable hotkeys. Require separate approval for persistence, integration defaults and any work beyond this scope.
+Phase 3.2 adds independent settings, localized controls, tray recovery, optional startup, configurable capture and bounded activation. Verify settings integrity, rebind failure recovery, both languages, synthetic exact output, stable hints and idle and active costs. The proposed next milestone combines the editor and offline Windows Snipping Tool parity work in rows 4 and 5, subject to owner approval and agreement on the reference version.
 
 ## Proposed feature order
 

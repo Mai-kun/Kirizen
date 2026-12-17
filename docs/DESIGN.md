@@ -2,7 +2,7 @@
 
 Design direction for UX-01, UX-02 and LANG-01. These are interaction proposals to test. Final layouts, logo, slogan, font family, colors and accent palette need owner review.
 
-The [current controls](../README.md#capture-on-windows-11) are provisional. The initial Win32 overlay places a two-line hint on each monitor and shifts it away from a selection near the top. Show dimensions in source pixels. The stock font, hint style and bright one-pixel boundary need accessibility, contrast and scaling review. A new drag replaces the selection. Resize handles, settings and annotation remain design proposals.
+The [current controls](../README.md#capture-on-windows-11) are provisional. The initial Win32 overlay places a two-line hint on each monitor and shifts it away from a selection near the top. Show dimensions in source pixels. The fixed-size strip is composed offscreen before upload and moves only to an unobstructed edge. Its size, contrast and one-pixel selection edge still need wider accessibility and scaling review. A new drag replaces the selection. Settings use a native sidebar, scaled controls and a short optional active-section transition. High contrast takes precedence over user colors. Resize handles and annotation remain proposals.
 
 ## Clarity and balance
 

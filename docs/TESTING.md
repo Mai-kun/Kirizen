@@ -1,40 +1,35 @@
 # Verification strategy
 
-Phase 3.1 verifies direct and hotkey capture through a confirmed region, explicit output and exit. Preserve the [region control](../experiments/region/README.md) and [qualification report](research/PHASE_1_4_REPORT.md), [integrated evidence](research/PHASE_1_3_REPORT.md), [component evidence](research/PHASE_1_2_REPORT.md) and [no-op baseline](research/PHASE_1_1_REPORT.md). Stop before Phase 3.2. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Phase 3.2 verifies the configurable Windows region application against [Phase 3.1](research/PHASE_3_1_REPORT.md). Keep earlier experiments and evidence intact. Stop before editor work. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Production application
 
-Use the repository root on x64 Windows 11 with cached locked dependencies. The release executables need no test code, Python or installation. For measurements only, copy the instrumented build into an unused diagnostic directory **before** building the default pair. Run one stage at a time and inspect each exit status under the [resource policy](../AGENTS.md).
+Run from the root with x64 Rust MSVC and cached locked dependencies. The main agent alone runs checks. Before rebuilding, preserve the [hash-matched 3.1 pair](research/phase_3_1/release.jsonl) in `target/control31/`. Read the [resource rules](../AGENTS.md). Run each step separately and stop on failure.
 
 ```powershell
 $mgr = "$env:LOCALAPPDATA/BuildMgr/buildmgr.exe"
 cargo fmt --check
-& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo test --frozen --release --features timing --all-targets -- --test-threads=1
 & $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo clippy --frozen --release --all-targets --features timing -- -D warnings
-& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --bins --features timing
-New-Item -ItemType Directory target/diagnostic
-Copy-Item -LiteralPath target/release/kirizen.exe -Destination target/diagnostic/
+& $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo test --frozen --release --features timing --all-targets -- --test-threads=1
 & $mgr run --agent codex --queue-timeout 3600 --profile balanced cargo build --frozen --release --bins
 ```
 
-Check PE subsystem and direct imports with MSVC `dumpbin /headers /imports` on both files. Use the existing [region control](../experiments/region/README.md) at `experiments/region/target/release/region.exe`. The external controller requires its Python environment and dual SDR geometry from the [capture tests](#capture-core). Keep Ctrl+Alt+F8/F9 free. Use an unattended non-sensitive desktop because the test covers both screens and injects input. Run prebuilt checks serially after builds. Never run the isolated publication tests on an interactive station.
+Check release PE subsystem and imports with MSVC dumpbin. The [desktop driver](../tests/product.py) uses the [3.1 harness](../tests/app.py), prebuilt region control, x64 Python and NumPy. Require the exact dual SDR geometry below, no other Kirizen instance, free Ctrl+Alt+F7/F8/F9 and an unattended non-sensitive desktop. It covers both displays, injects inputs and uses only disposable portable preferences. Never click the startup control or publish to the interactive clipboard. The routing test holds the clipboard open without reading or clearing it. Failure to acquire that lock must prevent those probes.
 
 ```powershell
-$out = "target/app-$(New-Guid)"
+$out = "target/check-$(New-Guid)"
 New-Item -ItemType Directory $out
-python -B tests/app.py smoke "$out/checks.jsonl" --timed
-python -B tests/app.py resident "$out/lifecycle.jsonl"
-python -B tests/app.py recovery "$out/recovery.jsonl"
-python -B tests/app.py paired "$out/paired.jsonl" --timed
-python -B tests/app.py idle "$out/idle.jsonl"
-python -B tests/app.py paired "$out/release.jsonl"
-$logs = (Get-ChildItem "$out/*.jsonl").FullName
-python -B tests/replay_app.py $logs
+foreach ($case in 'settings','hints','routing','smoke','lifecycle','recovery','repeat','direct','resident','resources') {
+    python -B tests/product.py $case "$out/$case.jsonl"
+    if ($LASTEXITCODE) { throw $case }
+}
+python -B tests/replay_app.py "$out/smoke.jsonl" "$out/lifecycle.jsonl" "$out/recovery.jsonl"
+python -B tests/replay_product.py $out
 ```
 
-The [driver](../tests/app.py) checks complete synthetic coverage before activation. It compares two dimmed markers across screens and waits for a changed edge after an injected button-down. The separate save checks compare the visible image outside the hint bands and independently decode temporary PNGs after exit. They target only worker-owned dialog controls. No test presses Enter or Ctrl+C to publish. Test content and temporary files must be discarded even if a trial fails.
+Use the functional suites to check behavior only. The settings probe reads the active listener state, holds a conflicting shortcut, checks rollback, applies a replacement and injects a taskbar restart message. Monitor exact PNG output, hint-line stability and rapid follow-up capture. Physical display timing, real Explorer restart, successful Ctrl+C paste, effective sign-in registration, high contrast and assistive technologies need separate evidence. Do not persist personal pixels, paths or clipboard contents.
 
-The timing feature writes bounded QPC events to redirected stdout on worker exit. A repeated save retains the final attempt in the keyed summary. The production build omits these calls. Recovery forcibly ends only the verified synthetic selection worker in the controller’s private job, with no pending output, then checks the next activation. Run idle with the default pair and one listener lifetime, 30 seconds to settle then five minutes at 1 Hz on each side of 100 real requests. Report environmental load and all incomplete attempts separately. Replay the [recorded logs](research/phase_3_1/REVIEW.md) with the same command using `docs/research/phase_3_1` as the input directory. See the [owner checklist](research/PHASE_3_1_REPORT.md#owner-checklist) for the voluntary clipboard gate.
+For measurements use the final release binaries, no project build and external compiler checks. Record any overlap or interrupted batches. Direct trials alternate versions, resident trials use five-request blocks in reversed order. Isolate post-work idle observations by tray setting. This small screen is separate from the [full listener qualification](research/PHASE_3_1_REPORT.md#resource-and-lifecycle-checks), which used 30-second settles and five minutes at 1 Hz on each side of 100 captures. Retain the timing feature for optional diagnostics. Do not use the historical controller on live preferences. See [current evidence](research/PHASE_3_2_REPORT.md) for precise limitations.
 
 ## Image outputs
 

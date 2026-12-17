@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 3.1 covers the [Windows region application](ARCHITECTURE.md#activation-and-lifetime) and [focused tests](TESTING.md#production-application). Preserve the experimental controls. Never replace a personal clipboard during testing. Stop before Phase 3.2, persistent integration or Mode C.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 3.2 covers the [Windows region application](ARCHITECTURE.md#activation-and-lifetime) and [focused tests](TESTING.md#production-application). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before editor work.
 
 ## Change workflow
 
