@@ -28,7 +28,13 @@ This is the product baseline. IDs remain stable when wording changes. Proposed a
 
 ## Approved direction, deferred delivery
 
-FUT-01 covers local OCR, advanced desktop productivity and screen recording. FUT-02 defers ARM64 on both platforms. FUT-03 defers Flatpak. These directions do not approve specific backends, formats, combinations or schedules.
+| Additional scope | Phase 6 requirement | Acceptance evidence |
+| --- | --- | --- |
+| EDIT-06 | Live Fit on resize, manual and actual-size zoom, compact accessible controls, filters, steps, shapes and exact sample colors. | Verify image-space alignment, keyboard navigation, undo and languages. |
+| OUT-06 | Transparent freeform images, optional JPEG and WebP, safe filename templates and an explicit opaque-mask PNG action. | Decode independently. Reject unsafe paths. Require confirmation to lose alpha. |
+| LOCAL-06 | Installed English and Russian OCR, opt-in limited history and bounded vertical scroll joins. | Exercise synthetic text, retention and deletion, disabled storage, seam detection and cancellation. Treat unavailable language or target as a visible limitation. |
+
+FUT-01 covers local OCR, advanced desktop productivity and screen recording. Phase 6 implements the [offline still-image subset](research/phase_6/PARITY.md). FUT-02 defers ARM64 on both platforms. FUT-03 defers Flatpak. These directions do not approve specific backends, formats, combinations or schedules.
 
 ## Superseded scope
 
@@ -47,5 +53,5 @@ EX-01 excludes cloud processing, accounts, telemetry, analytics, automatic crash
 - Minimum Windows 11 build, supported editions, servicing policy, and behavior on remote, mixed HDR and unsupported displays.
 - Linux distribution and desktop test set, library baseline, capability-specific limits and fallback behavior when persistence or shortcuts are unavailable.
 - Versioned Snipping Tool comparison, including hardware-specific functionality and deferred multimedia. Document unavailable shortcut replacements as platform limitations.
-- Defaults and limits for history retention, post-capture order, future overwrite confirmation UX, update scheduling and language fallback.
+- Review the initial [history limits](ARCHITECTURE.md#advanced-offline-actions) and post-capture order, future overwrite confirmation UX, update scheduling and language fallback.
 - Final logo, slogan, typeface, accent palette and screen layouts require owner review. Technical choices remain in the [decision backlog](adr/README.md).

@@ -2,6 +2,8 @@
 
 **Status** Proposed for owner review. Implemented under the combined Phase 4–5 authorization on 2026-12-17.
 
+[0007](0007-offline-tools.md) extends the image contract with transparent crops and adds optional offline tools. The original process boundary remains unchanged.
+
 ## Context and decision drivers
 
 [0003](0003-visible-sdr.md) isolates the hotkey listener and [0004](0004-image-outputs.md) consumes opaque pixels. A crop can contain secrets. Copy, Save and an ordinary selection must avoid editor initialization. Another activation must leave an unsaved document intact.

@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Current authorization covers [combined Phases 4–5](research/PHASE_4_5_REPORT.md).** Deliver the local editor and expanded visible SDR selection together, with a [versioned comparison](research/phase_4_5/PARITY.md). Stop before Phase 6. Keep parity gaps open. No accelerated resident mode.
+**Phase 6 authorizes advanced offline still images and UI refinement.** Use the [owner-accepted editor](research/PHASE_4_5_REPORT.md) as the control. Require the [integrated gate](research/PHASE_6_REPORT.md), synthetic UI review and a [parity update](research/phase_6/PARITY.md). Stop before recording or Phase 7. Isolated capture remains conditional.
 
 ## Stage gates
 

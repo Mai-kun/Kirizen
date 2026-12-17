@@ -1,6 +1,6 @@
 # Verification strategy
 
-Combined Phases 4–5 verify editing and capture against [Phase 3.2](research/PHASE_3_2_REPORT.md). Keep earlier experiments and evidence intact. Stop before Phase 6. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Run the [Phase 6 checks](research/phase_6/REPRODUCE.md) against [combined Phases 4–5](research/PHASE_4_5_REPORT.md). Preserve earlier controls. Use only disposable portable preferences, synthetic windows and a vacant foreground. Stop before Phase 7. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Production application
 

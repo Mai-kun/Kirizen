@@ -8,6 +8,8 @@
 
 - [0006 · In-process Windows editor](0006-windows-editor.md) — **Proposed**. Implemented for the current still-image scope. Performance, portability and accessibility remain subject to review.
 
+- [0007 · Explicit offline tools](0007-offline-tools.md) — **Proposed**. Implemented Windows workflows and their evidence limits.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog
@@ -32,6 +34,6 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Linux distribution baseline | Required AppImage and native executable, host ABI and bundled dependencies | Phase 9–11 clean sessions across named distros, glibc symbol needs, FUSE, graphics drivers and relocation |
 | Linux integration | Portal and compositor capabilities, X11 mechanisms, shortcuts, clipboard ownership and tray fallback | Phase 9–10 denial, revocation, absent services and paste after exit on Wayland and X11 |
 | Update mechanism | Verified signed metadata and platform-specific installation options | Threat review, trust rotation, downgrade, cancellation and offline tests |
-| OCR backend | OS recognition where viable or bundled local engine | Package identity, offline languages, accuracy, licensing and memory |
+| OCR backend | [On-demand Windows OCR](0007-offline-tools.md) where available or separately qualified local engine | Package identity, offline languages, accuracy, licensing and memory |
 | Recording backend | OS media pipeline or redistributable codec stack | Frame timing, drops, quality, CPU/GPU, recovery and licensing |
 | Audio backend | WASAPI endpoints and loopback, Linux audio sources or local library | Consent, device switching, drift, mixing and failure tests |

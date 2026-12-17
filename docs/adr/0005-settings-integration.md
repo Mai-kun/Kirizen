@@ -19,7 +19,7 @@ Keep one Rust package. A third, short-lived native settings executable isolates 
 
 ## Evidence, consequences and limits
 
-See [verification](../research/PHASE_3_2_REPORT.md), [trust boundaries](../SECURITY.md#preferences-and-windows-integration) and [controls](../../README.md#settings-and-shortcuts). Native controls give OS keyboard handling with little dependency cost. Some styling belongs to Windows. Measure tray-enabled and minimal idle separately, including retained system modules. Local preferences may contain a private directory. No image history or online configuration. No implication of Linux tray, clipboard or shortcut equivalence.
+See [verification](../research/PHASE_3_2_REPORT.md), [trust boundaries](../SECURITY.md#preferences-and-windows-integration) and [controls](../../README.md#settings-and-shortcuts). Native controls give OS keyboard handling with little dependency cost. Some styling belongs to Windows. Measure tray-enabled and minimal idle separately, including retained system modules. Local preferences may contain a private directory. No image data or online configuration in settings. [0007](0007-offline-tools.md) adds explicit consent for separately stored local images and narrows Shell library lifetime. No implication of Linux tray, clipboard or shortcut equivalence.
 
 ## Revisit conditions
 
