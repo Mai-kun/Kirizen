@@ -186,9 +186,14 @@ def verify_scene(scene, rect=None):
     def matches():
         r.dwm.DwmFlush()
         shown = r.read(*r.BOX)
-        return (not r.difference(shown[56:], expected[56:])
-                and all(r.difference(shown[:56, x:x+1920], expected[:56, x:x+1920])
-                        for x in (0, 1920)))
+        # Up to three 23-pixel hint rows at 96 DPI, starting at y=6.
+        # Check both strips exist and verify *all* pixels outside them.
+        for x in (660, 2580):
+            area = (slice(6,75), slice(x,x+600))
+            if not r.difference(shown[area], expected[area]):
+                return False
+            shown[area] = expected[area]
+        return not r.difference(shown, expected)
     until(matches, "incorrect displayed pixels", 2)
 
 

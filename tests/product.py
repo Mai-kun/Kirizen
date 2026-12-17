@@ -132,7 +132,8 @@ def settings(package, write):
         r.chord(17, 9)
         until(lambda: visible(control(120)), "Ctrl+Tab")
         row.update(english=True, keyboard=True, initial=snapshot(p))
-        select(120, 1)
+        select(120, 4)
+        select(124, 1)
         edit(121, str(package))
         navigate(103, 140)
         select(140, 2)
@@ -143,7 +144,7 @@ def settings(package, write):
         require("Настройки" in text(h) and text(control(100)) == "Общие", "Russian")
         contents = path.read_text()
         require(all(k in contents.splitlines() for k in ("version=1", "language=russian", "theme=dark",
-                    "accent=923df0", "action=save", "directory="+str(package))), "saved values")
+                    "accent=923df0", "action=edit","delay=3", "directory="+str(package))), "saved values")
         row.update(russian=True, migrated=True, persisted=True, modules=r.modules(p))
         # Confirm both look and layout inside our synthetic settings window.
         pos = wt.POINT()
@@ -498,7 +499,11 @@ def run(suite, write):
             elif suite == "routing":
                 routing(package, write)
             elif suite == "settings":
-                settings(package, write)
+                with a.covered(37, {}) as scene:
+                    place = api(user, "SetWindowPos", I, P, P, I, I, I, I, U)
+                    check(place(scene.hwnd, -2, 0, 0, 0, 0, 0x13))
+                    require(fg() == scene.hwnd, "lost fixture")
+                    settings(package, write)
             elif suite == "hints":
                 hints(package, write)
         finally:
