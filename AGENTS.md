@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Combined Phases 4–5 authorize a local image editor and offline still-image capture parity on Windows. Stop before Phase 6. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 6 authorizes advanced offline still images, local OCR and opt-in history, UI modernization and performance work. Stop before Phase 7 and recording. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
 
 ## Permanent coordination
 
