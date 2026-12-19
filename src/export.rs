@@ -252,6 +252,22 @@ fn save(
     })
 }
 
+/// Pin a trusted existing parent chain during local recording publication.
+pub fn recording_directory(path: &Path, gif: bool) -> Result<Vec<std::fs::File>, ExportError> {
+    local::validate_extension(path, if gif { "gif" } else { "mp4" })
+}
+
+/// Complete a recording made in a trusted, pinned private folder. The exclusive
+/// file handle must have DELETE access and refer to the finalized stage.
+/// The caller keeps any incomplete file for recovery if publication fails.
+pub fn publish_recording(file: std::fs::File, destination: &Path) -> Result<(), ExportError> {
+    let gif = destination
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("gif"));
+    let _directory = recording_directory(destination, gif)?;
+    local::publish_recording(file, destination)
+}
+
 pub(crate) mod local {
     use super::*;
     use std::{
@@ -336,6 +352,13 @@ pub(crate) mod local {
         Ok(pins)
     }
 
+    pub(super) fn publish_recording(file: File, destination: &Path) -> Result<(), Error> {
+        Stage {
+            file,
+            pending: false,
+        }
+        .publish(destination)
+    }
     pub(super) struct Stage {
         file: File,
         pending: bool,

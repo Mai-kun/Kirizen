@@ -1,0 +1,452 @@
+//! Recorder-thread Media Foundation writer. COM must remain initialized on
+//! this MTA thread until the last writer has been finalized or dropped.
+use kirizen::locale::{Message, tr};
+use std::{mem::MaybeUninit, os::windows::ffi::OsStrExt, path::Path};
+use windows::{
+    Win32::{Foundation::E_POINTER, Media::MediaFoundation::*, System::Com::CoTaskMemFree},
+    core::{Error, PCWSTR, Result as Native},
+};
+
+fn failure(stage: Message) -> impl FnOnce(Error) -> String {
+    // Keep diagnostic HRESULTs, never include the destination or input content.
+    move |err| format!("{} (0x{:08X})", tr(stage), err.code().0)
+}
+
+struct Runtime;
+
+impl Runtime {
+    fn start() -> Result<Self, String> {
+        // SAFETY: Called on our MTA worker, outside MF work queues. No network use.
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(failure((
+            "Media Foundation unavailable",
+            "Media Foundation недоступна",
+        )))?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // SAFETY: One shutdown per successful start, after MF interfaces drop.
+        unsafe {
+            let _ = MFShutdown();
+        }
+    }
+}
+
+/// Registered hardware candidates accepting our input. Actual negotiation
+/// still depends on the selected resolution, rate, driver and active sessions.
+pub fn hardware() -> Result<Vec<String>, String> {
+    let _runtime = Runtime::start()?;
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_H264,
+    };
+    let mut list = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: Both filters and output slots are live for the synchronous call.
+    unsafe {
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            Some(&input),
+            Some(&output),
+            &mut list,
+            &mut count,
+        )
+    }
+    .map_err(failure((
+        "H.264 discovery failed",
+        "Ошибка поиска кодировщиков H.264",
+    )))?;
+    let mut names = Vec::new();
+    if !list.is_null() {
+        // SAFETY: The returned array owns count activation references. Move
+        // each out once, read its bounded name, then free the outer allocation.
+        unsafe {
+            for entry in std::slice::from_raw_parts_mut(list, count as usize) {
+                if let Some(transform) = entry.take() {
+                    let mut buf = [0; 512];
+                    let mut len = 0;
+                    if transform
+                        .GetString(&MFT_FRIENDLY_NAME_Attribute, &mut buf, Some(&mut len))
+                        .is_ok()
+                        && len > 0
+                        && len < buf.len() as u32
+                    {
+                        names.push(String::from_utf16_lossy(&buf[..len as usize]));
+                    }
+                }
+            }
+            CoTaskMemFree(Some(list.cast()));
+        }
+    }
+    Ok(names)
+}
+
+fn pair(a: u32, b: u32) -> u64 {
+    (u64::from(a) << 32) | u64::from(b)
+}
+
+fn video_type(w: u32, h: u32, fps: u32, bitrate: Option<u32>) -> Native<IMFMediaType> {
+    // SAFETY: A local COM owner holds the media type while the GUIDs are
+    // copied. Geometry has been checked for even dimensions and byte size.
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        if let Some(bps) = bitrate {
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+            t.SetUINT32(&MF_MT_AVG_BITRATE, bps)?;
+            t.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?;
+        } else {
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+            t.SetUINT32(&MF_MT_DEFAULT_STRIDE, w)?;
+            t.SetUINT32(&MF_MT_FIXED_SIZE_SAMPLES, 1)?;
+            t.SetUINT32(&MF_MT_SAMPLE_SIZE, w * h * 3 / 2)?;
+        }
+        t.SetUINT64(&MF_MT_FRAME_SIZE, pair(w, h))?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, pair(fps, 1))?;
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+        t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+        t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+        t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+        Ok(t)
+    }
+}
+
+fn audio_type(aac: bool) -> Native<IMFMediaType> {
+    // SAFETY: Valid local attributes and a single stereo PCM16 input contract.
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        if aac {
+            t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?;
+            t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+        } else {
+            t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+            t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 192_000)?;
+        }
+        Ok(t)
+    }
+}
+
+fn create_writer(url: PCWSTR, hardware: bool) -> Native<IMFSinkWriter> {
+    // SAFETY: open() owns the terminated stage path. MF opens it exclusively
+    // with fail-if-exists. The sink keeps the byte stream alive by COM reference.
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 2)?;
+        let attrs = attributes.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+        attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        attrs.SetUINT32(
+            &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
+            u32::from(hardware),
+        )?;
+        let stream = MFCreateFile(
+            MF_ACCESSMODE_WRITE,
+            MF_OPENMODE_FAIL_IF_EXIST,
+            MF_FILEFLAGS_NONE,
+            url,
+        )?;
+        MFCreateSinkWriterFromURL(PCWSTR::null(), &stream, &attrs)
+    }
+}
+
+struct Track {
+    index: u32,
+    previous: Option<i64>,
+}
+
+impl Track {
+    fn new(index: u32) -> Self {
+        Self {
+            index,
+            previous: None,
+        }
+    }
+
+    fn write(
+        &mut self,
+        writer: &IMFSinkWriter,
+        size: u32,
+        start: i64,
+        duration: i64,
+        fill: impl FnOnce(&mut [MaybeUninit<u8>]),
+    ) -> Result<(), String> {
+        if start < 0
+            || duration <= 0
+            || start.checked_add(duration).is_none()
+            || self.previous.is_some_and(|last| start <= last)
+        {
+            return Err(tr(("Invalid media clock", "Ошибка временных меток записи")).into());
+        }
+        let sample = make_sample(size, start, duration, fill)
+            .map_err(failure(("Media buffer failure", "Ошибка буфера записи")))?;
+        // SAFETY: The stream index belongs to this writer. Each call transfers
+        // a fresh immutable sample by COM reference. Keep writer throttling on.
+        unsafe { writer.WriteSample(self.index, &sample) }
+            .map_err(failure(("MP4 write failed", "Ошибка записи MP4")))?;
+        self.previous = Some(start);
+        Ok(())
+    }
+}
+
+fn make_sample(
+    size: u32,
+    start: i64,
+    duration: i64,
+    fill: impl FnOnce(&mut [MaybeUninit<u8>]),
+) -> Native<IMFSample> {
+    // SAFETY: The new buffer has at least size bytes and is uniquely owned
+    // while locked. The two private fillers initialize every byte before
+    // Unlock and retain no pointer. MF owns the data throughout encoding.
+    unsafe {
+        let buffer = MFCreateMemoryBuffer(size)?;
+        let mut ptr = std::ptr::null_mut();
+        buffer.Lock(&mut ptr, None, None)?;
+        fill(std::slice::from_raw_parts_mut(ptr.cast(), size as usize));
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(size)?;
+        let sample = MFCreateSample()?;
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(start)?;
+        sample.SetSampleDuration(duration)?;
+        Ok(sample)
+    }
+}
+
+pub struct Mp4 {
+    writer: IMFSinkWriter,
+    video: Track,
+    audio: Option<Track>,
+    width: usize,
+    pixels: u32,
+    // Field order matters. Release all transforms and the file before shutdown.
+    _runtime: Runtime,
+}
+
+impl Mp4 {
+    /// Hardware enables automatic negotiation. False disables hardware MFTs.
+    pub fn open(
+        path: &Path,
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate: u32,
+        audio: bool,
+        hardware: bool,
+    ) -> Result<Self, String> {
+        let mut url: Vec<_> = path.as_os_str().encode_wide().collect();
+        if w == 0
+            || h == 0
+            || w > 8192
+            || h > 8192
+            || (w | h) & 1 != 0
+            || !matches!(fps, 30 | 60)
+            || bitrate == 0
+            || url.is_empty()
+            || url.contains(&0)
+        {
+            return Err(tr(("Invalid MP4 configuration", "Неверные параметры MP4")).into());
+        }
+        url.push(0);
+        let runtime = Runtime::start()?;
+        let writer = create_writer(PCWSTR(url.as_ptr()), hardware).map_err(failure((
+            "Cannot create MP4 staging file",
+            "Не удалось создать временный файл MP4",
+        )))?;
+        let video_error = ("H.264 format unavailable", "Формат H.264 недоступен");
+        let audio_error = ("AAC format unavailable", "Формат AAC недоступен");
+        // SAFETY: Configure all outputs before connecting the corresponding
+        // inputs. Stream IDs come from this writer. BeginWriting runs once.
+        let (video, audio) = unsafe {
+            let out = video_type(w, h, fps, Some(bitrate)).map_err(failure(video_error))?;
+            let video = writer.AddStream(&out).map_err(failure(video_error))?;
+            let sound = if audio {
+                let out = audio_type(true).map_err(failure(audio_error))?;
+                Some(writer.AddStream(&out).map_err(failure(audio_error))?)
+            } else {
+                None
+            };
+            let input = video_type(w, h, fps, None).map_err(failure(video_error))?;
+            writer
+                .SetInputMediaType(video, &input, None)
+                .map_err(failure(video_error))?;
+            if let Some(index) = sound {
+                let input = audio_type(false).map_err(failure(audio_error))?;
+                writer
+                    .SetInputMediaType(index, &input, None)
+                    .map_err(failure(audio_error))?;
+            }
+            writer.BeginWriting().map_err(failure((
+                "Cannot start MP4 encoder",
+                "Ошибка запуска кодировщика MP4",
+            )))?;
+            #[cfg(all(feature = "timing", test))]
+            {
+                use windows::core::Interface;
+                if let Ok(ex) = writer.cast::<IMFSinkWriterEx>() {
+                    for i in 0..8 {
+                        let mut cat = windows::core::GUID::zeroed();
+                        let mut transform = None;
+                        if ex
+                            .GetTransformForStream(video, i, Some(&mut cat), &mut transform)
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if cat == MFT_CATEGORY_VIDEO_ENCODER {
+                            let attrs = transform.and_then(|m| m.GetAttributes().ok());
+                            // A hardware URL can contain private machine IDs. Report only
+                            // the presence of the attribute, never its value.
+                            println!(
+                                "encoder_hardware_attribute={:?}",
+                                attrs.map(|a| a
+                                    .GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute)
+                                    .is_ok())
+                            );
+                        }
+                    }
+                }
+            }
+            (Track::new(video), sound.map(Track::new))
+        };
+        Ok(Self {
+            writer,
+            video,
+            audio,
+            width: w as usize,
+            pixels: w * h,
+            _runtime: runtime,
+        })
+    }
+
+    pub fn video(
+        &mut self,
+        top_down_bgrx: &[u8],
+        start_100ns: i64,
+        duration_100ns: i64,
+    ) -> Result<(), String> {
+        if top_down_bgrx.len() != self.pixels as usize * 4 {
+            return Err(tr(("Invalid frame dimensions", "Неверный размер кадра")).into());
+        }
+        self.video.write(
+            &self.writer,
+            self.pixels * 3 / 2,
+            start_100ns,
+            duration_100ns,
+            |out| {
+                nv12(top_down_bgrx, self.width, out);
+            },
+        )
+    }
+
+    pub fn audio(&mut self, pcm_stereo_48000: &[i16], start_100ns: i64) -> Result<(), String> {
+        let n = pcm_stereo_48000.len();
+        let invalid = || tr(("Invalid audio block", "Неверный аудиоблок")).to_owned();
+        if n == 0 || n > 96_000 || n & 1 != 0 {
+            return Err(invalid());
+        }
+        let duration = n as i64 / 2 * 10_000_000 / 48_000;
+        self.audio.as_mut().ok_or_else(invalid)?.write(
+            &self.writer,
+            (n * 2) as u32,
+            start_100ns,
+            duration,
+            |out| {
+                // SAFETY: Windows x64 PCM16 is little endian. Independent
+                // destination has exactly n * sizeof(i16) writable bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        pcm_stereo_48000.as_ptr().cast(),
+                        out.as_mut_ptr(),
+                        out.len(),
+                    );
+                }
+            },
+        )
+    }
+
+    /// Only successful synchronous finalization permits subsequent publication.
+    pub fn finish(self) -> Result<(), String> {
+        if self.video.previous.is_none()
+            || self.audio.as_ref().is_some_and(|a| a.previous.is_none())
+        {
+            return Err(tr(("Empty MP4 track", "Пустая дорожка MP4")).into());
+        }
+        // SAFETY: No callback was configured and ownership precludes later writes.
+        unsafe { self.writer.Finalize() }
+            .map_err(failure(("Cannot finalize MP4", "Не удалось завершить MP4")))
+    }
+}
+
+// Limited-range BT.709, fixed-point 16.16. Average chroma across each
+// 2x2 block before rounding. NV12 is top-down Y followed by interleaved UV.
+fn nv12(src: &[u8], width: usize, dst: &mut [MaybeUninit<u8>]) {
+    let (y, uv) = dst.split_at_mut(src.len() / 4);
+    for ((rows, luma), chroma) in src
+        .chunks_exact(8 * width)
+        .zip(y.chunks_exact_mut(2 * width))
+        .zip(uv.chunks_exact_mut(width))
+    {
+        let (top, bottom) = rows.split_at(4 * width);
+        for x in (0..width).step_by(2) {
+            let (mut r, mut g, mut b) = (0, 0, 0);
+            for (row, base) in [(top, x), (bottom, width + x)] {
+                for i in 0..2 {
+                    let p = (x + i) * 4;
+                    let (blue, green, red) = (row[p] as i32, row[p + 1] as i32, row[p + 2] as i32);
+                    luma[base + i].write(
+                        (16 + ((11966 * red + 40254 * green + 4064 * blue + 32768) >> 16)) as u8,
+                    );
+                    r += red;
+                    g += green;
+                    b += blue;
+                }
+            }
+            chroma[x].write((128 + ((-6596 * r - 22188 * g + 28784 * b + 131072) >> 18)) as u8);
+            chroma[x + 1].write((128 + ((28784 * r - 26145 * g - 2639 * b + 131072) >> 18)) as u8);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(pixels: [u8; 16]) -> [u8; 6] {
+        let mut out = [MaybeUninit::new(0); 6];
+        nv12(&pixels, 2, &mut out);
+        // SAFETY: All six bytes initialized even if conversion were to skip one.
+        out.map(|b| unsafe { b.assume_init() })
+    }
+
+    #[test]
+    fn limited_range_chroma_order_orientation_and_unused_byte() {
+        assert_eq!(
+            block([
+                0, 0, 0, 255, 0, 0, 0, 1, 255, 255, 255, 0, 255, 255, 255, 99
+            ]),
+            [16, 16, 235, 235, 128, 128]
+        );
+        assert_eq!(
+            block([0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0]),
+            [63, 63, 63, 63, 102, 240]
+        );
+        assert_eq!(
+            block([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]),
+            [32, 32, 32, 32, 240, 118]
+        );
+    }
+}
