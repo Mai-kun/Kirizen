@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 6 authorizes advanced offline still images, local OCR and opt-in history, UI modernization and performance work. Stop before Phase 7 and recording. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 7 authorizes offline screen recording, optional audio, GIF and native UI refinement. Stop before Phase 8 and Linux implementation. Automated recording uses only controlled synthetic inputs. Never sample a personal microphone or ambient audio. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
 
 ## Permanent coordination
 
