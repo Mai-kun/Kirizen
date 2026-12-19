@@ -1,0 +1,8 @@
+{"check":"visual7","detail":"desktop input active, before launch"}
+{"check":"compare7 direct and resident","detail":"old comparison hash mismatch before launch. Updated both pins to Phase 6 final imports.jsonl"}
+{"check":"sdr + additional resident and resource screens","detail":"recent desktop input. See header-only runs"}
+{"check":"recording preflight","detail":"competing compiler, three deferrals before timed recordings"}
+{"check":"decode","detail":"first wrapper exceeded 90 s, second invocation on same data passed"}
+{"check":"clients","detail":"settings field not visible after navigation. Wait for group"}
+{"check":"browser","detail":"preview timeout using obsolete fixture dimensions"}
+{"check":"paired/sdr","detail":"Expected a live child. Native observer forced flag, no complete pixel result"}
