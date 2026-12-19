@@ -47,12 +47,18 @@ pub fn open_history() -> std::io::Result<()> {
     worker("--history")
 }
 fn worker(arg: &str) -> std::io::Result<()> {
-    let path = env::current_exe()?.with_file_name("kirizen.exe");
+    launch("kirizen.exe", Some(arg))
+}
+pub fn open_recorder() -> std::io::Result<()> {
+    launch("kirizen-recorder.exe", None)
+}
+fn launch(exe: &str, arg: Option<&str>) -> std::io::Result<()> {
+    let path = env::current_exe()?.with_file_name(exe);
     let file = path.symlink_metadata()?;
     if !file.is_file() || file.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
-    let child = Command::new(path).arg(arg).spawn()?;
+    let child = Command::new(path).args(arg).spawn()?;
     // SAFETY: offer foreground to this specific child.
     unsafe {
         AllowSetForegroundWindow(child.id());

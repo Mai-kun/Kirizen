@@ -1,11 +1,12 @@
-//! One process-local hotkey queue, a settings endpoint and at most one worker.
+//! One hotkey queue, a settings endpoint and at most one tracked capture worker.
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use kirizen::locale::key;
 use kirizen::{
     config::{self, Hotkey, Language, Settings},
-    locale::{error, set_language, tr},
+    integration,
+    locale::{listener_error as error, set_language, tr},
     tray::{Command as Action, Tray},
 };
 use std::{
@@ -232,6 +233,25 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
         }
         match PENDING.take() {
             Some(Action::Exit) => return Ok(()),
+            // These windows own their work independently of the capture slot.
+            Some(Action::Recorder) => {
+                if integration::open_recorder().is_err() {
+                    error(tr((
+                        "Cannot open the screen recorder. Keep kirizen-recorder.exe beside kirizen-listener.exe.",
+                        "Не удалось открыть запись экрана. Поместите kirizen-recorder.exe рядом с kirizen-listener.exe.",
+                    )));
+                }
+                continue;
+            }
+            Some(Action::History) => {
+                if integration::open_history().is_err() {
+                    error(tr((
+                        "Cannot open screenshot history. Keep kirizen.exe beside kirizen-listener.exe.",
+                        "Не удалось открыть историю снимков. Поместите kirizen.exe рядом с kirizen-listener.exe.",
+                    )));
+                }
+                continue;
+            }
             Some(Action::Settings) => {
                 match spawn(&path.with_file_name("kirizen-settings.exe")) {
                     Ok(child) => {
@@ -276,7 +296,7 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                 }
                 continue;
             }
-            _ => {}
+            None => {}
         }
         let handle = worker.as_ref().map_or(null_mut(), Child::as_raw_handle);
         let count = u32::from(worker.is_some());

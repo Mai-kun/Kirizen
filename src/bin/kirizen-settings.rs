@@ -7,6 +7,7 @@ use kirizen::{
     config::{self, Action, Hotkey, Language, Settings, Theme},
     integration,
     locale::{error, set_language, tr},
+    smooth::{line, round},
     theme,
 };
 use std::{
@@ -63,6 +64,7 @@ const RESIDENT: i32 = 111;
 const TRAY: i32 = 112;
 const STARTUP: i32 = 113;
 const OPEN: i32 = 125;
+const RECORDER: i32 = 126;
 const ACTION: i32 = 120;
 const FOLDER: i32 = 121;
 const HINTS: i32 = 122;
@@ -110,16 +112,8 @@ fn scale(value: i32, dpi: u32) -> i32 {
     (value * dpi as i32 + 48) / 96
 }
 
-fn ask(hwnd: HWND, message: &str) -> bool {
-    // SAFETY: the owner is null or live, both strings valid throughout this modal call.
-    unsafe {
-        MessageBoxW(
-            hwnd,
-            wide(message).as_ptr(),
-            w!("Kirizen"),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-        ) == IDYES
-    }
+fn ask(_hwnd: HWND, message: &str) -> bool {
+    kirizen::notice::show(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES
 }
 
 // No application pointers cross into the reentrant callback. The paint snapshot
@@ -237,11 +231,7 @@ fn mix(a: u32, b: u32, weight: u32) -> u32 {
 }
 
 fn contrasting(color: u32) -> u32 {
-    if (color & 255) * 299 + ((color >> 8) & 255) * 587 + ((color >> 16) & 255) * 114 > 145000 {
-        0
-    } else {
-        0xffffff
-    }
+    theme::ink(color)
 }
 
 impl Paint {
@@ -268,62 +258,82 @@ impl Paint {
                 mix(self.surface, self.text, 22)
             };
             let ink = if enabled { self.text } else { self.muted };
+            let border = px(if focused { 2 } else { 1 });
             if field(id) {
-                SetDCBrushColor(dc, edge);
-                FrameRect(dc, &r, brush);
-                RestoreDC(dc, saved);
-                return;
+                // Preserve the native edit's text, selection and caret. Both
+                // horizontal margins are reserved for this rounded frame.
+                if ExcludeClipRect(dc, px(6), px(2), r.right - px(6), r.bottom - px(2)) == 0 {
+                    RestoreDC(dc, saved);
+                    return;
+                }
             }
             SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ);
-            SelectObject(dc, brush);
-            SelectObject(dc, GetStockObject(DC_PEN));
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, ink);
             SetDCBrushColor(dc, self.background);
             FillRect(dc, &r, brush);
+            if field(id) {
+                round(dc, r, px(6), self.surface, edge, border);
+                RestoreDC(dc, saved);
+                return;
+            }
             let mut area = r;
             if toggle(id) {
                 let checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == 1;
                 let center = r.bottom / 2;
-                let base = if !enabled {
-                    self.muted
-                } else if checked {
-                    self.accent
-                } else {
+                let base = if !checked {
                     self.surface
+                } else if !enabled {
+                    self.muted
+                } else {
+                    self.accent
                 };
                 let knob = if checked {
                     contrasting(base)
                 } else {
                     self.muted
                 };
-                SetDCPenColor(dc, if hot { self.text } else { self.muted });
-                SetDCBrushColor(dc, base);
-                RoundRect(
-                    dc,
-                    px(4),
-                    center - px(10),
-                    px(40),
-                    center + px(10),
-                    px(20),
-                    px(20),
-                );
-                SetDCBrushColor(dc, knob);
-                SetDCPenColor(dc, knob);
-                let x = if checked { px(30) } else { px(14) };
-                Ellipse(dc, x - px(6), center - px(6), x + px(6), center + px(6));
-                area.left = px(52);
-            } else {
-                SetDCPenColor(dc, edge);
-                SetDCBrushColor(dc, self.surface);
-                RoundRect(dc, 0, 0, r.right, r.bottom, px(9), px(9));
-                SetDCPenColor(dc, ink);
-                let (x, y) = (r.right - px(17), r.bottom / 2);
-                for dy in [0, 1] {
-                    MoveToEx(dc, x - px(5), y - px(2) + dy, null_mut());
-                    LineTo(dc, x, y + px(3) + dy);
-                    LineTo(dc, x + px(5), y - px(2) + dy);
+                let track = RECT {
+                    left: px(4),
+                    top: center - px(10),
+                    right: px(42),
+                    bottom: center + px(10),
+                };
+                if focused {
+                    let mut ring = track;
+                    InflateRect(&mut ring, px(4), px(4));
+                    round(dc, ring, px(14), self.background, self.text, px(2));
                 }
+                round(
+                    dc,
+                    track,
+                    px(10),
+                    base,
+                    if hot { self.text } else { self.muted },
+                    px(1),
+                );
+                let x = px(if checked { 32 } else { 14 });
+                let thumb = RECT {
+                    left: x - px(6),
+                    top: center - px(6),
+                    right: x + px(6),
+                    bottom: center + px(6),
+                };
+                round(dc, thumb, px(6), knob, knob, 0);
+                area.left = px(54);
+            } else {
+                round(dc, r, px(7), self.surface, edge, border);
+                let (x, y) = (r.right - px(17), r.bottom / 2);
+                line(
+                    dc,
+                    &[
+                        (x - px(5), y - px(2)),
+                        (x, y + px(3)),
+                        (x + px(5), y - px(2)),
+                    ],
+                    ink,
+                    px(2),
+                );
                 area.left = px(11);
                 area.right -= px(32);
             }
@@ -336,11 +346,6 @@ impl Paint {
                 &mut area,
                 DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
-            if focused {
-                InflateRect(&mut r, -1, -1);
-                SetDCBrushColor(dc, self.text);
-                FrameRect(dc, &r, brush);
-            }
             RestoreDC(dc, saved);
         }
     }
@@ -408,9 +413,13 @@ impl Paint {
         unsafe {
             let dc = item.hDC;
             let saved = SaveDC(dc);
+            if saved == 0 {
+                return;
+            }
+            let px = |n| scale(n, self.dpi.max(96));
             let brush = GetStockObject(DC_BRUSH);
             let navigation = (GENERAL..=FILES).contains(&id);
-            let base = if navigation {
+            let base = if navigation || id == RECORDER {
                 self.surface
             } else {
                 self.background
@@ -445,29 +454,15 @@ impl Paint {
             };
             SetDCBrushColor(dc, base);
             FillRect(dc, &area, brush);
-            SelectObject(dc, brush);
-            SelectObject(dc, GetStockObject(DC_PEN));
-            SetDCBrushColor(dc, color);
-            SetDCPenColor(
-                dc,
-                if GetFocus() == item.hwndItem {
-                    self.text
-                } else if !navigation && id != IDOK {
-                    mix(self.surface, self.text, 20)
-                } else {
-                    color
-                },
-            );
-            let radius = scale(10, self.dpi);
-            RoundRect(
-                dc,
-                area.left,
-                area.top,
-                area.right,
-                area.bottom,
-                radius,
-                radius,
-            );
+            let focused = GetFocus() == item.hwndItem;
+            let (edge, width) = if focused {
+                (self.text, px(2))
+            } else if !navigation && id != IDOK {
+                (mix(self.surface, self.text, 28), px(1))
+            } else {
+                (color, 0)
+            };
+            round(dc, area, px(8), color, edge, width);
             let mut label = [0u16; 96];
             let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
             SetTextColor(
@@ -480,7 +475,19 @@ impl Paint {
             );
             SetBkMode(dc, TRANSPARENT as i32);
             if navigation {
-                area.left += scale(14, self.dpi);
+                area.left += px(14);
+            } else if id == RECORDER {
+                let y = (area.top + area.bottom) / 2;
+                let mut icon = RECT {
+                    left: area.left + px(12),
+                    right: area.left + px(30),
+                    top: y - px(9),
+                    bottom: y + px(9),
+                };
+                round(dc, icon, px(9), color, self.text, px(2));
+                InflateRect(&mut icon, -px(5), -px(5));
+                round(dc, icon, px(4), self.text, self.text, 0);
+                area.left += px(30);
             }
             let align = if navigation { DT_LEFT } else { DT_CENTER };
             DrawTextW(
@@ -508,14 +515,13 @@ impl Paint {
             rail.right = scale(202, self.dpi);
             SetDCBrushColor(dc, self.surface);
             FillRect(dc, &rail, brush);
-            SetDCBrushColor(dc, self.accent);
             let bar = RECT {
                 left: scale(12, self.dpi),
                 right: scale(16, self.dpi),
                 top: scale(self.indicator, self.dpi),
                 bottom: scale(self.indicator + 32, self.dpi),
             };
-            FillRect(dc, &bar, brush);
+            round(dc, bar, scale(2, self.dpi), self.accent, self.accent, 0);
             EndPaint(hwnd, &paint);
         }
     }
@@ -718,14 +724,22 @@ impl Form {
         Ok(())
     }
 
-    fn edit(&mut self, page: i32, id: i32, label: &str, y: i32, width: i32) -> Result<(), ()> {
+    fn edit(
+        &mut self,
+        page: i32,
+        id: i32,
+        label: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+    ) -> Result<(), ()> {
         let hwnd = self.child(
             page,
             id,
             w!("EDIT"),
             label,
             WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            [236, y, width, 28],
+            [x, y, width, 28],
         )?;
         // SAFETY: scalar limit, in UTF-16 code units.
         unsafe {
@@ -750,7 +764,7 @@ impl Form {
             tr(key::APPEARANCE),
             tr(key::PRIVACY),
             tr(key::ABOUT),
-            tr(("Files", "Файлы")),
+            tr(("History and files", "История и файлы")),
         ];
         self.child(0, BRAND, w!("STATIC"), "Kirizen", 0, [32, 28, 155, 40])?;
         let button = WS_TABSTOP | BS_OWNERDRAW as u32;
@@ -766,6 +780,14 @@ impl Form {
             )?;
             self.text(id, TITLE, title, 27, 42)?;
         }
+        self.child(
+            0,
+            RECORDER,
+            w!("BUTTON"),
+            tr(("Screen recorder", "Запись экрана")),
+            button,
+            [20, 439, 164, 40],
+        )?;
         self.text(GENERAL, 0, tr(key::LANGUAGE), 87, 23)?;
         self.combo(
             GENERAL,
@@ -865,6 +887,7 @@ impl Form {
                 .as_ref()
                 .and_then(|d| d.to_str())
                 .unwrap_or(""),
+            236,
             188,
             470,
         )?;
@@ -947,6 +970,7 @@ impl Form {
             APPEARANCE,
             ACCENT,
             &format!("#{:06X}", cfg.accent),
+            236,
             194,
             210,
         )?;
@@ -1004,6 +1028,43 @@ impl Form {
         )?;
         self.text(ABOUT, 0, "MIT  ·  © 2026 Mai-kun", 265, 28)?;
 
+        self.check(
+            FILES,
+            HISTORY,
+            tr((
+                "Keep screenshot history on this device",
+                "Хранить историю снимков на этом устройстве",
+            )),
+            78,
+            cfg.history,
+        )?;
+        self.text(
+            FILES,
+            HELP,
+            tr((
+                "Off by default. Anyone with access to Kirizen-History-v1 beside settings.ini can see the originals, even after redaction or a canceled save. Turning history off keeps past images.",
+                "По умолчанию выключено. Оригиналы видны всем с доступом к папке Kirizen-History-v1 рядом с settings.ini даже после скрытия данных или отмены сохранения. Отключение не очистит историю.",
+            )),
+            116,
+            84,
+        )?;
+        self.child(
+            FILES,
+            0,
+            w!("STATIC"),
+            tr(("Keep 1–200 entries", "Хранить 1–200 снимков")),
+            0,
+            [236, 214, 190, 24],
+        )?;
+        self.edit(FILES, LIMIT, &cfg.history_limit.to_string(), 428, 211, 64)?;
+        self.child(
+            FILES,
+            BROWSE,
+            w!("BUTTON"),
+            tr(("Open history", "Открыть историю")),
+            button,
+            [510, 206, 196, 38],
+        )?;
         self.text(
             FILES,
             0,
@@ -1011,55 +1072,25 @@ impl Form {
                 "Automatic PNG name · UTC",
                 "Имя PNG при автосохранении · UTC",
             )),
-            79,
+            266,
             22,
         )?;
-        self.edit(FILES, TEMPLATE, &cfg.template, 103, 470)?;
+        self.edit(FILES, TEMPLATE, &cfg.template, 236, 292, 470)?;
         self.text(
             FILES,
             HELP,
             "{date}   {time}   {width}   {height}   {mode}   {seq}",
-            139,
+            327,
             24,
         )?;
         self.text(
             FILES,
             0,
             tr(("JPEG quality · 1–100", "Качество JPEG · 1–100")),
-            173,
+            364,
             22,
         )?;
-        self.edit(FILES, QUALITY, &cfg.quality.to_string(), 197, 90)?;
-        self.check(
-            FILES,
-            HISTORY,
-            tr((
-                "Keep local screenshot history",
-                "Хранить снимки на этом устройстве",
-            )),
-            236,
-            cfg.history,
-        )?;
-        self.text(FILES,HELP,tr((
-            "Anyone with folder access can see originals stored beside settings, even after redaction or a canceled save. Turning this off keeps past images.",
-            "Оригиналы видны всем с доступом к папке настроек даже после скрытия данных или отмены сохранения. Отключение не очистит историю."
-        )),272,74)?;
-        self.text(
-            FILES,
-            0,
-            tr(("Keep 1–200 entries", "Хранить 1–200 снимков")),
-            354,
-            23,
-        )?;
-        self.edit(FILES, LIMIT, &cfg.history_limit.to_string(), 380, 90)?;
-        self.child(
-            FILES,
-            BROWSE,
-            w!("BUTTON"),
-            tr(("Open history", "Открыть историю")),
-            button,
-            [469, 375, 235, 38],
-        )?;
+        self.edit(FILES, QUALITY, &cfg.quality.to_string(), 236, 389, 90)?;
 
         self.child(0, STATUS, w!("STATIC"), "", 0, [236, 447, 194, 30])?;
         self.child(
@@ -1138,8 +1169,8 @@ impl Form {
                     SendMessageW(
                         control.hwnd,
                         EM_SETMARGINS,
-                        EC_LEFTMARGIN as usize,
-                        scale(8, dpi) as LPARAM,
+                        (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                        (scale(8, dpi) * 0x10001) as LPARAM,
                     );
                 }
                 MoveWindow(control.hwnd, x, y, w, h, 0);
@@ -1315,8 +1346,8 @@ impl Form {
         let template = self.value(TEMPLATE).ok_or(invalid)?;
         if !kirizen::naming::valid(&template) {
             return Err(tr((
-                "Check the name template in Files.",
-                "Проверьте шаблон имени в разделе «Файлы».",
+                "Check the name template in History and files.",
+                "Проверьте шаблон имени в разделе «История и файлы».",
             )));
         }
         let quality = self
@@ -1430,6 +1461,14 @@ impl Form {
             }
         }
         match id {
+            RECORDER if event == 0 => {
+                if integration::open_recorder().is_err() {
+                    error(tr((
+                        "Cannot open the screen recorder. Keep kirizen-recorder.exe beside kirizen-settings.exe.",
+                        "Не удалось открыть запись экрана. Поместите kirizen-recorder.exe рядом с kirizen-settings.exe.",
+                    )))
+                }
+            }
             BROWSE if event == 0 => {
                 if integration::open_history().is_err() {
                     error(tr((

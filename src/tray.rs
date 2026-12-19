@@ -20,6 +20,8 @@ const KEY_SELECT: u32 = NIN_SELECT | 1;
 
 pub enum Command {
     Capture,
+    Recorder,
+    History,
     Settings,
     Exit,
 }
@@ -195,6 +197,12 @@ impl Tray {
                 MF_STRING,
                 format!("{}\t{}", tr(key::CAPTURE_REGION), self.binding),
             ),
+            (
+                4,
+                MF_STRING,
+                tr(("Screen &recording…", "&Запись экрана…")).to_owned(),
+            ),
+            (5, MF_STRING, tr(("&History…", "&История…")).to_owned()),
             (2, MF_STRING, tr(key::SETTINGS).to_owned()),
             (0, MF_SEPARATOR, String::new()),
             (3, MF_STRING, tr(key::E_XIT_TCTRL_ALT_F9).to_owned()),
@@ -232,6 +240,8 @@ impl Tray {
                 1 => Some(Command::Capture),
                 2 => Some(Command::Settings),
                 3 => Some(Command::Exit),
+                4 => Some(Command::Recorder),
+                5 => Some(Command::History),
                 _ => None,
             }
         }
