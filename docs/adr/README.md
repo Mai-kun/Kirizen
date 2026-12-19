@@ -10,6 +10,8 @@
 
 - [0007 · Explicit offline tools](0007-offline-tools.md) — **Proposed**. Implemented Windows workflows and their evidence limits.
 
+- [0008 · Local Windows recorder](0008-recorder.md) — **Proposed**. On-demand visible SDR capture, media timing, consent and publication.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog
@@ -35,5 +37,5 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Linux integration | Portal and compositor capabilities, X11 mechanisms, shortcuts, clipboard ownership and tray fallback | Phase 9–10 denial, revocation, absent services and paste after exit on Wayland and X11 |
 | Update mechanism | Verified signed metadata and platform-specific installation options | Threat review, trust rotation, downgrade, cancellation and offline tests |
 | OCR backend | [On-demand Windows OCR](0007-offline-tools.md) where available or separately qualified local engine | Package identity, offline languages, accuracy, licensing and memory |
-| Recording backend | OS media pipeline or redistributable codec stack | Frame timing, drops, quality, CPU/GPU, recovery and licensing |
+| Recording release scope | [0008](0008-recorder.md) uses Desktop Duplication, OS media transforms and local GIF | Endpoint synchronization, driver matrix, sustained load, recovery, licensing and isolated window safety |
 | Audio backend | WASAPI endpoints and loopback, Linux audio sources or local library | Consent, device switching, drift, mixing and failure tests |

@@ -55,3 +55,9 @@ EX-01 excludes cloud processing, accounts, telemetry, analytics, automatic crash
 - Versioned Snipping Tool comparison, including hardware-specific functionality and deferred multimedia. Document unavailable shortcut replacements as platform limitations.
 - Review the initial [history limits](ARCHITECTURE.md#advanced-offline-actions) and post-capture order, future overwrite confirmation UX, update scheduling and language fallback.
 - Final logo, slogan, typeface, accent palette and screen layouts require owner review. Technical choices remain in the [decision backlog](adr/README.md).
+
+## Local recording and UI quality
+
+REC-01 requires explicit initiation, visible ongoing status, cancellation before acquisition, pause, resume, stop and local no-overwrite publication. Support a visible SDR rectangle, monitor and eligible desktop. Preserve OS restrictions. Select system and microphone separately, initially off. Request H.264 MP4 at 30/60 FPS and optional AAC, plus bounded silent GIF. Report overload and actual timing limits. Do not advertise isolated content, vendor-specific acceleration or sustained rates without evidence.
+
+UI-07 requires antialiased artwork at the final scale, visible keyboard focus, both languages, consistent OCR presentation, discoverable optional history and an accessible path to the recorder. Check actual controls and close-ups under both themes. Track physical DPI separately from synthetic fixtures.

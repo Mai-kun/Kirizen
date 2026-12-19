@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Combined Phases 4–5 cover the [Windows capture application and editor](ARCHITECTURE.md#activation-and-lifetime) and [focused tests](TESTING.md#production-application). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before Phase 6.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 7 covers [recording and UI rendering](research/PHASE_7_REPORT.md). Follow the [synthetic fixture procedure](research/phase_7/REPRODUCE.md). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before Phase 8.
 
 ## Change workflow
 

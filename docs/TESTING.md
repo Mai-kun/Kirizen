@@ -1,6 +1,6 @@
 # Verification strategy
 
-Run the [Phase 6 checks](research/phase_6/REPRODUCE.md) against [combined Phases 4–5](research/PHASE_4_5_REPORT.md). Preserve earlier controls. Use only disposable portable preferences, synthetic windows and a vacant foreground. Stop before Phase 7. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
+Run the [Phase 7 checks](research/phase_7/REPRODUCE.md) with the verified [Phase 6 control](research/PHASE_6_REPORT.md). Preserve earlier controls. Use only disposable portable preferences, synthetic windows and a vacant foreground. Use only generated audio and approved synthetic pixels for media checks. Never open a live microphone, sample private audio or publish the personal clipboard. Inspect decoded timing and media content. Stop before Phase 8. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
 ## Production application
 

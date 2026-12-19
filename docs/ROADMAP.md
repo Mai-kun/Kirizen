@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Phase 6 authorizes advanced offline still images and UI refinement.** Use the [owner-accepted editor](research/PHASE_4_5_REPORT.md) as the control. Require the [integrated gate](research/PHASE_6_REPORT.md), synthetic UI review and a [parity update](research/phase_6/PARITY.md). Stop before recording or Phase 7. Isolated capture remains conditional.
+**Phase 7 authorizes local Windows recording, audio, GIF and native UI refinement.** Use the [Phase 6 build](research/PHASE_6_REPORT.md) as the comparison. Review the [Phase 7 report](research/PHASE_7_REPORT.md) and [capability matrix](research/phase_7/PARITY.md) before release work. Stop before Phase 8. Isolated capture remains conditional.
 
 ## Stage gates
 
@@ -52,6 +52,6 @@ Start with frequent, short workflows. Defer expensive engines, sensitive persist
 | Capture | Rectangular region, window, active monitor, all monitors | Repeat previous region after topology validation, user-requested delayed capture, cursor inclusion, magnifier and automatic window boundary detection with manual override | Freeform region needs precise masks. Scrolling capture needs seam validation, bounded memory and cancellation. |
 | Editing and annotation | Contextual editing, pen, highlighter, eraser, crop, undo and redo | Arrows, lines, shapes, text, numbered markers, resize and non-destructive editing within a bounded session | Blur and pixelation are cosmetic. Irreversible redaction needs independent verification of every output. |
 | Productivity | Configurable post-capture actions, automatic file naming | Optional local history with retention controls, color picker, screen ruler and pinned screenshots | Local OCR and QR-code tools require accuracy and parser tests. CLI and local automation require explicit permissions and bounded commands. |
-| Recording | Region recording with local MP4 export candidate | Window recording, monitor recording, pause and resume, configurable quality and frame rate | System audio, microphone audio, hardware encoding and GIF export need consent, synchronization, fallback and resource tests. |
+| Recording | Visible region, monitor or supported desktop with local MP4 or short silent GIF | Session controls, bitrate, resolution and per-device audio opt-in | Require release coverage of actual encoders, endpoint sync, device changes, overload and interrupted output. Window isolation remains open. |
 
 Use the [product comparison](research/PRODUCT_AND_QUALITY.md) to freeze an owner-reviewed parity checklist by Windows and app version. Exclude upload, online lookup, link shortening and all network-dependent productivity features. No external service may substitute for local processing.
