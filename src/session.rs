@@ -268,16 +268,7 @@ pub(crate) fn edited_output(
 }
 
 pub(crate) fn confirm(message: &str) -> bool {
-    let words: Vec<_> = message.encode_utf16().chain([0]).collect();
-    // SAFETY: modal prompt copies live terminated text on this thread.
-    unsafe {
-        MessageBoxW(
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow(),
-            words.as_ptr(),
-            w!("Kirizen"),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-        ) == IDYES
-    }
+    kirizen::notice::show(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
 }
 fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str) -> Outputs {
     let copy = (matches!(action, Action::Copy | Action::Both)
@@ -355,16 +346,10 @@ fn copy_error(failure: ClipboardError) -> &'static str {
 
 fn offer_save(reason: &str) -> i32 {
     let question = tr(key::SAVE_AS_PNG_INSTEAD);
-    let text: Vec<u16> = format!("{reason}\n{question}\0").encode_utf16().collect();
-    // SAFETY: No owner window. The terminated strings live through the modal call.
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            text.as_ptr(),
-            w!("Kirizen"),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-        )
-    }
+    kirizen::notice::show(
+        &format!("{reason}\n{question}"),
+        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+    )
 }
 
 #[cfg(test)]

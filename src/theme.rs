@@ -22,6 +22,23 @@ pub struct Palette {
     pub accent: u32,
     pub dark: bool,
 }
+/// Pick the greater of black/white contrast ratios on an sRGB COLORREF.
+pub fn ink(color: u32) -> u32 {
+    let c = |shift: u32| {
+        let v = ((color >> shift) & 255) as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    if 0.2126 * c(0) + 0.7152 * c(8) + 0.0722 * c(16) > 0.17913 {
+        0
+    } else {
+        0xffffff
+    }
+}
+
 fn native(rgb: u32) -> u32 {
     (rgb & 0x00ff00) | ((rgb & 255) << 16) | ((rgb >> 16) & 255)
 }
@@ -117,6 +134,8 @@ pub fn palette(theme: Theme, accent: u32) -> Palette {
 mod tests {
     #[test]
     fn color_order() {
+        assert_eq!(super::ink(0x00f000), 0);
+        assert_eq!(super::ink(0xff0000), 0xffffff);
         assert_eq!(super::native(0xa85901), 0x0159a8);
     }
 }

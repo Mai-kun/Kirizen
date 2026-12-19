@@ -33,6 +33,10 @@ pub mod integration;
 #[cfg(windows)]
 pub mod locale;
 #[cfg(windows)]
+pub mod notice;
+#[cfg(windows)]
+pub mod smooth;
+#[cfg(windows)]
 pub mod theme;
 #[cfg(windows)]
 pub mod tray;

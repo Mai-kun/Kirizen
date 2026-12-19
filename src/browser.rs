@@ -2,9 +2,10 @@
 //! between actions. Reload the selected entry by identity before output.
 use crate::history;
 use kirizen::{
-    config::{Action, Settings},
+    config::{self, Action, Settings},
     image::{ImageView, OwnedImage},
     locale::{error, tr},
+    smooth::round,
     theme::{self, Palette},
 };
 use std::{
@@ -34,6 +35,14 @@ const DELETE: i32 = 605;
 const CLEAR: i32 = 606;
 const RELOAD: i32 = 607;
 const STATUS: i32 = 608;
+const MODE: i32 = 610;
+const GUIDE: i32 = 611;
+const LIMITS: i32 = 612;
+const LOCATION: i32 = 613;
+// Win32 STATIC styles. The bindings group them under SystemServices.
+const SS_CENTER: u32 = 1;
+const SS_NOPREFIX: u32 = 0x80;
+const SS_PATHELLIPSIS: u32 = 0x8000;
 const REQUEST: u32 = WM_APP + 100;
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
@@ -140,22 +149,42 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         };
         let brush = GetStockObject(DC_BRUSH);
         let px = |n: i32| (n * dpi + 48) / 96;
+        let frame = RECT {
+            left: px(18),
+            top: px(52),
+            right: px(350),
+            bottom: px(300),
+        };
         match msg {
             WM_CLOSE => {
                 PostMessageW(hwnd, REQUEST, 0, 0);
             }
             WM_COMMAND => {
-                PostMessageW(hwnd, REQUEST, wp, 0);
+                if (wp & 0xffff) as i32 == LIST
+                    && matches!((wp >> 16) as u32, LBN_SETFOCUS | LBN_KILLFOCUS)
+                {
+                    InvalidateRect(hwnd, &frame, 0);
+                } else {
+                    PostMessageW(hwnd, REQUEST, wp, 0);
+                }
             }
             WM_ERASEBKGND => return 1,
             WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
                 let dc = wp as HDC;
-                let bg = if msg == WM_CTLCOLORLISTBOX {
+                let id = GetDlgCtrlID(lp as HWND);
+                let bg = if msg == WM_CTLCOLORLISTBOX || id == GUIDE {
                     colors.surface
                 } else {
                     colors.background
                 };
-                SetTextColor(dc, colors.text);
+                SetTextColor(
+                    dc,
+                    if matches!(id, LOCATION | LIMITS) {
+                        colors.muted
+                    } else {
+                        colors.text
+                    },
+                );
                 SetBkColor(dc, bg);
                 SetDCBrushColor(dc, bg);
                 return brush as LRESULT;
@@ -169,37 +198,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 let r = item.rcItem;
                 let down = item.itemState & ODS_SELECTED != 0;
+                let disabled = item.itemState & ODS_DISABLED != 0;
+                let focus = item.hwndItem == GetFocus();
                 SetDCBrushColor(dc, colors.background);
                 FillRect(dc, &r, brush);
-                SelectObject(dc, brush);
-                SelectObject(dc, GetStockObject(DC_PEN));
-                SetDCBrushColor(
-                    dc,
-                    if down {
-                        colors.background
-                    } else {
-                        colors.surface
-                    },
-                );
-                SetDCPenColor(
-                    dc,
-                    if item.hwndItem == GetFocus() {
-                        colors.text
-                    } else if item.CtlID == EDIT as u32 {
-                        colors.accent
-                    } else {
-                        colors.surface
-                    },
-                );
-                RoundRect(dc, r.left, r.top, r.right, r.bottom, px(9), px(9));
-                SetTextColor(
-                    dc,
-                    if item.itemState & ODS_DISABLED != 0 {
-                        colors.muted
-                    } else {
-                        colors.text
-                    },
-                );
+                let border = if focus || down {
+                    colors.text
+                } else if item.CtlID == EDIT as u32 {
+                    colors.accent
+                } else {
+                    colors.muted
+                };
+                let fill = if down || disabled {
+                    colors.background
+                } else {
+                    colors.surface
+                };
+                let stroke = if focus {
+                    px(3)
+                } else if disabled {
+                    0
+                } else {
+                    px(1)
+                };
+                round(dc, r, px(10), fill, border, stroke);
+                SetTextColor(dc, if disabled { colors.muted } else { colors.text });
                 SetBkMode(dc, TRANSPARENT as i32);
                 let mut label = [0; 64];
                 let n = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), 64);
@@ -220,19 +243,32 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if !dc.is_null() {
                     SetDCBrushColor(dc, colors.background);
                     FillRect(dc, &ps.rcPaint, brush);
-                    let area = RECT {
+                    if RectVisible(dc, &frame) != 0 {
+                        let focus = GetFocus() == GetDlgItem(hwnd, LIST);
+                        round(
+                            dc,
+                            frame,
+                            px(12),
+                            colors.surface,
+                            colors.text,
+                            if focus { px(2) } else { 0 },
+                        );
+                    }
+                    let mut area = RECT {
                         left: px(368),
                         top: px(52),
                         right: px(826),
-                        bottom: px(364),
+                        bottom: px(300),
                     };
-                    SetDCBrushColor(dc, colors.surface);
-                    FillRect(dc, &area, brush);
-                    PREVIEW.with_borrow(|p| {
-                        if let Some(t) = p {
-                            t.paint(dc, area)
-                        }
-                    });
+                    if RectVisible(dc, &area) != 0 {
+                        round(dc, area, px(12), colors.surface, colors.surface, 0);
+                        InflateRect(&mut area, -px(10), -px(10));
+                        PREVIEW.with_borrow(|p| {
+                            if let Some(t) = p {
+                                t.paint(dc, area)
+                            }
+                        });
+                    }
                 }
                 EndPaint(hwnd, &ps);
             }
@@ -262,6 +298,51 @@ impl Drop for Window {
 }
 
 impl Window {
+    fn storage(&self, settings: &Settings) -> Result<(), &'static str> {
+        let path = config::path()
+            .map_err(|_| failure())?
+            .with_file_name("Kirizen-History-v1");
+        let (mode, limits, guide) = if settings.history {
+            (
+                tr(("History is on", "История включена")),
+                format!(
+                    "{} {}   ·   {}",
+                    tr(("Limit", "Лимит")),
+                    settings.history_limit,
+                    tr((
+                        "30 days   ·   512 MiB   ·   Cleanup runs when you browse or add screenshots.",
+                        "30 дней   ·   512 МиБ   ·   Очистка при просмотре истории или добавлении снимков.",
+                    ))
+                ),
+                tr((
+                    "Take a screenshot, then choose Refresh.\r\nManage history in Settings > History and files.",
+                    "Сделайте снимок и нажмите «Обновить».\r\nПараметры истории доступны в разделе\r\n«Настройки > История и файлы».",
+                )),
+            )
+        } else {
+            (
+                tr(("History is off", "История выключена")),
+                tr((
+                    "New screenshots are not added. Past images remain available.   ·   Settings > History and files",
+                    "Новые снимки не добавляются. Прежние снимки доступны.   ·   Настройки > История и файлы",
+                )).to_owned(),
+                tr((
+                    "Open Settings > History and files.\r\nTurn on screenshot history and choose Apply.",
+                    "Откройте «Настройки > История и файлы».\r\nВключите историю снимков и нажмите «Применить».",
+                )),
+            )
+        };
+        // SAFETY: STATIC controls copy their labels synchronously. Resolving
+        // the settings path for display does not create the history folder.
+        unsafe {
+            SetDlgItemTextW(self.hwnd, MODE, wide(mode).as_ptr());
+            SetDlgItemTextW(self.hwnd, LIMITS, wide(&limits).as_ptr());
+            SetDlgItemTextW(self.hwnd, GUIDE, wide(guide).as_ptr());
+            SetDlgItemTextW(self.hwnd, LOCATION, wide(&path.to_string_lossy()).as_ptr());
+        }
+        Ok(())
+    }
+
     fn status(&self, s: &str) {
         // SAFETY: STATIC copies the text before the temporary expires.
         unsafe {
@@ -283,6 +364,7 @@ impl Window {
                 if request == RELOAD {
                     let at = selected();
                     rows = history::list().map_err(|_| failure())?;
+                    self.storage(&config::load().map_err(|_| failure())?)?;
                     SendMessageW(list, LB_RESETCONTENT, 0, 0);
                     for row in &rows {
                         if SendMessageW(list, LB_ADDSTRING, 0, wide(&row.label).as_ptr() as LPARAM)
@@ -310,6 +392,10 @@ impl Window {
                     }
                     EnableWindow(GetDlgItem(h, DELETE), i32::from(entry.is_some()));
                     EnableWindow(GetDlgItem(h, CLEAR), i32::from(!rows.is_empty()));
+                    ShowWindow(
+                        GetDlgItem(h, GUIDE),
+                        if rows.is_empty() { SW_SHOWNA } else { SW_HIDE },
+                    );
                     self.status(if valid {
                         tr((
                             "Preview on white   ·   Enter to edit",
@@ -333,12 +419,8 @@ impl Window {
                             "Удалить снимок из истории? Другие копии могут остаться.",
                         ))
                     };
-                    if MessageBoxW(
-                        h,
-                        wide(question).as_ptr(),
-                        w!("Kirizen"),
-                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-                    ) == IDYES
+                    if kirizen::notice::show(question, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+                        == IDYES
                     {
                         let result = if request == CLEAR {
                             history::clear()
@@ -435,7 +517,7 @@ pub fn show(settings: &Settings) -> Result<Option<OwnedImage>, &'static str> {
             left: 0,
             top: 0,
             right: px(844),
-            bottom: px(448),
+            bottom: px(454),
         };
         AdjustWindowRectExForDpi(&mut rect, STYLE, 0, 0, dpi);
         let h = CreateWindowExW(
@@ -497,14 +579,34 @@ pub fn show(settings: &Settings) -> Result<Option<OwnedImage>, &'static str> {
             Ok(control)
         };
         let title = tr(("Local history", "История снимков"));
-        child(609, w!("STATIC"), title, 0, [18, 18, 332, 24])?;
+        child(609, w!("STATIC"), title, 0, [18, 18, 154, 24])?;
+        child(MODE, w!("STATIC"), "", 0, [180, 18, 170, 24])?;
         child(STATUS, w!("STATIC"), "", 0, [368, 18, 458, 24])?;
+        child(GUIDE, w!("STATIC"), "", SS_CENTER, [382, 154, 430, 74])?;
+        child(LIMITS, w!("STATIC"), "", 0, [18, 370, 808, 23])?;
+        child(
+            614,
+            w!("STATIC"),
+            tr((
+                "When enabled, history keeps original screenshots even after redaction or a canceled save.",
+                "Если история включена, оригиналы снимков остаются даже после скрытия данных или отмены сохранения.",
+            )),
+            0,
+            [18, 394, 808, 23],
+        )?;
+        child(
+            LOCATION,
+            w!("STATIC"),
+            "",
+            SS_PATHELLIPSIS | SS_NOPREFIX,
+            [18, 418, 808, 23],
+        )?;
         let list = child(
             LIST,
             w!("LISTBOX"),
             title,
             WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
-            [18, 52, 332, 312],
+            [24, 58, 320, 236],
         )?;
         for (id, label, x, width) in [
             (RELOAD, ("Refresh", "Обновить"), 18, 102),
@@ -519,7 +621,7 @@ pub fn show(settings: &Settings) -> Result<Option<OwnedImage>, &'static str> {
                 w!("BUTTON"),
                 tr(label),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
-                [x, 388, width, 38],
+                [x, 316, width, 38],
             )?;
         }
         ShowWindow(h, SW_NORMAL);

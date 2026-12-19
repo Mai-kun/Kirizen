@@ -1,7 +1,7 @@
 //! Editor-only native controls. The parent owns the HWND tree. Its callback
 //! reads only a copied paint snapshot, never a borrow of the document.
 use super::{Options, Tool};
-use kirizen::{locale::tr, theme::Palette};
+use kirizen::{locale::tr, smooth, theme::Palette};
 use std::{
     cell::Cell,
     ptr::{null, null_mut},
@@ -95,7 +95,20 @@ pub(super) fn hover(child: HWND) {
 }
 
 // Original 16-unit line glyphs, with localized native command names and tips.
-fn glyph(dc: HDC, id: i32, dpi: u32, center: i32, mid: i32) {
+fn glyph(dc: HDC, id: i32, dpi: u32, mid: i32, center: i32, ink: u32, fill: u32) {
+    let width = scaled(2, dpi);
+    if id == 106 {
+        let radius = scaled(9, dpi);
+        let bounds = RECT {
+            left: mid - radius,
+            top: center - radius,
+            right: mid + radius,
+            bottom: center + radius,
+        };
+        // SAFETY: the owner-draw button lends its pixel DC for this call.
+        unsafe { smooth::round(dc, bounds, radius, fill, ink, width) };
+        return;
+    }
     let paths: &[&[(i32, i32)]] = match id {
         100 => &[
             &[(1, 15), (2, 10), (12, 0), (16, 4), (6, 14), (1, 15)],
@@ -113,21 +126,6 @@ fn glyph(dc: HDC, id: i32, dpi: u32, center: i32, mid: i32) {
         103 => &[&[(1, 15), (15, 1)]],
         104 => &[&[(1, 15), (15, 1), (15, 9)], &[(15, 1), (7, 1)]],
         105 => &[&[(0, 2), (16, 2), (16, 14), (0, 14), (0, 2)]],
-        106 => &[&[
-            (0, 8),
-            (1, 5),
-            (4, 3),
-            (8, 2),
-            (12, 3),
-            (15, 5),
-            (16, 8),
-            (15, 11),
-            (12, 13),
-            (8, 14),
-            (4, 13),
-            (1, 11),
-            (0, 8),
-        ]],
         107 => &[
             &[(1, 5), (1, 2), (15, 2), (15, 5)],
             &[(8, 2), (8, 15)],
@@ -213,20 +211,20 @@ fn glyph(dc: HDC, id: i32, dpi: u32, center: i32, mid: i32) {
         ],
         _ => return,
     };
-    // SAFETY: borrowed owner-draw DC. Every path has at least two
-    // vertices, and all coordinates are bounded design units.
-    unsafe {
-        for path in paths {
-            for (i, &(x, y)) in path.iter().enumerate() {
-                let x = mid + scaled(x, dpi) - scaled(8, dpi);
-                let y = center + scaled(y, dpi) - scaled(8, dpi);
-                if i == 0 {
-                    MoveToEx(dc, x, y, null_mut());
-                } else {
-                    LineTo(dc, x, y);
-                }
-            }
+    let mut points = [(0, 0); 16];
+    for path in paths {
+        let Some(vertices) = points.get_mut(..path.len()) else {
+            continue;
+        };
+        for (point, &(x, y)) in vertices.iter_mut().zip(*path) {
+            *point = (
+                mid + scaled(x, dpi) - scaled(8, dpi),
+                center + scaled(y, dpi) - scaled(8, dpi),
+            );
         }
+        // SAFETY: the button lends its DC for this callback. The path is
+        // local scratch and consumed synchronously on the same thread.
+        unsafe { smooth::line(dc, vertices, ink, width) };
     }
 }
 
@@ -274,13 +272,7 @@ impl Paint {
                 p.surface
             });
             let ink = if primary || custom.is_some() {
-                if 299 * (fill & 255) + 587 * ((fill >> 8) & 255) + 114 * ((fill >> 16) & 255)
-                    > 118000
-                {
-                    0
-                } else {
-                    0xffffff
-                }
+                kirizen::theme::ink(fill)
             } else {
                 ink
             };
@@ -295,24 +287,28 @@ impl Paint {
             };
             SetDCBrushColor(dc, p.background);
             FillRect(dc, &area, brush);
-            SelectObject(dc, brush);
-            SelectObject(dc, GetStockObject(DC_PEN));
-            SetDCBrushColor(dc, fill);
-            SetDCPenColor(dc, edge);
             let radius = if custom.is_some() {
                 area.bottom
             } else {
-                scale(11)
+                scale(7)
             };
-            RoundRect(dc, 0, 0, area.right, area.bottom, radius, radius);
+            smooth::round(dc, area, radius, fill, edge, scale(1));
+            let focused = item.itemState & ODS_FOCUS != 0;
+            if focused || (hot && primary) {
+                let mut focus = area;
+                let inset = scale(2);
+                InflateRect(&mut focus, -inset, -inset);
+                let width = scale(if focused { 2 } else { 1 });
+                smooth::round(dc, focus, radius - inset, fill, ink, width);
+            }
             if active {
-                SetDCBrushColor(dc, ink);
-                let mut line = area;
-                line.top = area.bottom - scale(5);
-                line.bottom -= scale(3);
-                line.left = area.right / 3;
-                line.right = area.right - line.left;
-                FillRect(dc, &line, brush);
+                let marker = RECT {
+                    left: scale(7),
+                    right: scale(10),
+                    top: area.bottom / 2 - scale(5),
+                    bottom: area.bottom / 2 + scale(5),
+                };
+                smooth::round(dc, marker, scale(2), ink, 0, 0);
             }
             let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0);
             if font != 0 {
@@ -326,22 +322,15 @@ impl Paint {
                 OffsetRect(&mut area, 0, scale(1));
             }
             if matches!(id,100..=116|120..=122) {
-                let pen = CreatePen(PS_SOLID, scale(2), ink);
-                SetDCPenColor(dc, ink);
-                if !pen.is_null() {
-                    SelectObject(dc, pen);
-                }
                 glyph(
                     dc,
                     id,
                     self.dpi,
-                    (area.top + area.bottom) / 2,
                     area.right / 2,
+                    (area.top + area.bottom) / 2,
+                    ink,
+                    fill,
                 );
-                if !pen.is_null() {
-                    SelectObject(dc, GetStockObject(DC_PEN));
-                    DeleteObject(pen);
-                }
             } else if id == 130 {
                 DrawTextW(
                     dc,
@@ -366,28 +355,6 @@ impl Paint {
                     &mut area,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
                 );
-            }
-            if item.itemState & ODS_FOCUS != 0 || (hot && primary) {
-                let mut focus = item.rcItem;
-                InflateRect(&mut focus, -scale(2), -scale(2));
-                SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
-                SetDCPenColor(dc, ink);
-                for _ in 0..if hot && item.itemState & ODS_FOCUS == 0 {
-                    1
-                } else {
-                    2
-                } {
-                    RoundRect(
-                        dc,
-                        focus.left,
-                        focus.top,
-                        focus.right,
-                        focus.bottom,
-                        radius,
-                        radius,
-                    );
-                    InflateRect(&mut focus, -1, -1);
-                }
             }
             RestoreDC(dc, saved);
         }

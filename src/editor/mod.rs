@@ -475,19 +475,13 @@ impl Editor<'_> {
         if !canvas(|s| s.doc.dirty() || s.drag.is_some()) {
             return true;
         }
-        let prompt = wide(tr((
-            "Discard this unsaved image?",
-            "Закрыть без сохранения изображения?",
-        )));
-        // SAFETY: synchronous, transient dialog with a live local owner.
-        unsafe {
-            MessageBoxW(
-                self.hwnd,
-                prompt.as_ptr(),
-                w!("Kirizen"),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-            ) == IDYES
-        }
+        kirizen::notice::show(
+            tr((
+                "Discard this unsaved image?",
+                "Закрыть без сохранения изображения?",
+            )),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
     }
 
     fn command(&mut self, id: i32) -> Result<(), ()> {

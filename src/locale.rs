@@ -33,6 +33,11 @@ pub fn tr((en, ru): Message) -> &'static str {
 }
 
 pub fn error(message: &str) {
+    crate::notice::show(message, MB_ICONERROR);
+}
+
+/// Avoid retaining the UI stack after a transient listener error.
+pub fn listener_error(message: &str) {
     let text: Vec<_> = message.encode_utf16().chain([0]).collect();
     // SAFETY: synchronous call, no owner, both strings remain NUL-terminated
     // and live throughout the dialog. Messages contain no captured content.

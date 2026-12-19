@@ -1,15 +1,19 @@
 //! Read only the committed source sample. The lens holds no DIB or document
 //! handles. Windows COLORREF uses BGR order, unlike the editor's RGB integers.
 use kirizen::{
-    clipboard,
+    clipboard, config,
     image::ImageView,
     locale::{error, tr},
+    notice, theme,
 };
-use std::cell::Cell;
+use std::{cell::Cell, ptr};
 use windows_sys::{
     Win32::{
         Foundation::{FreeLibrary, HWND, LPARAM, RECT, WPARAM},
-        Graphics::Gdi::*,
+        Graphics::{
+            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            Gdi::*,
+        },
         System::LibraryLoader::{
             GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
         },
@@ -18,7 +22,7 @@ use windows_sys::{
                 DRAWITEMSTRUCT,
                 Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW},
             },
-            Input::KeyboardAndMouse::GetActiveWindow,
+            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus},
             WindowsAndMessaging::*,
         },
     },
@@ -112,7 +116,15 @@ fn labels(rgb: u32) -> [String; 3] {
 }
 
 type Lens = [[u32; 9]; 9];
-thread_local! { static GRID:Cell<Lens>=const{Cell::new([[0;9];9])}; }
+thread_local! {
+    static GRID: Cell<Lens> = const { Cell::new([[0; 9]; 9]) };
+    static COLORS: Cell<Option<theme::Palette>> = const { Cell::new(None) };
+}
+
+fn palette() -> theme::Palette {
+    let settings = config::load().unwrap_or_default();
+    theme::palette(settings.theme, settings.accent)
+}
 
 fn lens(image: ImageView<'_>, (x, y): (u32, u32)) -> Lens {
     std::array::from_fn(|j| {
@@ -125,13 +137,55 @@ fn lens(image: ImageView<'_>, (x, y): (u32, u32)) -> Lens {
 }
 
 unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    let Some(mut colors) = COLORS.get() else {
+        return 0;
+    };
     // SAFETY: same-thread modal dialog. WM_DRAWITEM borrows the child control's
     // draw structure and DC for this callback. Only stock brushes are used.
+    // DWM copies the BOOL synchronously. No child handles escape this call.
     unsafe {
         match msg {
-            WM_INITDIALOG => 1,
+            WM_INITDIALOG | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
+                if msg != WM_INITDIALOG {
+                    colors = palette();
+                    COLORS.set(Some(colors));
+                }
+                let dark = i32::from(colors.dark);
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    ptr::from_ref(&dark).cast(),
+                    4,
+                );
+                RedrawWindow(
+                    hwnd,
+                    ptr::null(),
+                    ptr::null_mut(),
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+                );
+                1
+            }
+            WM_CTLCOLORDLG | WM_CTLCOLORSTATIC => {
+                let dc = wp as HDC;
+                SetTextColor(dc, colors.text);
+                SetBkColor(dc, colors.background);
+                SetDCBrushColor(dc, colors.background);
+                GetStockObject(DC_BRUSH) as isize
+            }
+            WM_DRAWITEM if matches!(wp, 1 | 701..=703) && lp != 0 => {
+                notice::draw_button(&*(lp as *const DRAWITEMSTRUCT), colors);
+                1
+            }
             WM_COMMAND if matches!(wp, 1 | 2 | 701..=703) => {
-                EndDialog(hwnd, wp as isize);
+                // Enter on an owner-drawn button can arrive as implicit IDOK.
+                let id = if wp == 1 && lp == 0 {
+                    GetDlgCtrlID(GetFocus())
+                } else {
+                    wp as i32
+                };
+                if matches!(id, 1 | 2 | 701..=703) {
+                    EndDialog(hwnd, id as isize);
+                }
                 1
             }
             WM_CLOSE => {
@@ -207,7 +261,7 @@ fn prompt(labels: &[String; 3]) -> isize {
     add(
         1,
         0x80,
-        WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
+        WS_TABSTOP | BS_OWNERDRAW as u32,
         [187, 91, 85, 20],
         tr(("Use color", "Взять цвет")),
     );
@@ -217,7 +271,7 @@ fn prompt(labels: &[String; 3]) -> isize {
         add(
             701 + i as u16,
             0x80,
-            WS_TABSTOP,
+            WS_TABSTOP | BS_OWNERDRAW as u32,
             [212, y, 60, 20],
             tr(("Copy", "Копировать")),
         );
@@ -259,9 +313,11 @@ pub fn sample(image: ImageView<'_>, point: (u32, u32)) -> Result<Sample, ()> {
 
 pub fn inspect(Sample { rgb, grid }: Sample) -> Result<Option<u32>, ()> {
     let labels = labels(rgb);
+    let previous = COLORS.replace(Some(palette()));
     GRID.set(grid);
     let action = prompt(&labels);
     GRID.set([[0; 9]; 9]);
+    COLORS.set(previous);
     match action {
         1 => {}
         2 => return Ok(None),

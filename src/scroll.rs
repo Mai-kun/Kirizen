@@ -9,13 +9,10 @@ use std::{
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
-use windows_sys::{
-    Win32::{
-        Foundation::{HWND, LPARAM, RECT, WAIT_FAILED, WAIT_TIMEOUT},
-        Graphics::Dwm::{DWMWA_CLOAKED, DwmFlush, DwmGetWindowAttribute},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-    core::w,
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, RECT, WAIT_FAILED, WAIT_TIMEOUT},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmFlush, DwmGetWindowAttribute},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 const MAX_FRAMES: usize = 32;
@@ -248,20 +245,11 @@ pub fn run(source: &Desktop, rect: Rect) -> Result<Option<OwnedImage>, &'static 
     flush()?;
     let selected = target(bounds)?;
     let mut image = acquire(source, rect, bounds, selected)?;
-    let help:Vec<_>=tr((
+    let help = tr((
         "First frame captured. Scroll down manually by less than half the selected height. Keep the area visible and wait for motion to stop. Exclude fixed headers and scrollbars.\n\nCtrl+Alt+F6   Add visible frame\nCtrl+Alt+F7   Finish in editor\nCtrl+Alt+F5   Cancel\n\n32 frames or 2 minutes. An unchanged frame ends capture. Review the joins before saving.",
-        "Первый кадр снят. Прокручивайте вниз вручную менее чем на половину высоты области. Не закрывайте область и дождитесь остановки движения. Исключите неподвижные заголовки и полосы прокрутки.\n\nCtrl+Alt+F6   Добавить видимый кадр\nCtrl+Alt+F7   Открыть результат в редакторе\nCtrl+Alt+F5   Отменить\n\nДо 32 кадров или 2 минут. Повтор кадра завершит съёмку. Проверьте стыки перед сохранением."
-    )).encode_utf16().chain([0]).collect();
-    // SAFETY: the UTF-16 prompt stays live for this modal call. Capture
-    // resumes only on explicit input after the prompt disappears.
-    match unsafe {
-        MessageBoxW(
-            null_mut(),
-            help.as_ptr(),
-            w!("Kirizen"),
-            MB_OKCANCEL | MB_TOPMOST | MB_ICONINFORMATION,
-        )
-    } {
+        "Первый кадр снят. Прокручивайте вниз вручную менее чем на половину высоты области. Не закрывайте область и дождитесь остановки движения. Исключите неподвижные заголовки и полосы прокрутки.\n\nCtrl+Alt+F6   Добавить видимый кадр\nCtrl+Alt+F7   Открыть результат в редакторе\nCtrl+Alt+F5   Отменить\n\nДо 32 кадров или 2 минут. Повтор кадра завершит съёмку. Проверьте стыки перед сохранением.",
+    ));
+    match kirizen::notice::show(help, MB_OKCANCEL | MB_TOPMOST | MB_ICONINFORMATION) {
         IDOK => {}
         IDCANCEL => return Ok(None),
         _ => return Err(tr(FAILURE)),
