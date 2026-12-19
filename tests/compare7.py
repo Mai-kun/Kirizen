@@ -26,7 +26,18 @@ if __name__ == "__main__":
     parser.add_argument("control", choices=["6"])
     parser.add_argument("suite", choices=["direct","resident","resources","timing","replay"])
     parser.add_argument("path",type=Path)
+    parser.add_argument("--reverse", action="store_true", help="swap resident blocks in this run and its replay")
     opt = parser.parse_args()
+    if opt.reverse:
+        normal = bench.schedule
+
+        def reversed_blocks(suite):
+            trials = normal(suite)
+            if suite != "resident":
+                return trials
+            return [(seq, "45" if version == "32" else "32") for seq, version in trials]
+
+        bench.schedule = reversed_blocks
     setup(opt.control)
     candidate = "7"
     if opt.suite == "replay":
@@ -37,6 +48,6 @@ if __name__ == "__main__":
         with path.open("x", encoding="utf-8", newline="\n") as out:
             def write(row):
                 if row["kind"] == "host":
-                    row.update(reference=opt.control, candidate=candidate)
+                    row.update(reference=opt.control, candidate=candidate, reverse=opt.reverse)
                 print(json.dumps(row,separators=(",",":")),file=out,flush=True)
             bench.collect(opt.suite,write,"target/timing7")
