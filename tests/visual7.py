@@ -80,7 +80,7 @@ def settings(p, h, row):
 
     if row["dark"]:
         a.command(p, h, 101)
-        until(lambda: gate.visible(a.dlg_item(h, 120)), "capture page")
+    until(lambda: all(gate.visible(a.dlg_item(h, i)) for i in (120, 121, 122)), "capture controls")
     folder = control(121)
     require(not gate.text(folder), "unexpected destination")
     hints = control(122)

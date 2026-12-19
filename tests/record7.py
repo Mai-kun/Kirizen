@@ -22,7 +22,13 @@ def run(row, exe, reader, path, scenario):
                freq=a.FREQ, before=a.system_times(), load=a.context())
     # Each stdout record is bounded, use communicate between samples to
     # consume the test harness pipe even during longer runs.
-    with scene as surface:
+    with contextlib.ExitStack() as stack:
+        surface = stack.enter_context(scene)
+        move = "pointer" in scenario and surface is not None
+        if move:
+            prior = a.wt.POINT()
+            a.check(a.r.cursor(a.c.byref(prior)))
+            stack.callback(a.user.SetCursorPos, prior.x, prior.y)
         if surface and "moving" in scenario:
             surface.oracle=surface.pixels.copy()
         row["start"] = a.qpc()
@@ -32,6 +38,11 @@ def run(row, exe, reader, path, scenario):
             band = 0
             while True:
                 a.r.pump()
+                if move:
+                    a.require(a.fg() == surface.hwnd, "lost fixture focus")
+                    a.r.unheld(*a.r.modifiers, 1, 2, 4)
+                    band = (band + 11) % 400
+                    a.check(a.user.SetCursorPos(200 + band, 420))
                 if "moving" in scenario and surface:
                     surface.pixels[:,band:band+48,2]=surface.oracle[:,band:band+48,2]
                     band=(band+48)%1872

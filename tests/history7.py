@@ -27,13 +27,13 @@ def seed(store):
     store.mkdir()
     token = "7" * 32
     (store / "kirizen-v1.lock").write_text(token, encoding="ascii")
-    lake = visual6.landscape()[68:380, 207:665]
+    lake = visual6.landscape()[68:296, 207:645]
     images = (lake, lake[:, ::-1])
     now = time.time_ns()
     for i, image in enumerate(images):
         ns = now - i * 60_000_000_000
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(ns // 1_000_000_000))
-        visual6.png(store / f"kz-{token}-{stamp}-{ns:020d}-00458x00312.png", image)
+        visual6.png(store / f"kz-{token}-{stamp}-{ns:020d}-00438x00228.png", image)
     return images
 
 
@@ -57,7 +57,7 @@ def browse(settings, window, job, images, russian):
         def preview(index):
             if msg(items, 0x188, 0, 0) == index:  # LB_GETCURSEL
                 rgb = visual6.render(child, h)
-                if np.array_equal(rgb[52:364, 368:826], images[index]):
+                if np.array_equal(rgb[62:290, 378:816], images[index]):
                     return (rgb,)
 
         rgb, = until(lambda: preview(0), "newest preview pixels")

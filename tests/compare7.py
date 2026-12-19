@@ -15,8 +15,10 @@ def setup(name):
     bench.BASE = ORIGINAL
     if name == "6":
         bench.CONTROL = bench.ROOT / "target/control6"
-        baseline = (bench.ROOT / "docs/research/phase_6/vs45-direct.jsonl").read_text()
-        bench.BASE = {"builds": {"32": json.loads(baseline.splitlines()[0])["builds"]["45"]}}
+        baseline = (bench.ROOT / "docs/research/phase_6/imports.jsonl").read_text("utf-8-sig")
+        entries = [json.loads(line) for line in baseline.splitlines()]
+        release = {e["exe"]: [e["sha256"], e["bytes"]] for e in entries if e["folder"] == "release"}
+        bench.BASE = {"builds": {"32": release}}
 
 
 if __name__ == "__main__":
