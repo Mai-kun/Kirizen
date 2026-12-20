@@ -1,10 +1,14 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 7 authorizes offline screen recording, optional audio, GIF and native UI refinement. Stop before Phase 8 and Linux implementation. Automated recording uses only controlled synthetic inputs. Never sample a personal microphone or ambient audio. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 8 authorizes Windows release hardening, autonomous QA and local packaging. No public release or Linux implementation. Controlled low-level playback and isolated loopback are authorized. Automated recording uses only controlled synthetic inputs. Never sample a personal microphone or ambient audio. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
 
 ## Permanent coordination
 
 Read and apply [SKILL.md](SKILL.md). The main agent alone orchestrates, owns shared interfaces and integration, and executes **all** builds, formatting, tests, verification, benchmarks, profiling, dependency setup and packaging. This applies even to lightweight checks, wrappers and indirect execution. Subagents may only inspect existing source and evidence, reason, edit assigned files and request checks. No onward delegation. Mark submissions execution-unverified until the main agent checks them. For substantial tasks map dependencies, set exclusive ownership, delegate independent work to actual specialists in dynamic waves (up to 20 when useful and supported), and integrate throughout. Report actual concurrency and any violations.
+
+## Autonomous QA
+
+Engineering owns functional checks, including native workflows, shortcuts, persistence, lifecycle and independent output decoding. Never substitute compilation, a successful API call or file existence for a verified result. Keep the capability matrix current. Reserve owner involvement for subjective review, consequential decisions, sensitive consent, unavoidable hardware coverage and final acceptance.
 
 ## Before editing
 
