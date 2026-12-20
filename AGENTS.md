@@ -1,6 +1,6 @@
 # Working on Kirizen
 
-Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Phase 8.1 authorizes Windows release hardening, autonomous QA and local packaging. No public release or Linux implementation. Controlled low-level playback and isolated loopback are authorized. Automated recording uses only controlled synthetic inputs. Never sample a personal microphone or ambient audio. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
+Build a fast native screenshot and productivity tool. Protect correctness, privacy and accessibility while optimizing user-visible latency and idle cost. Combined Phase 9-11 authorizes experimental x86-64 Linux implementation, automated checks and private packaging. Windows remains primary. Defer comprehensive native Linux qualification and preserve the Windows 0.1.1 release blockers. No public release. Use the same single managed build slot for WSL and Windows. Controlled low-level playback and isolated loopback are authorized. Automated recording uses only controlled synthetic inputs. Never sample a personal microphone or ambient audio. Preserve prior evidence. Use synthetic fixtures. Never replace a personal clipboard, change persistent integration or retain personal pixels during automated work.
 
 ## Permanent coordination
 
@@ -19,7 +19,7 @@ Engineering owns functional checks, including native workflows, shortcuts, persi
 
 ## Engineering rules
 
-- Validate Windows 11 first. Account for Linux Wayland and X11 capabilities now, including permissions and packaging. Defer Linux backends until authorized. Avoid speculative portability layers and require evidence before choosing shared or platform-specific technology.
+- Validate Windows 11 first. Account for Linux Wayland and X11 capabilities now, including permissions and packaging. Keep compositor permissions and desktop capabilities explicit. Avoid speculative portability layers and require evidence before choosing shared or platform-specific technology.
 - Prefer the smallest implementation meeting verified needs. Avoid speculative abstractions. Justify dependencies against a smaller alternative, including load cost, transitive footprint, maintenance, security and license.
 - Measure before optimizing. Benchmark affected paths in release builds under the performance contract. Preserve comparable raw data. Never silently weaken a requirement or substitute a convenient metric.
 - Minimize unsafe Rust. Document safety invariants at every unsafe block and public unsafe contract, including ownership, validity, threading and cleanup. Exercise failure paths.

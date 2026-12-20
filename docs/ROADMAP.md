@@ -4,7 +4,7 @@ This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Imp
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
 
-**Phase 8.1 authorizes focused Windows corrections and private candidate qualification.** Preserve the [Phase 8 baseline](research/PHASE_8_REPORT.md) and its packages. Resolve the [remaining gates](research/PHASE_8_1_REPORT.md) before release. Public release and Linux implementation require separate authorization.
+**Combined phases 9 through 11 authorize Linux implementation and experimental private packages.** Windows remains the primary validation platform. Preserve the [Windows candidate and release gates](research/PHASE_8_1_REPORT.md). The owner has deferred comprehensive Linux desktop qualification until a distribution, desktop and compositor are chosen. Use portable tests and limited available smoke fixtures. No public release.
 
 ## Stage gates
 
