@@ -1,0 +1,2 @@
+session=wayland x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr_eng=0 ocr_rus=0 clipboard_display=1 preferences=valid
