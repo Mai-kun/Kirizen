@@ -13,9 +13,9 @@ ORIGINAL = bench.BASE
 
 def setup(name):
     bench.BASE = ORIGINAL
-    if name == "6":
-        bench.CONTROL = bench.ROOT / "target/control6"
-        baseline = (bench.ROOT / "docs/research/phase_6/imports.jsonl").read_text("utf-8-sig")
+    if name in ("6", "7"):
+        bench.CONTROL = bench.ROOT / ("target/control"+name)
+        baseline = (bench.ROOT / f"docs/research/phase_{name}/imports.jsonl").read_text("utf-8-sig")
         entries = [json.loads(line) for line in baseline.splitlines()]
         release = {e["exe"]: [e["sha256"], e["bytes"]] for e in entries if e["folder"] == "release"}
         bench.BASE = {"builds": {"32": release}}
@@ -23,7 +23,7 @@ def setup(name):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("control", choices=["6"])
+    parser.add_argument("control", choices=["6","7"])
     parser.add_argument("suite", choices=["direct","resident","resources","timing","replay"])
     parser.add_argument("path",type=Path)
     parser.add_argument("--reverse", action="store_true", help="swap resident blocks in this run and its replay")
@@ -39,7 +39,7 @@ if __name__ == "__main__":
 
         bench.schedule = reversed_blocks
     setup(opt.control)
-    candidate = "7"
+    candidate = str(int(opt.control)+1)
     if opt.suite == "replay":
         for path in sorted(opt.path.glob("vs"+opt.control+"-*.jsonl")):
             print(json.dumps({"reference":opt.control,"candidate":candidate,"analysis":bench.replay(path)}))
@@ -50,4 +50,4 @@ if __name__ == "__main__":
                 if row["kind"] == "host":
                     row.update(reference=opt.control, candidate=candidate, reverse=opt.reverse)
                 print(json.dumps(row,separators=(",",":")),file=out,flush=True)
-            bench.collect(opt.suite,write,"target/timing7")
+            bench.collect(opt.suite,write,"target/timing"+candidate)

@@ -748,7 +748,16 @@ impl Editor<'_> {
             unsafe {
                 SetFocus(self.hwnd);
             }
-            canvas(|s| s.cursor = Some(((s.view.iw / 2) as u32, (s.view.ih / 2) as u32)));
+            canvas(|s| {
+                let v = &mut s.view;
+                let point = s
+                    .drag
+                    .as_ref()
+                    .and_then(|mark| mark.points.last().copied())
+                    .unwrap_or(((v.iw / 2) as u32, (v.ih / 2) as u32));
+                v.reveal(point);
+                s.cursor = Some(point);
+            });
             self.invalidate();
             return Ok(true);
         }
@@ -772,11 +781,7 @@ impl Editor<'_> {
                     (y as i32 + dy).clamp(0, v.ih - 1) as u32,
                 );
                 s.cursor = Some(next);
-                let (xx, yy) = v.center(next);
-                if xx < 0 || xx >= v.width || yy < 0 || yy >= v.height {
-                    v.fit = false;
-                    v.pan(v.width / 2 - xx, v.height / 2 - yy);
-                }
+                v.reveal(next);
                 s.point(next)
             })?;
         } else if k == VK_RETURN || k == VK_SPACE {

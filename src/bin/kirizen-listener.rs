@@ -7,7 +7,7 @@ use kirizen::{
     config::{self, Hotkey, Language, Settings},
     integration,
     locale::{listener_error as error, set_language, tr},
-    tray::{Command as Action, Tray},
+    tray::{Command as Action, Menu, Tray},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -40,6 +40,66 @@ const QUIT: Hotkey = Hotkey {
 const QUIT_ID: i32 = 3;
 const RELOAD: u32 = WM_APP + 20;
 const STOP: u32 = WM_APP + 21;
+const WORKER: &str = "kirizen.exe";
+
+// The observer collects this stream alongside the worker's QPC rows. Keep
+// the first 32 ordinary hotkey cycles and flag any truncation explicitly.
+#[cfg(feature = "timing")]
+mod timing {
+    use std::{cell::RefCell, io::Write};
+    use windows_sys::Win32::System::Performance::QueryPerformanceCounter;
+
+    const LIMIT: usize = 160;
+    struct Trace {
+        rows: [(&'static str, i64); LIMIT + 1],
+        used: usize,
+    }
+
+    thread_local! {
+        static TRACE: RefCell<Trace> = const { RefCell::new(Trace {
+            rows: [("", 0); LIMIT + 1],
+            used: 0,
+        }) };
+    }
+
+    pub(super) fn mark(event: &'static str) {
+        let mut tick = 0;
+        // SAFETY: QPC writes to a live, aligned local and retains no pointer.
+        unsafe { QueryPerformanceCounter(&mut tick) };
+        TRACE.with_borrow_mut(|trace| {
+            let index = trace.used;
+            if let Some(row) = trace.rows.get_mut(index) {
+                let name = if index == LIMIT { "overflow" } else { event };
+                *row = (name, tick);
+                trace.used += 1;
+            }
+        });
+    }
+
+    pub(super) fn flush() {
+        TRACE.with_borrow(|trace| {
+            let mut out = std::io::stdout().lock();
+            for (event, tick) in &trace.rows[..trace.used] {
+                let _ = writeln!(out, "listener_{event} {tick}");
+            }
+        });
+    }
+
+    #[test]
+    fn trace_keeps_first_events_and_one_overflow_marker() {
+        mark("hotkey");
+        for _ in 0..=LIMIT {
+            mark("dispatch");
+        }
+        TRACE.with_borrow(|trace| {
+            assert_eq!(trace.used, LIMIT + 1);
+            assert_eq!(trace.rows[0].0, "hotkey");
+            assert_eq!(trace.rows[LIMIT - 1].0, "dispatch");
+            assert_eq!(trace.rows[LIMIT].0, "overflow");
+            assert!(trace.rows.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        });
+    }
+}
 
 fn bind(id: i32, key: Hotkey) -> bool {
     // SAFETY: calling thread's queue, private IDs. Never register for another process.
@@ -62,10 +122,14 @@ struct Runtime {
     id: i32,
     capture: Hotkey,
     tray: Option<Tray>,
+    menu: Option<Menu>,
 }
 
 impl Runtime {
     fn configure_tray(&mut self, hwnd: HWND, enabled: bool) {
+        if let Some(menu) = &mut self.menu {
+            menu.cancel(None);
+        }
         if !enabled {
             self.tray = None;
             return;
@@ -132,7 +196,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         wake(hwnd);
         return 1;
     }
-    if msg >= WM_APP {
+    if msg >= WM_APP || msg == WM_CANCELMODE {
         // Never accept a path, executable or pointer from a message. The
         // state is owned by this thread. Reject reentry during shell calls.
         return LIVE.with(|state| {
@@ -143,8 +207,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if msg == RELOAD {
                 return live.reload(hwnd);
             }
-            if let Some(tray) = &mut live.tray
-                && let Some(action) = tray.event(msg, wp, lp)
+            if msg == WM_CANCELMODE {
+                if let Some(menu) = &mut live.menu {
+                    menu.cancel(None);
+                }
+                return 0;
+            }
+            if let Some(tray) = &live.tray
+                && let Some(action) = tray.event(msg, wp, lp, &mut live.menu)
             {
                 PENDING.set(Some(action));
                 wake(hwnd);
@@ -197,7 +267,19 @@ fn spawn(path: &Path) -> io::Result<Child> {
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    Command::new(path).spawn()
+    let mut command = Command::new(path);
+    #[cfg(feature = "timing")]
+    if path.ends_with(WORKER) {
+        timing::mark("spawn");
+        let result = command.spawn();
+        timing::mark(if result.is_ok() {
+            "spawned"
+        } else {
+            "spawn_failed"
+        });
+        return result;
+    }
+    command.spawn()
 }
 
 // An editor is a visible independent document. Its process retains no
@@ -222,7 +304,7 @@ fn editing(child: &Child) -> bool {
 }
 
 fn listen(worker: &mut Option<Child>) -> io::Result<()> {
-    let path = env::current_exe()?.with_file_name("kirizen.exe");
+    let path = env::current_exe()?.with_file_name(WORKER);
     loop {
         if STOPPING.get() {
             return Ok(());
@@ -265,6 +347,17 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                 continue;
             }
             Some(Action::Capture) => {
+                #[cfg(feature = "timing")]
+                timing::mark("dispatch");
+                if LIVE.with_borrow_mut(|slot| {
+                    let Some(menu) = slot.as_mut().and_then(|live| live.menu.as_mut()) else {
+                        return false;
+                    };
+                    menu.cancel(Some(Action::Capture));
+                    true
+                }) {
+                    continue;
+                }
                 if worker.as_ref().is_some_and(editing) {
                     *worker = None;
                 }
@@ -284,6 +377,8 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                         }
                     }
                     child.wait()?;
+                    #[cfg(feature = "timing")]
+                    timing::mark("complete");
                     *worker = None;
                 }
                 match spawn(&path) {
@@ -298,21 +393,47 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
             }
             None => {}
         }
-        let handle = worker.as_ref().map_or(null_mut(), Child::as_raw_handle);
-        let count = u32::from(worker.is_some());
-        // SAFETY: this thread alone owns the optional worker handle. Block
-        // until either the worker exits or the message queue has input.
+        let mut handles = [null_mut(); 2];
+        let mut count = 0;
+        if let Some(child) = worker.as_ref() {
+            handles[count] = child.as_raw_handle();
+            count += 1;
+        }
+        LIVE.with_borrow(|slot| {
+            if let Some(menu) = slot.as_ref().and_then(|live| live.menu.as_ref()) {
+                handles[count] = menu.as_raw_handle();
+                count += 1;
+            }
+        });
+        // SAFETY: this loop alone removes either owned handle. Reentrant
+        // settings changes may cancel a menu but cannot drop its handle.
         let result = unsafe {
-            MsgWaitForMultipleObjectsEx(count, &handle, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            MsgWaitForMultipleObjectsEx(
+                count as u32,
+                handles.as_ptr(),
+                INFINITE,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            )
         };
         if result == WAIT_FAILED {
             return Err(io::Error::last_os_error());
         }
-        if count == 1 && result == WAIT_OBJECT_0 {
-            if let Some(mut child) = worker.take() {
+        if result < WAIT_OBJECT_0 + count as u32 {
+            if result == WAIT_OBJECT_0
+                && let Some(mut child) = worker.take()
+            {
                 // Normal completion, cancellation and abnormal termination
                 // all release the slot. Never relaunch automatically.
                 child.wait()?;
+                #[cfg(feature = "timing")]
+                timing::mark("complete");
+            } else {
+                let menu =
+                    LIVE.with_borrow_mut(|slot| slot.as_mut().and_then(|live| live.menu.take()));
+                if let Some(action) = menu.and_then(Menu::finish) {
+                    PENDING.set(Some(action));
+                }
             }
             continue;
         }
@@ -330,6 +451,8 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
             slot.as_ref()
                 .is_some_and(|live| matches_key(&msg, live.id, live.capture))
         }) {
+            #[cfg(feature = "timing")]
+            timing::mark("hotkey");
             PENDING.set(Some(Action::Capture));
         } else if !msg.hwnd.is_null() {
             // SAFETY: original window message dequeued on this thread.
@@ -352,7 +475,11 @@ fn cancel_selection(child: &Child) {
                 && pid == child.id()
                 && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
             {
-                WaitForSingleObject(child.as_raw_handle(), 1500);
+                let _wait = WaitForSingleObject(child.as_raw_handle(), 1500);
+                #[cfg(feature = "timing")]
+                if _wait == WAIT_OBJECT_0 {
+                    timing::mark("complete");
+                }
                 break;
             }
         }
@@ -393,18 +520,31 @@ fn main() -> ExitCode {
         id: 1,
         capture: hotkey,
         tray: None,
+        menu: None,
     };
     live.configure_tray(hwnd, tray);
     LIVE.set(Some(live));
     let mut worker = None;
     let result = listen(&mut worker);
-    let capture_unbound = LIVE.take().is_some_and(|live| unbind(live.id));
+    let mut live = LIVE.take();
+    let capture_unbound = live.as_ref().is_some_and(|live| unbind(live.id));
     let unbound = unbind(QUIT_ID) && capture_unbound;
+    if let Some(mut menu) = live.as_mut().and_then(|live| live.menu.take()) {
+        menu.cancel(None);
+        // SAFETY: owned thread handle. Bound cleanup on process exit even if
+        // the OS is unresponsive. The menu borrows no listener resources.
+        if unsafe { WaitForSingleObject(menu.as_raw_handle(), 500) } == WAIT_OBJECT_0 {
+            let _ = menu.finish();
+        }
+    }
+    drop(live);
     // SAFETY: tray and callbacks' state are gone. Destroy on the owner thread.
     unsafe { DestroyWindow(hwnd) };
     if let Some(child) = worker {
         cancel_selection(&child);
     }
+    #[cfg(feature = "timing")]
+    timing::flush();
     if result.is_err() || !unbound {
         error(tr(key::HOTKEY_HANDLING_STOPPED_RESTART_KIRIZEN));
         return ExitCode::FAILURE;

@@ -54,10 +54,20 @@ fn request(
     }
     mark("capture");
     let frozen = windows::capture().map_err(capture_message)?;
+    #[cfg(feature = "timing")]
+    for (name, tick) in ["gdi_start", "blit", "copied", "detached"]
+        .into_iter()
+        .zip(frozen.timings())
+    {
+        crate::timing::record(name, tick);
+    }
     mark("pixels");
     let selection = overlay::select(&frozen, settings);
     if let Ok(Some((rect, Action::Sample, _))) = selection {
         let [x, y, _, _] = rect.bounds();
+        if windows::discover().as_ref() != Ok(frozen.source()) {
+            return Err(capture_message(CaptureError::TopologyChanged));
+        }
         let preview = crate::color::sample(frozen.view(), (x, y));
         frozen.close().map_err(capture_message)?;
         preview

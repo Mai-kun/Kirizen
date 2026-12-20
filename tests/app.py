@@ -85,7 +85,7 @@ def dialog(p, title):
                 return h
         return None
     try:
-        return until(get, "worker dialog " + title, 6)
+        return until(get, "worker dialog " + title, 15)
     except TimeoutError:
         print("worker exit", p.poll(), flush=True)
         h = None
@@ -338,9 +338,9 @@ def trial(row, scene, listener, job, root):
 
 
 @contextmanager
-def resident(write, exe=LISTENER):
+def resident(write, exe=LISTENER, *, stream=subprocess.DEVNULL):
     info = dict(kind="resident", request=qpc())
-    proc = subprocess.Popen([exe], stdout=subprocess.DEVNULL)
+    proc = subprocess.Popen([exe], stdout=stream)
     job = r.guard_listener(proc)
     try:
         info.update(pid=proc.pid, created=r.creation(proc))

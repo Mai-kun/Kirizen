@@ -104,6 +104,13 @@ impl View {
             self.top + translate(y, self.h, self.ih),
         )
     }
+    pub fn reveal(&mut self, point: (u32, u32)) {
+        let (x, y) = self.center(point);
+        if x < 0 || x >= self.width || y < 0 || y >= self.height {
+            self.fit = false;
+            self.pan(self.width / 2 - x, self.height / 2 - y);
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -133,6 +140,28 @@ mod tests {
         v.reset(true);
         assert!(v.fit);
         assert_eq!(v.w, 1168);
+    }
+
+    #[test]
+    fn reveal_keyboard_cursor_after_pan() {
+        let mut v = View::new(Layout::packed(4096, 2048).unwrap());
+        v.layout(700, 300);
+        let middle = (2048, 1024);
+        let fit = v;
+        v.reveal(middle);
+        assert_eq!(v, fit);
+
+        v.reset(false);
+        v.pan(1300, -600);
+        let (x, y) = v.center(middle);
+        assert!(x >= v.width && y < 0);
+        v.reveal(middle);
+        assert_eq!(v.center(middle), (350, 150));
+        assert_eq!(v.pixel((350, 150)), middle);
+        assert_eq!(v.factor(), 1.);
+        let before = v;
+        v.reveal((2049, 1024));
+        assert_eq!(v, before);
     }
 
     #[test]

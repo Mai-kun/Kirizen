@@ -106,8 +106,13 @@ def observe(exe, test, write):
                         try:
                             info["samples"].append(rig.snapshot(child))
                         except (ValueError, OSError):
-                            if child.poll() is None:
+                            # Windows can fill the exit time before the process
+                            # handle signals. Discard only that dying sample.
+                            try:
+                                child.wait(timeout=.25)
+                            except subprocess.TimeoutExpired:
                                 raise
+                            info["exit_sample_unavailable"] = True
         finally:
             if child.poll() is None:
                 info["forced"] = True

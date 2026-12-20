@@ -215,10 +215,12 @@ def settings(package, write):
             row["registered"] = True
             # Open and dismiss the tray menu via an injected version-4 keyboard callback.
             row["menu_cycles"] = []
+            row["menu_open"] = []
             for _ in range(3):
                 check(r.send(listen, 0x801e, 300*65537, 0x10401))
                 menu = until(lambda:r.find("#32768", None), "tray menu")
                 require(pid(menu) == child.pid, "foreign menu")
+                row["menu_open"].append(snapshot(child))
                 check(r.send(listen, 0x1f, 0, 0))
                 until(lambda:not r.find("#32768", None), "dismiss tray menu")
                 time.sleep(.2)
