@@ -1,0 +1,245 @@
+#define _GNU_SOURCE
+#include "kz.h"
+#include <gtk/gtk.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int diagnostics(void) {
+    g_print("session=%s x11_root=%d Screenshot=%d ScreenCast=%d GlobalShortcuts=%d\n",
+            wayland()?"wayland":(getenv("DISPLAY")?"x11":"headless"),x11_available(),
+            portal_version("Screenshot"),portal_version("ScreenCast"),portal_version("GlobalShortcuts"));
+#ifdef KZ_RECORDER
+    Device devices[64];
+    int n=audio_list(devices,64),inputs=0,monitors=0;
+    for(int i=0;i<n;i++) {if(devices[i].monitor) monitors++;else inputs++;}
+    const char *mp4=video_encoder(0),*gif=video_encoder(1);
+    g_print("h264=%s gif=%s pulse=%d monitors=%d inputs=%d pipewire=requires-grant\n",
+             mp4?mp4:"-",gif?gif:"-",n>=0,monitors,inputs);
+#else
+    g_print("ocr_eng=%d ocr_rus=%d clipboard_display=%d preferences=%s\n",
+            ocr_available("eng"),ocr_available("rus"),gtk_init_check(NULL,NULL),
+            load_settings()?"invalid":"valid");
+#endif
+    return 0;
+}
+#ifndef KZ_RECORDER
+static char *sibling(const char *name) {
+    g_autofree char *exe=g_file_read_link("/proc/self/exe",NULL);
+    if(!exe) return NULL;
+    g_autofree char *dir=g_path_get_dirname(exe);
+    return g_build_filename(dir,name,NULL);
+}
+
+// Only the running listener owns the previous rectangle. Exactly this fd
+// crosses exec for its capture worker. It never contains screenshot data.
+typedef struct {uint64_t id; int w,h; Box box;} Previous;
+static int memory=-1;
+static int resident;
+int launch(const char *action) {
+    g_autofree char *exe=sibling("kirizen");
+    if(!exe) return -1;
+    int dst=3,pass=resident && memory>=0 && !strcmp(action,"--capture");
+    const char *args[]={exe,pass?"--session-capture":action,NULL};
+    return g_spawn_async_with_pipes_and_fds(NULL,args,NULL,G_SPAWN_DEFAULT,NULL,NULL,
+        -1,-1,-1,&memory,&dst,pass,NULL,NULL,NULL,NULL,NULL)?0:-1;
+}
+
+static int choose_action(void) {
+    GtkWidget *dialog=gtk_dialog_new_with_buttons(T("Use selection","Действие"),NULL,
+        GTK_DIALOG_MODAL,T("Cancel","Отмена"),GTK_RESPONSE_CANCEL,NULL);
+    const char *commands[]={T("Copy","Копировать"),T("Save","Сохранить"),T("Both","Оба"),
+                            NULL,T("Edit","Изменить"),T("OCR","Распознать")};
+    for(int i=0;i<=OCR;i++) if(commands[i]) gtk_dialog_add_button(GTK_DIALOG(dialog),commands[i],i);
+    int choice=gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    return choice;
+}
+static gboolean ready(gpointer data) {
+    gtk_dialog_response(GTK_DIALOG(data),GTK_RESPONSE_ACCEPT);
+    return G_SOURCE_REMOVE;
+}
+static int delay(int seconds) {
+    if(!seconds)return 1;
+    GtkWidget *dlg=gtk_message_dialog_new(NULL,GTK_DIALOG_MODAL,GTK_MESSAGE_INFO,GTK_BUTTONS_CANCEL,
+        T("Capture in %d s","Снимок через %d с"),seconds);
+    guint timer=g_timeout_add(1000*seconds,ready,dlg);
+    int ok=gtk_dialog_run(GTK_DIALOG(dlg))==GTK_RESPONSE_ACCEPT;
+    if(!ok)g_source_remove(timer);
+    gtk_widget_destroy(dlg);
+    gdk_display_sync(gdk_display_get_default());
+    return ok;
+}
+
+// Fail closed if a new top-level rectangle obscures any part of the target.
+static int covering(const Frame *f,Box b) {
+    for(int i=0;i<f->nw;i++) {
+        Box a=f->windows[i];
+        if(a.x+a.w<=b.x || a.y+a.h<=b.y || b.x+b.w<=a.x || b.y+b.h<=a.y) continue;
+        return a.x<=b.x && a.y<=b.y && a.x+a.w>=b.x+b.w && a.y+a.h>=b.y+b.h ? i : -1;
+    }
+    return -1;
+}
+// Only the user scrolls. Each new read needs an explicit action.
+static int scrolling(Doc *doc,const Frame *original,Box box) {
+    int target=covering(original,box);
+    if(target<0) {
+        fail(T("Choose an unobscured region inside one window.",
+               "Выберите видимую область внутри одного окна."));
+        return 0;
+    }
+    gint64 end=g_get_monotonic_time()+120*G_USEC_PER_SEC;
+    for(int n=1;n<32;n++) {
+        GtkWidget *dlg=gtk_dialog_new_with_buttons(T("Scroll a little, then add a view","Прокрутите немного и добавьте кадр"),
+            NULL,GTK_DIALOG_MODAL,T("Discard","Отменить"),GTK_RESPONSE_CANCEL,
+            T("Finish","Завершить"),GTK_RESPONSE_OK,T("Add view","Добавить"),GTK_RESPONSE_APPLY,NULL);
+        int next=gtk_dialog_run(GTK_DIALOG(dlg));
+        gtk_widget_destroy(dlg);
+        if(next!=GTK_RESPONSE_APPLY) return next==GTK_RESPONSE_OK;
+        gdk_display_sync(gdk_display_get_default());
+        g_usleep(150000);
+        Frame f={0};
+        int ok=g_get_monotonic_time()<end && !x11_grab(&f,0) && f.w==original->w &&
+            f.h==original->h && f.topology==original->topology;
+        int top=ok?covering(&f,box):-1;
+        ok=top>=0 && original->ids[target]==f.ids[top] &&
+           !memcmp(&original->windows[target],&f.windows[top],sizeof(Box));
+        int rc=ok?doc_append(doc,f.data,f.w,f.h,box):-1;
+        free(f.data);
+        if(rc<0) return confirm(T("Cannot verify the join. Keep only the previous views?",
+                                   "Стык не подтверждён. Оставить только предыдущие кадры?"));
+        if(rc>0) break;
+    }
+    return 1;
+}
+
+static int capture(void) {
+    int lock=take_lock("select");
+    if(lock<0){g_printerr("%s\n",T("Selection busy","Выбор уже активен"));return 1;}
+    Frame f={0};
+    int result=0;
+    if(!delay(prefs.delay)) goto end;
+    if(wayland()&&!confirm(T("Your desktop portal may retain a screenshot file even with history disabled. Continue?",
+        "Портал может оставить файл снимка даже при выключенной истории. Продолжить?"))) goto end;
+    int rc=wayland()?portal_grab(&f):x11_grab(&f,0);
+    if(rc) {
+        if(rc<0) fail(wayland()?T("An interactive Screenshot portal and readable local PNG are required.",
+                                 "Требуются портал Screenshot с выбором и доступный локальный PNG."):
+                               T("A local 24-bit X11 desktop is required.","Требуется локальный 24-битный экран X11."));
+        result=rc<0;
+        goto end;
+    }
+    Point points[8192];
+    int count=0;
+    Box box={0};
+    Previous prev;
+    if(memory>=0 && !wayland() && pread(memory,&prev,sizeof prev,0)==sizeof prev &&
+        prev.id==f.topology && prev.w==f.w && prev.h==f.h) box=prev.box;
+    int action=select_region(&f,&box,points,&count,0);
+    if(action<0) goto end;
+    if(action==PICK) {
+        const unsigned char *p=f.data+4*((size_t)box.y*f.w+box.x);
+        unsigned rgb=(p[2]<<16)|(p[1]<<8)|p[0];
+        free(f.data);f.data=NULL;
+        color_info(rgb);
+        goto end;
+    }
+    if(!count && memory>=0 && !wayland()) {
+        prev=(Previous){f.topology,f.w,f.h,box};
+        if(pwrite(memory,&prev,sizeof prev,0)!=sizeof prev)g_printerr("Region recall unavailable\n");
+    }
+    Doc *doc=doc_crop(f.data,f.w,f.h,box,points,count);
+    free(f.data);f.data=NULL;
+    if(!doc){fail(T("Invalid or oversized crop","Недопустимый или слишком большой фрагмент"));result=1;goto end;}
+    int scroll=action==SCROLL;
+    if(scroll) action=!wayland()&&!count&&scrolling(doc,&f,box)?EDIT:-1;
+    close(lock);lock=-1;
+    if(action==ASK)action=choose_action();
+    if(action>=0)remember(doc);
+    if(action==COPY||action==BOTH)result=copy_image(doc)!=0;
+    if(action==SAVE||action==BOTH)
+        result|=save_image(doc,"png",1,count?"freeform":box.w==f.w&&box.h==f.h?"desktop":"region")<0;
+    if(action==EDIT)edit_window(doc);
+    if(action==OCR)recognize(doc);
+    doc_drop(doc);
+end:
+    free(f.data);
+    if(lock>=0)close(lock);
+    return result;
+}
+#endif
+
+int main(int argc,char **argv) {
+    const char *arg=argc>1?argv[1]:"--capture";
+    g_set_prgname("kirizen");
+    if(!strcmp(arg,"--diagnose"))return diagnostics();
+#ifndef KZ_RECORDER
+    if(!strcmp(arg,"--quit"))return listener_quit()!=0;
+    if(!strcmp(arg,"--record")) {
+        g_autofree char *file=sibling("kirizen-recorder");
+        if(file) execl(file,file,(char*)NULL);
+        g_printerr("kirizen-recorder unavailable\n");
+        return 1;
+    }
+    if(!strcmp(arg,"--session-capture")) {
+        int seals=fcntl(3,F_GET_SEALS);
+        if(seals!=(F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)) return 1;
+        memory=3;
+        fcntl(memory,F_SETFD,FD_CLOEXEC);
+    }
+    resident=!strcmp(arg,"--listen");
+#endif
+    int invalid=load_settings();
+#ifndef KZ_RECORDER
+    if(!invalid&&resident&&!prefs.tray)goto listen;
+#endif
+    if(!gtk_init_check(NULL,NULL)) {
+        g_printerr("%s\n",T("No local graphical session","Нет локального графического сеанса"));
+        return 1;
+    }
+    style_init();
+#ifndef KZ_RECORDER
+    if(invalid&&!strcmp(arg,"--settings")) {settings_window();return 1;}
+#endif
+    if(invalid) {
+        fail(T("Invalid or inaccessible settings. Preserve the file and restore a valid configuration.",
+               "Настройки повреждены или недоступны. Сохраните файл и восстановите рабочие настройки."));
+        return 1;
+    }
+#ifdef KZ_RECORDER
+    int lock=take_lock("record");
+    if(lock<0){fail(T("Recorder already open","Запись уже открыта"));return 1;}
+    int code=recording_window();
+    close(lock);
+    return code;
+#else
+    if(!strcmp(arg,"--capture") || !strcmp(arg,"--session-capture"))return capture();
+    if(!strcmp(arg,"--settings"))settings_window();
+    else if(!strcmp(arg,"--history"))history_window();
+    else if(!strcmp(arg,"--open")) {
+        g_autofree char *file=argc==3?g_canonicalize_filename(argv[2],NULL):choose_path("png",0);
+        if(file) {
+            Doc *doc=doc_open(file);
+            if(!doc){fail(T("Cannot open this PNG","Не удалось открыть PNG"));return 1;}
+            edit_window(doc);
+            doc_drop(doc);
+        }
+    } else if(resident) {
+listen:
+        memory=memfd_create("kirizen-region",MFD_CLOEXEC|MFD_ALLOW_SEALING);
+        if(memory>=0&&(ftruncate(memory,sizeof(Previous))||
+           fcntl(memory,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0)){
+            close(memory);memory=-1;
+        }
+        int code=listener();
+        if(memory>=0)close(memory);
+        return code;
+    } else {
+        g_printerr("kirizen [--capture | --listen | --quit | --settings | --record | --history | --open [PNG] | --diagnose]\n");
+        return 2;
+    }
+    return 0;
+#endif
+}
