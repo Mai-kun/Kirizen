@@ -21,7 +21,7 @@ for mode in KZ_LISTENER KZ_RECORDER; do
         name=kirizen
         deps=("${base[@]}")
     else
-        files=(linux/{audio,engine,encode,pipe,record_ui}.c)
+        files=(linux/{audio,engine,encode,pipe,record_ui,listener}.c)
         name=kirizen-recorder
         deps=("${base[@]}" "${media[@]}")
     fi
@@ -34,6 +34,11 @@ if [[ ${1:-} == gate ]]; then
     "$out/mixer-test"
     cc "${flags[@]}" linux/media_test.c linux/encode.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -lm -o "$out/media-test"
     "$out/media-test"
-    cc "${flags[@]}" -DKZ_RECORDER linux/{worker_test,settings,common,portal,x11,engine,encode,pipe,audio}.c \
+    cc "${flags[@]}" linux/pipe_test.c $(pkg-config --cflags --libs libpipewire-0.3) -o "$out/pipe-test"
+    "$out/pipe-test"
+    cc "${flags[@]}" -DKZ_RECORDER linux/{prefs_test,settings,common,portal,x11,listener}.c \
+       "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}") -lpthread -lm -ldl -o "$out/prefs-test"
+    "$out/prefs-test"
+    cc "${flags[@]}" -DKZ_RECORDER linux/{worker_test,settings,common,portal,x11,engine,encode,pipe,audio,listener}.c \
        "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}" "${media[@]}") -lpthread -lm -ldl -o "$out/worker-test"
 fi

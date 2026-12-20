@@ -1,4 +1,6 @@
 """Light Xvfb integration using real XTEST events and a separate GTK clipboard reader."""
+import argparse
+import configparser
 import ctypes as c
 import os
 from pathlib import Path
@@ -6,9 +8,18 @@ import subprocess as sp
 import sys
 import time
 
-assert os.environ["KZ_XVFB"]=="1" and "WAYLAND_DISPLAY" not in os.environ
 home=Path.home()
-binary=Path(sys.argv[1]).resolve()/"kirizen"
+if not (__debug__ and os.environ.get("KZ_XVFB")=="1" and "WAYLAND_DISPLAY" not in os.environ
+        and os.environ.get("GDK_BACKEND")=="x11" and os.environ.get("PULSE_SERVER")==f"unix:{home}/no-audio"
+        and os.environ.get("XDG_CONFIG_HOME")==str(home/"config")):
+    raise SystemExit("Use the private linux/smoke.sh wrapper")
+parser=argparse.ArgumentParser()
+parser.add_argument("bin",type=Path)
+parser.add_argument("--record-only",action="store_true")
+parser.add_argument("--screens",type=Path,help="new directory for synthetic UI screenshots")
+args=parser.parse_args()
+binary=args.bin.resolve()/"kirizen"
+if args.screens:args.screens.mkdir(mode=0o700)
 config=home/"config"/"kirizen"/"settings.ini"
 history=home/"data"/"kirizen"/"history"
 children=[]
@@ -21,7 +32,7 @@ def run(*a,check=True):
 def x(*a):
     return run("xdotool",*map(str,a)).stdout.strip()
 def start(*a):
-    p=sp.Popen([binary,*a])
+    p=sp.Popen([binary,*a],cwd=home)
     children.append(p)
     return p
 def wait(check,detail):
@@ -73,14 +84,129 @@ def pixels(p):
 def read(path):
     return pixels(ffi(pix,"gdk_pixbuf_new_from_file",ptr,c.c_char_p,ptr)(os.fsencode(path),None))
 
+def shot(w,name):
+    # Only the named synthetic top-levels, never the desktop or a chooser.
+    if not args.screens:return
+    gtk=c.CDLL("libgtk-3.so.0")
+    assert ffi(gtk,"gtk_init_check",num,ptr,ptr)(None,None)
+    # Xvfb can reuse the same XID for the next process. Never trust a
+    # cached foreign GdkWindow's size after the prior tool exited.
+    obj=ffi(gtk,"gdk_get_default_root_window",ptr)()
+    geo=dict(pair.split("=",1) for pair in x("getwindowgeometry","--shell",w).splitlines())
+    left,top,width,height=(int(geo[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+    assert obj and min(left,top)>=0 and width>0 and height>0
+    assert left+width<=1280 and top+height<=800
+    buf=ffi(gtk,"gdk_pixbuf_get_from_window",ptr,ptr,num,num,num,num)(obj,left,top,width,height)
+    assert buf
+    path=args.screens/(name+".png")
+    assert ffi(pix,"gdk_pixbuf_savev",num,ptr,c.c_char_p,c.c_char_p,ptr,ptr,ptr)(
+        buf,os.fsencode(path),b"png",None,None,None)
+    ffi(gtk,"g_object_unref",None,ptr)(buf)
+    assert read(path)[:2]==(width,height)
+    print("synthetic UI",name,width,height)
+
+def recording():
+    prefs(0)
+    ini=config.with_name("recorder.ini")
+    p=start("--record")
+    shot(win("Record$"),"record-setup")
+    key("ctrl+s")
+    wait(ini.is_file,"apply recorder preferences")
+    key("Escape")
+    finished(p)
+    cp=configparser.ConfigParser(interpolation=None)
+    cp.read(ini)
+    rec=cp["Recorder"]
+    assert ini.stat().st_mode&0o077==0 and rec["version"]=="1"
+    assert not rec["playback"] and not rec["mic"] and rec["gif"]=="0"
+    assert rec["mp4_fps"]=="30" and rec["gif_fps"]=="10" and rec["countdown"]=="3"
+    rec.update(pause_key="<Control><Shift>F6",stop_key="<Control><Shift>F7",mp4_seconds="20")
+    with ini.open("w") as out:cp.write(out,space_around_delimiters=False)
+    print("recorder Apply, defaults, cancellation OK")
+
+    p=start("--record")
+    clip=home/"clip.mp4"
+    def select(title="Countdown"):
+        win("Record$")
+        key("ctrl+Return")
+        win("Save a new file")
+        key("ctrl+a")
+        x("type","--delay",12,clip)
+        key("Return")
+        win("Select")
+        x("mousemove",1000,620,"mousedown",1,"mousemove",1159,739,"mouseup",1)
+        key("Return")
+        win(title)
+    # Reserve only the second shortcut from an independent test X client.
+    # A partial grab must be released when the user declines local fallback.
+    xid=c.c_ulong
+    code=ffi(X,"XKeysymToKeycode",c.c_ubyte,ptr,xid)(display,0xffc4)
+    assert code
+    sync=ffi(X,"XSync",num,ptr,num)
+    ffi(X,"XGrabKey",num,ptr,num,c.c_uint,xid,num,num,num)(display,code,5,root,0,1,1)
+    sync(display,0)
+    try:
+        select("^Kirizen$")
+        key("Escape")
+        win("Record$")
+        assert not clip.exists() and not list(home.glob("Kirizen.incomplete.*"))
+    finally:
+        ffi(X,"XUngrabKey",num,ptr,num,c.c_uint,xid)(display,code,5,root)
+        sync(display,0)
+    print("recorder shortcut conflict and declined fallback, no output OK")
+    select()
+    key("Escape")
+    win("Record$")
+    assert not clip.exists() and not list(home.glob("Kirizen.incomplete.*"))
+    print("countdown cancellation, no output OK")
+    select()
+    shot(win("Recording$"),"record-active")
+
+    # Keep focus outside Kirizen. After stop the same keypresses must reach
+    # this independent X11 client again, while setup is still open.
+    xid=c.c_ulong
+    sink=ffi(X,"XCreateSimpleWindow",xid,ptr,xid,num,num,c.c_uint,c.c_uint,c.c_uint,xid,xid)(
+        display,root,3,3,24,24,0,0,0)
+    sync=ffi(X,"XSync",num,ptr,num)
+    try:
+        ffi(X,"XSelectInput",num,ptr,xid,c.c_long)(display,sink,1)
+        ffi(X,"XMapWindow",num,ptr,xid)(display,sink)
+        sync(display,0)
+        for fn,title in (("F6","Paused"),("F6","Recording$"),("F7","Record$")):
+            x("windowfocus","--sync",sink)
+            key("ctrl+shift+"+fn)
+            win(title)
+        x("windowfocus","--sync",sink)
+        sync(display,1)
+        key("ctrl+shift+F6","ctrl+shift+F7")
+        sync(display,0)
+        event=(c.c_long*24)() # XEvent
+        keys=[]
+        while ffi(X,"XCheckWindowEvent",num,ptr,xid,c.c_long,ptr)(display,sink,1,c.byref(event)):
+            keys.append(ffi(X,"XLookupKeysym",xid,ptr,num)(c.byref(event),0))
+        assert {0xffc3,0xffc4}<=set(keys),keys # XK_F6 and XK_F7
+    finally:
+        ffi(X,"XDestroyWindow",num,ptr,xid)(display,sink)
+        sync(display,0)
+    win("Record$")
+    key("Escape")
+    finished(p)
+    assert clip.stat().st_size<32*1024*1024 and not list(home.glob("Kirizen.incomplete.*"))
+    mp4=clip.read_bytes()
+    assert mp4[4:8]==b"ftyp" and all(atom in mp4 for atom in (b"mdat",b"moov",b"avc1"))
+    assert b"mp4a" not in mp4
+    print("recorder region, reloaded global pause/resume/stop, release and MP4 structure OK",len(mp4))
+
 def smoke():
     print(run(binary,"--diagnose").stdout.strip())
     print(run(binary.parent/"kirizen-recorder","--diagnose").stdout.strip())
     if (binary.parent/"worker-test").exists():
         print(run(binary.parent/"worker-test").stdout.strip())
+        assert not list(home.glob("Kirizen.incomplete.*")), "pre-frame refusal left a stage"
     assert not history.exists()
     p=start("--settings")
     window=win("Settings")
+    shot(window,"settings")
     geometry=dict(pair.split("=",1) for pair in x("getwindowgeometry","--shell",window).splitlines())
     x("mousemove","--window",window,int(geometry["WIDTH"])-44,int(geometry["HEIGHT"])-22,"click",1)
     finished(p)
@@ -108,7 +234,7 @@ def smoke():
     e=win("Editor")
     x("windowsize",e,1030,720)
     key("F6","ctrl+1","ctrl+0","ctrl+r")
-    win("^\\* Kirizen")
+    shot(win("^\\* Kirizen"),"editor")
     key("ctrl+z","ctrl+y","ctrl+z","Escape")
     finished(p)
     print("editor open, resize, Fit, actual, rotate, undo, redo, close OK")
@@ -137,6 +263,15 @@ def smoke():
     files=list(history.glob("*.png"))
     assert len(files)==1 and read(files[0])[:2]==(1280,800)
     print("Xvfb isolated live clipboard, enabled history count retention OK")
+    p=start()
+    win("Select")
+    prefs(0)
+    key("a","ctrl+c")
+    win("Clipboard")
+    key("Escape")
+    finished(p)
+    assert list(history.glob("*.png"))==files
+    print("history disabled during active selection, no new entry OK")
     prefs(0,1)
     p=start("--settings")
     win("Настройки")
@@ -176,17 +311,14 @@ def smoke():
     key("Escape")
     finished(anchor)
     print("Russian settings, listener conflict, activation, recall and quit OK")
-    p=start("--record")
-    win("Record")
-    key("Escape")
-    finished(p)
-    print("recorder panel and cancellation OK")
+    recording()
     config.write_bytes(b"[Kirizen]\nversion=90\n")
     assert "preferences=invalid" in run(binary,"--diagnose").stdout
     assert config.read_bytes()==b"[Kirizen]\nversion=90\n"
     print("corrupt preference refusal OK")
 try:
-    smoke()
+    if args.record_only:recording()
+    else:smoke()
 finally:
     for child in children:
         if child.poll() is None:

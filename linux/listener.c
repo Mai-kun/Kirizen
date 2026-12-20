@@ -15,8 +15,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-static GMainLoop *loop;
 static int stopped, failed;
+#ifdef KZ_LISTENER
+static GMainLoop *loop;
 
 static void report(const char *text) {
     if (gdk_display_get_default()) fail(text);
@@ -82,6 +83,7 @@ static gboolean command(int fd, GIOCondition condition, gpointer unused) {
     }
     return G_SOURCE_CONTINUE;
 }
+#endif
 
 typedef struct {
     unsigned mods;
@@ -139,15 +141,56 @@ int hotkey_valid(const char *text) {
     return text && parse(text, &binding);
 }
 
+int hotkey_same(const char *a, const char *b) {
+    Binding x, y;
+    return a && b && parse(a, &x) && parse(b, &y) &&
+           x.key == y.key && x.mods == y.mods;
+}
+
 typedef struct {
     xcb_connection_t *bus;
     xcb_window_t root;
-    Binding binding;
+    Binding primary, secondary;
     unsigned locks;
-    unsigned char capture, quit;
+    unsigned char first, second;
     uint32_t released[256];
     unsigned char held[256];
 } Keys;
+
+#ifdef KZ_RECORDER
+// One key grant for the active recording, owned by the UI thread. No
+// listener IPC, subprocess launch or tray machinery in the recorder.
+static Keys recording;
+static guint watch;
+static void (*control)(int);
+static int portal_active;
+
+void record_keys_end(void) {
+    control = NULL;
+    if (watch) g_source_remove(watch);
+    watch = 0;
+    if (recording.bus) xcb_disconnect(recording.bus);
+    recording = (Keys){0};
+    if (portal_active) portal_hotkeys_end();
+    portal_active = 0;
+    stopped = 1;
+}
+
+static void shortcut(int event) {
+    void (*notify)(int) = control;
+    if (event < 0) {
+        failed = 1;
+        if (notify) record_keys_end();
+    }
+    if (notify) notify(event);
+}
+
+const char *record_key_label(int pause) {
+    if (!control) return NULL;
+    if (portal_active) return portal_key_label(pause);
+    return pause ? recording.primary.trigger : recording.secondary.trigger;
+}
+#endif
 
 static int grab(Keys *keys) {
     xcb_connection_t *bus = keys->bus;
@@ -165,25 +208,25 @@ static int grab(Keys *keys) {
         xcb_get_modifier_mapping_keycodes_length(mods) < 8 * mods->keycodes_per_modifier) return 0;
     xcb_keysym_t *symbols = xcb_get_keyboard_mapping_keysyms(map);
     xcb_keycode_t *codes = xcb_get_modifier_mapping_keycodes(mods);
-    keys->capture = keys->quit = 0;
+    keys->first = keys->second = 0;
     keys->locks = XCB_MOD_MASK_LOCK;
     memset(keys->held, 0, sizeof keys->held);
     for (int i = 0; i < count; ++i) {
         unsigned code = i + setup->min_keycode;
         xcb_keysym_t symbol = symbols[i * map->keysyms_per_keycode];
-        if (symbol == keys->binding.key && !keys->capture) keys->capture = code;
-        if (symbol == XK_F9 && !keys->quit) keys->quit = code;
+        if (symbol == keys->primary.key && !keys->first) keys->first = code;
+        if (symbol == keys->secondary.key && !keys->second) keys->second = code;
         if (symbol == XK_Num_Lock || symbol == XK_Scroll_Lock)
             for (int j = 0; j < 8 * mods->keycodes_per_modifier; ++j)
                 if (codes[j] == code) keys->locks |= 1u << (j / mods->keycodes_per_modifier);
     }
-    if (!keys->capture || !keys->quit || (keys->locks & (CTRL | ALT | SHIFT | LOGO))) return 0;
+    if (!keys->first || !keys->second || (keys->locks & (CTRL | ALT | SHIFT | LOGO))) return 0;
     // Checked passive grabs report conflicts synchronously. A failed
     // registration closes this connection and releases even partial grabs.
     for (unsigned mask = keys->locks; ; mask = (mask - 1) & keys->locks) {
         for (int i = 0; i < 2; i++) {
-            unsigned modifiers = i ? (CTRL | SHIFT) : keys->binding.mods;
-            unsigned code = i ? keys->quit : keys->capture;
+            unsigned modifiers = i ? keys->secondary.mods : keys->primary.mods;
+            unsigned code = i ? keys->second : keys->first;
             xcb_void_cookie_t cookie = xcb_grab_key_checked(bus, 0, keys->root,
                 modifiers | mask, code, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
             g_autofree xcb_generic_error_t *error = xcb_request_check(bus, cookie);
@@ -198,7 +241,7 @@ static gboolean input(int fd, GIOCondition condition, gpointer data) {
     (void)fd;
     Keys *k = data;
     if (condition & (G_IO_ERR | G_IO_HUP)) shortcut(-1);
-    while (!stopped) {
+    while (!stopped && !failed) {
         g_autofree xcb_generic_event_t *event = xcb_poll_for_event(k->bus);
         if (!event) break;
         if (event->response_type == XCB_MAPPING_NOTIFY) {
@@ -213,12 +256,12 @@ static gboolean input(int fd, GIOCondition condition, gpointer data) {
                 k->released[code] = e->time;
             } else if (!k->held[code] && e->time != k->released[code]) {
                 k->held[code] = 1;
-                if (code == k->quit && mods == (CTRL | SHIFT)) shortcut(0);
-                else if (code == k->capture && mods == k->binding.mods) shortcut(1);
+                if (code == k->second && mods == k->secondary.mods) shortcut(0);
+                else if (code == k->first && mods == k->primary.mods) shortcut(1);
             }
         }
     }
-    if (xcb_connection_has_error(k->bus)) shortcut(-1);
+    if (!stopped && !failed && xcb_connection_has_error(k->bus)) shortcut(-1);
     return G_SOURCE_CONTINUE;
 }
 
@@ -237,9 +280,33 @@ static guint register_x11(Keys *keys) {
     if (!grab(keys)) return 0;
     int fd = xcb_get_file_descriptor(keys->bus);
     input(fd, 0, keys); // Events already read in the checked request loop.
+    if (stopped || failed) return 0;
     return g_unix_fd_add(fd, G_IO_IN | G_IO_ERR | G_IO_HUP, input, keys);
 }
 
+#ifdef KZ_RECORDER
+int record_keys(const char *pause_key, const char *stop_key, void (*notify)(int)) {
+    if (!notify || control || portal_active || recording.bus ||
+        !pause_key || !stop_key || !parse(pause_key, &recording.primary) ||
+        !parse(stop_key, &recording.secondary) || hotkey_same(pause_key, stop_key) ||
+        hotkey_same(pause_key, prefs.hotkey) || hotkey_same(stop_key, prefs.hotkey))
+        return -1;
+    stopped = failed = 0;
+    portal_active = wayland();
+    if (portal_active) {
+        if (portal_record_keys(recording.primary.trigger, recording.secondary.trigger, shortcut))
+            goto denied;
+    } else {
+        watch = register_x11(&recording);
+        if (!watch) goto denied;
+    }
+    control = notify;
+    return 0;
+denied:
+    record_keys_end();
+    return -1;
+}
+#else
 static void menu_action(GtkMenuItem *item, gpointer data) {
     (void)item;
     if (data) run(data);
@@ -285,8 +352,8 @@ static GObject *tray_open(void) {
 }
 
 int listener(void) {
-    Keys keys = {0};
-    if (!parse(prefs.hotkey, &keys.binding)) {
+    Keys keys = {.secondary = {.mods = CTRL | SHIFT, .key = XK_F9}};
+    if (!parse(prefs.hotkey, &keys.primary)) {
         report(T("Invalid capture shortcut.", "Недопустимое сочетание клавиш."));
         return 1;
     }
@@ -305,7 +372,7 @@ int listener(void) {
     guint intr = g_unix_signal_add(SIGINT, stop, NULL);
     int portal = wayland();
     guint xid = portal ? 0 : register_x11(&keys);
-    int ok = portal ? !portal_hotkeys(keys.binding.trigger, shortcut) : xid != 0;
+    int ok = portal ? !portal_hotkeys(keys.primary.trigger, shortcut) : xid != 0;
     GObject *icon = NULL;
     if (!stopped && prefs.tray) icon = tray_open();
     if (!stopped && !ok && !icon) {
@@ -343,3 +410,4 @@ int listener(void) {
     close(fd);
     return failed;
 }
+#endif

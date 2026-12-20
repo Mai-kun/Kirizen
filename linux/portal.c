@@ -31,12 +31,10 @@ typedef struct {
     gboolean lost;
     guint64 serial;
     const char *interface;
-#ifdef KZ_LISTENER
-    const char *preferred;
+    const char *preferred, *secondary;
     void (*notify)(int);
     guint key_watch;
     gulong closed;
-#endif
 } Portal;
 
 static Portal stream;
@@ -48,9 +46,7 @@ static void lost_signal(GDBusConnection *connection, const char *sender,
     (void)signal; (void)values;
     Portal *p = data;
     p->lost = TRUE;
-#ifdef KZ_LISTENER
     if (p->notify) p->notify(-1);
-#endif
 }
 
 static void close_handle(Portal *p, const char *path, const char *interface) {
@@ -192,7 +188,18 @@ static gboolean expire(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-#ifdef KZ_LISTENER
+#ifdef KZ_RECORDER
+#define PRIMARY_ID "pause"
+#define SECONDARY_ID "stop"
+#define PRIMARY_LABEL T("Pause or resume recording", "Пауза или продолжение записи")
+#define SECONDARY_LABEL T("Stop recording", "Остановить запись")
+#else
+#define PRIMARY_ID "capture"
+#define SECONDARY_ID "quit"
+#define PRIMARY_LABEL T("Capture", "Снимок")
+#define SECONDARY_LABEL T("Quit Kirizen listener", "Остановить Kirizen")
+#endif
+
 static void add_key(GVariantBuilder *keys, const char *id, const char *label, const char *trigger) {
     GVariantBuilder attrs;
     g_variant_builder_init(&attrs, G_VARIANT_TYPE_VARDICT);
@@ -200,10 +207,9 @@ static void add_key(GVariantBuilder *keys, const char *id, const char *label, co
     g_variant_builder_add(&attrs, "{sv}", "preferred_trigger", g_variant_new_string(trigger));
     g_variant_builder_add(keys, "(sa{sv})", id, &attrs);
 }
-#endif
 
-// Screenshot and screencast grants run on a private context. Only listener
-// grants dispatch the default context to handle quit while awaiting consent.
+// Screenshot and screencast grants run on a private context. Key grants
+// dispatch the default context so controls stay available during consent.
 static int request(Portal *p, const char *method, GVariantBuilder *options,
                    GVariant **results) {
     g_autofree char *path = handle(p, "request", options);
@@ -213,15 +219,13 @@ static int request(Portal *p, const char *method, GVariantBuilder *options,
     else if (!strcmp(method, "CreateSession")) args = g_variant_new("(a{sv})", options);
     else if (!strcmp(method, "SelectSources") || !strcmp(method, "ListShortcuts"))
         args = g_variant_new("(oa{sv})", p->session, options);
-#ifdef KZ_LISTENER
     else if (!strcmp(method, "BindShortcuts")) {
         GVariantBuilder keys;
         g_variant_builder_init(&keys, G_VARIANT_TYPE("a(sa{sv})"));
-        add_key(&keys, "capture", T("Capture", "Снимок"), p->preferred);
-        add_key(&keys, "quit", T("Quit Kirizen listener", "Остановить Kirizen"), "CTRL+SHIFT+F9");
+        add_key(&keys, PRIMARY_ID, PRIMARY_LABEL, p->preferred);
+        add_key(&keys, SECONDARY_ID, SECONDARY_LABEL, p->secondary);
         args = g_variant_new("(oa(sa{sv})sa{sv})", p->session, &keys, "", options);
     }
-#endif
     else args = g_variant_new("(osa{sv})", p->session, "", options);
 
     g_autoptr(GVariant) result = NULL;
@@ -297,7 +301,7 @@ static int decode(int fd, Frame *out) {
             dst[3] = 255;
         }
     }
-    *out = (Frame){.w = (int)w, .h = (int)h, .data = data};
+    *out = (Frame){.w = (int)w, .h = (int)h, .data = data, .bytes = (size_t)w*h*4};
     return 0;
 }
 
@@ -407,34 +411,59 @@ int portal_stream(int cursor, uint32_t *node) {
     return -1;
 }
 
-#ifdef KZ_LISTENER
 // Match both the pinned desktop owner and session path. Preferred keys
 // are hints; only the portal can authorize and assign actual triggers.
 static Portal shortcuts;
 
+#ifdef KZ_RECORDER
+// Borrowed by GTK only until ShortcutsChanged or session teardown. The
+// strings are presentation labels, never parsed as local accelerators.
+static char *assigned[2];
+const char *portal_key_label(int pause) {
+    return assigned[pause != 0];
+}
+#else
 void portal_hotkeys_cancel(void) {
     // Let normal cleanup issue Session.Close for a live established session.
     if (!shortcuts.notify) shortcuts.lost = TRUE;
 }
+#endif
 
 static gboolean bindings(GVariant *keys) {
     if (!keys) return FALSE;
-    gboolean capture = FALSE;
+    unsigned granted = 0;
     GVariantIter iter;
     g_variant_iter_init(&iter, keys);
     const char *id;
     GVariant *attrs;
     while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &attrs)) {
         const char *label = NULL;
-        if (!strcmp(id, "capture") || !strcmp(id, "quit")) {
-            if (!strcmp(id, "capture")) capture = TRUE;
-            if (g_variant_lookup(attrs, "trigger_description", "&s", &label))
-                g_print("%s = %s\n", !strcmp(id, "capture") ? T("Capture", "Снимок") :
-                        T("Quit", "Выход"), label);
+        int first = !strcmp(id, PRIMARY_ID);
+        if (first || !strcmp(id, SECONDARY_ID)) {
+#ifdef KZ_LISTENER
+            // Preserve capture-only grants even when descriptions are absent.
+            granted |= 1u << first;
+#endif
+            if (g_variant_lookup(attrs, "trigger_description", "&s", &label) &&
+                *label && strlen(label) <= 256) {
+#ifdef KZ_RECORDER
+                granted |= 1u << first;
+                g_free(assigned[first]);
+                assigned[first] = g_strdup(label);
+#else
+                g_print("%s = %s\n", first ? PRIMARY_LABEL : SECONDARY_LABEL, label);
+#endif
+            }
         }
         g_variant_unref(attrs);
     }
-    return capture;
+#ifdef KZ_RECORDER
+    // A portal can leave individual shortcuts unbound. Never signal that
+    // both recording actions work if only one usable grant was returned.
+    return granted == 3 && strcmp(assigned[0], assigned[1]);
+#else
+    return (granted & 2) != 0;
+#endif
 }
 
 static void shortcut_event(GDBusConnection *bus, const char *sender, const char *path,
@@ -450,8 +479,8 @@ static void shortcut_event(GDBusConnection *bus, const char *sender, const char 
         g_variant_get_child(params, 0, "&o", &session);
         if (strcmp(session, p->session)) return;
         g_variant_get_child(params, 1, "&s", &id);
-        if (!strcmp(id, "capture")) p->notify(1);
-        if (!strcmp(id, "quit")) p->notify(0);
+        if (!strcmp(id, PRIMARY_ID)) p->notify(1);
+        else if (!strcmp(id, SECONDARY_ID)) p->notify(0);
     } else if (!strcmp(name, "ShortcutsChanged") &&
                g_variant_is_of_type(params, G_VARIANT_TYPE("(oa(sa{sv}))"))) {
         g_variant_get_child(params, 0, "&o", &session);
@@ -474,9 +503,18 @@ void portal_hotkeys_end(void) {
     if (p->key_watch) g_dbus_connection_signal_unsubscribe(p->bus, p->key_watch);
     if (p->closed) g_signal_handler_disconnect(p->bus, p->closed);
     release(p);
+#ifdef KZ_RECORDER
+    g_clear_pointer(&assigned[0], g_free);
+    g_clear_pointer(&assigned[1], g_free);
+#endif
 }
 
+#ifdef KZ_RECORDER
+int portal_record_keys(const char *trigger, const char *secondary, void (*notify)(int)) {
+#else
 int portal_hotkeys(const char *trigger, void (*notify)(int)) {
+    const char *secondary = "CTRL+SHIFT+F9";
+#endif
     Portal *p = &shortcuts;
     g_autoptr(GVariant) listed = NULL, bound = NULL, keys = NULL;
     GVariantBuilder options;
@@ -484,6 +522,7 @@ int portal_hotkeys(const char *trigger, void (*notify)(int)) {
     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
     if (request(p, "ListShortcuts", &options, &listed)) goto failed;
     p->preferred = trigger;
+    p->secondary = secondary;
     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
     if (request(p, "BindShortcuts", &options, &bound)) goto failed;
     keys = g_variant_lookup_value(bound, "shortcuts", G_VARIANT_TYPE("a(sa{sv})"));
@@ -497,4 +536,3 @@ failed:
     portal_hotkeys_end();
     return -1;
 }
-#endif

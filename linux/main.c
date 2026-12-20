@@ -2,11 +2,21 @@
 #include "kz.h"
 #include <gtk/gtk.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
+// AppRun keeps its mount live until all launched Kirizen processes have
+// closed this inherited writer. Only propagate it to known sibling programs.
+static int lease;
+static void inherit_lease(void) {
+    struct stat s;
+    if(!g_strcmp0(g_getenv("KIRIZEN_APPIMAGE_LEASE"),"1") &&
+       !fstat(4,&s) && S_ISFIFO(s.st_mode) && (fcntl(4,F_GETFL)&O_ACCMODE)==O_WRONLY &&
+       fcntl(4,F_SETFD,FD_CLOEXEC)==0) lease=1;
+}
 static int diagnostics(void) {
     g_print("session=%s x11_root=%d Screenshot=%d ScreenCast=%d GlobalShortcuts=%d\n",
             wayland()?"wayland":(getenv("DISPLAY")?"x11":"headless"),x11_available(),
@@ -16,9 +26,12 @@ static int diagnostics(void) {
     int n=audio_list(devices,64),inputs=0,monitors=0;
     for(int i=0;i<n;i++) {if(devices[i].monitor) monitors++;else inputs++;}
     const char *mp4=video_encoder(0),*gif=video_encoder(1);
+    RecPrefs profile;
+    g_print("aac=%d recorder_preferences=%s\n",audio_encoder(),rec_load(&profile)?"invalid":"valid");
     g_print("h264=%s gif=%s pulse=%d monitors=%d inputs=%d pipewire=requires-grant\n",
              mp4?mp4:"-",gif?gif:"-",n>=0,monitors,inputs);
 #else
+    g_print("ocr=%s required=/usr/bin/tesseract models=eng,rus\n",ocr_status());
     g_print("ocr_eng=%d ocr_rus=%d clipboard_display=%d preferences=%s\n",
             ocr_available("eng"),ocr_available("rus"),gtk_init_check(NULL,NULL),
             load_settings()?"invalid":"valid");
@@ -41,10 +54,15 @@ static int resident;
 int launch(const char *action) {
     g_autofree char *exe=sibling("kirizen");
     if(!exe) return -1;
-    int dst=3,pass=resident && memory>=0 && !strcmp(action,"--capture");
+    int pass=resident && memory>=0 && !strcmp(action,"--capture");
     const char *args[]={exe,pass?"--session-capture":action,NULL};
-    return g_spawn_async_with_pipes_and_fds(NULL,args,NULL,G_SPAWN_DEFAULT,NULL,NULL,
-        -1,-1,-1,&memory,&dst,pass,NULL,NULL,NULL,NULL,NULL)?0:-1;
+    int writer=lease?fcntl(4,F_DUPFD_CLOEXEC,5):-1;
+    if(lease&&writer<0) return -1;
+    int source[]={memory,writer},dest[]={3,4};
+    int ok=g_spawn_async_with_pipes_and_fds(NULL,args,NULL,G_SPAWN_DEFAULT,NULL,NULL,
+        -1,-1,-1,source+!pass,dest+!pass,pass+lease,NULL,NULL,NULL,NULL,NULL);
+    if(writer>=0) close(writer);
+    return ok?0:-1;
 }
 
 static int choose_action(void) {
@@ -106,7 +124,7 @@ static int scrolling(Doc *doc,const Frame *original,Box box) {
         int top=ok?covering(&f,box):-1;
         ok=top>=0 && original->ids[target]==f.ids[top] &&
            !memcmp(&original->windows[target],&f.windows[top],sizeof(Box));
-        int rc=ok?doc_append(doc,f.data,f.w,f.h,box):-1;
+        int rc=ok?doc_append(doc,f.data,f.bytes,f.w,f.h,box):-1;
         free(f.data);
         if(rc<0) return confirm(T("Cannot verify the join. Keep only the previous views?",
                                    "Стык не подтверждён. Оставить только предыдущие кадры?"));
@@ -150,7 +168,7 @@ static int capture(void) {
         prev=(Previous){f.topology,f.w,f.h,box};
         if(pwrite(memory,&prev,sizeof prev,0)!=sizeof prev)g_printerr("Region recall unavailable\n");
     }
-    Doc *doc=doc_crop(f.data,f.w,f.h,box,points,count);
+    Doc *doc=doc_crop(f.data,f.bytes,f.w,f.h,box,points,count);
     free(f.data);f.data=NULL;
     if(!doc){fail(T("Invalid or oversized crop","Недопустимый или слишком большой фрагмент"));result=1;goto end;}
     int scroll=action==SCROLL;
@@ -173,13 +191,14 @@ end:
 
 int main(int argc,char **argv) {
     const char *arg=argc>1?argv[1]:"--capture";
+    inherit_lease();
     g_set_prgname("kirizen");
     if(!strcmp(arg,"--diagnose"))return diagnostics();
 #ifndef KZ_RECORDER
     if(!strcmp(arg,"--quit"))return listener_quit()!=0;
     if(!strcmp(arg,"--record")) {
         g_autofree char *file=sibling("kirizen-recorder");
-        if(file) execl(file,file,(char*)NULL);
+        if(file && (!lease || fcntl(4,F_SETFD,0)==0)) execl(file,file,(char*)NULL);
         g_printerr("kirizen-recorder unavailable\n");
         return 1;
     }

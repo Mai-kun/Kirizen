@@ -10,4 +10,4 @@ env -i HOME="$profile" PATH=/usr/bin:/bin LANG=C.UTF-8 GDK_BACKEND=x11 \
   GSETTINGS_BACKEND=memory XDG_SESSION_TYPE=x11 NO_AT_BRIDGE=1 \
   PULSE_SERVER="unix:$profile/no-audio" KZ_XVFB=1 \
   dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp -noreset' \
-  python3 -u linux/smoke.py "$1"
+  python3 -u linux/smoke.py "$@"

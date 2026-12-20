@@ -148,6 +148,20 @@ int load_settings(void) {
     return writable ? 0 : -1;
 }
 
+static int save_ini(const char *file, GKeyFile *k, char **expected) {
+    g_autofree char *data = g_key_file_to_data(k, NULL, NULL);
+    int dir = directory("kirizen", 1);
+    if (dir < 0) return -1;
+    g_autofree char *old = NULL;
+    int ok = data && !read_local(dir, file, &old) && !g_strcmp0(old, *expected)
+        && !store(dir, file, data, old != NULL);
+    close(dir);
+    if (!ok) return -1;
+    g_free(*expected);
+    *expected = g_steal_pointer(&data);
+    return 0;
+}
+
 int save_settings(const Settings *s) {
     if (!writable || !valid(s)) return -1;
     g_autoptr(GKeyFile) k = g_key_file_new();
@@ -158,19 +172,119 @@ int save_settings(const Settings *s) {
     STRING_KEYS(SET_STR)
 #undef SET_INT
 #undef SET_STR
-    g_autofree char *data = g_key_file_to_data(k, NULL, NULL);
-    int dir = directory("kirizen", 1);
-    if (dir < 0) return -1;
-    g_autofree char *old = NULL;
-    int ok = data && !read_local(dir, SETFILE, &old) && !g_strcmp0(old, snapshot)
-        && !store(dir, SETFILE, data, old != NULL);
-    close(dir);
-    if (!ok) return -1;
-    g_free(snapshot);
-    snapshot = g_steal_pointer(&data);
+    if (save_ini(SETFILE,k,&snapshot)) return -1;
     prefs = *s;
     return 0;
 }
+
+#ifdef KZ_RECORDER
+/* Only the setup UI reads or writes preferences. A remembered mic ID is
+ * a device hint. There is deliberately no field for recording consent. */
+#define RECFILE "recorder.ini"
+#define REC_GROUP "Recorder"
+static char *rec_snapshot;
+static int rec_writable;
+static const RecPrefs rec_defaults = {
+    .fps={30,10}, .seconds={300,10}, .kbps=8000, .countdown=3,
+    .gain={100,100}, .pause_key="<Control><Shift>F10", .stop_key="<Control><Shift>F11"
+};
+
+static int endpoint(const char *id, size_t cap) {
+    if (!memchr(id,0,cap) || id[0]=='@' || !g_utf8_validate(id,-1,NULL)) return 0;
+    for (const char *p=id; *p; p=g_utf8_next_char(p))
+        if (g_unichar_iscntrl(g_utf8_get_char(p))) return 0;
+    return 1;
+}
+
+int rec_valid(const RecPrefs *p) {
+    if (!p || (unsigned)p->gif > 1 || p->kbps < 500 || p->kbps > 50000 ||
+        (unsigned)p->countdown > 30 || (p->fps[0]!=30 && p->fps[0]!=60) ||
+        (p->fps[1]!=5 && p->fps[1]!=10 && p->fps[1]!=15)) return 0;
+    for (int i=0; i<2; ++i) {
+        int h=p->height[i];
+        if (h!=0 && h!=360 && h!=480 && h!=720 &&
+            (i || (h!=1080 && h!=1440 && h!=2160))) return 0;
+        if ((unsigned)p->cursor[i] > 1 || (unsigned)p->gain[i] > 200 ||
+            p->seconds[i] < 1 || p->seconds[i] > (i ? 30 : 7200)) return 0;
+    }
+    return endpoint(p->playback,sizeof p->playback) && endpoint(p->mic,sizeof p->mic) &&
+        (!*p->mic || strcmp(p->mic,p->playback)) &&
+        memchr(p->pause_key,0,sizeof p->pause_key) && memchr(p->stop_key,0,sizeof p->stop_key) &&
+        hotkey_valid(p->pause_key) && hotkey_valid(p->stop_key) &&
+        !hotkey_same(p->pause_key,p->stop_key);
+}
+
+/* A complete key set prevents truncated files from silently changing the
+ * selected devices or recording format. Every required key is read once,
+ * so a missing, repeated or unknown key fails either lookup or count. */
+static int rec_fields(GKeyFile *k, RecPrefs *p, int saving) {
+    int version=1;
+    const struct { const char *name; int *value; } numbers[] = {
+        {"version",&version}, {"gif",&p->gif}, {"kbps",&p->kbps},
+        {"countdown",&p->countdown}, {"mp4_fps",&p->fps[0]}, {"gif_fps",&p->fps[1]},
+        {"mp4_seconds",&p->seconds[0]}, {"gif_seconds",&p->seconds[1]},
+        {"mp4_height",&p->height[0]}, {"gif_height",&p->height[1]},
+        {"mp4_cursor",&p->cursor[0]}, {"gif_cursor",&p->cursor[1]},
+        {"playback_gain",&p->gain[0]}, {"mic_gain",&p->gain[1]}
+    };
+    const struct { const char *name; char *value; size_t cap; } strings[] = {
+        {"playback",p->playback,sizeof p->playback}, {"mic",p->mic,sizeof p->mic},
+        {"pause_key",p->pause_key,sizeof p->pause_key}, {"stop_key",p->stop_key,sizeof p->stop_key}
+    };
+    if (!saving) {
+        gsize n=0;
+        g_auto(GStrv) groups=g_key_file_get_groups(k,&n);
+        if (!groups || n!=1) return -1;
+        g_auto(GStrv) keys=g_key_file_get_keys(k,REC_GROUP,&n,NULL);
+        if (!keys || n!=G_N_ELEMENTS(numbers)+G_N_ELEMENTS(strings)) return -1;
+    }
+    for (size_t i=0; i<G_N_ELEMENTS(numbers); ++i) {
+        const char *name=numbers[i].name;
+        if (saving) g_key_file_set_integer(k,REC_GROUP,name,*numbers[i].value);
+        else {
+            g_autofree char *raw=g_key_file_get_value(k,REC_GROUP,name,NULL);
+            gint64 v;
+            if (!raw || !g_ascii_string_to_signed(raw,10,G_MININT,G_MAXINT,&v,NULL)) return -1;
+            *numbers[i].value=(int)v;
+        }
+    }
+    if (version!=1) return -1;
+    for (size_t i=0; i<G_N_ELEMENTS(strings); ++i) {
+        const char *name=strings[i].name;
+        if (saving) g_key_file_set_string(k,REC_GROUP,name,strings[i].value);
+        else {
+            g_autoptr(GError) err=NULL;
+            g_autofree char *v=g_key_file_get_string(k,REC_GROUP,name,&err);
+            size_t cap=strings[i].cap;
+            if (err || !v || g_strlcpy(strings[i].value,v,cap)>=cap) return -1;
+        }
+    }
+    return 0;
+}
+
+int rec_load(RecPrefs *p) {
+    RecPrefs next=rec_defaults;
+    int dir=directory("kirizen",0);
+    g_clear_pointer(&rec_snapshot,g_free);
+    rec_writable=!read_local(dir,RECFILE,&rec_snapshot);
+    if (dir>=0) close(dir);
+    if (rec_writable && rec_snapshot) {
+        g_autoptr(GKeyFile) k=g_key_file_new();
+        rec_writable=g_key_file_load_from_data(k,rec_snapshot,-1,G_KEY_FILE_KEEP_TRANSLATIONS,NULL)
+            && !rec_fields(k,&next,0) && rec_valid(&next);
+    }
+    *p=rec_writable ? next : rec_defaults;
+    return rec_writable ? 0 : -1;
+}
+
+int rec_save(const RecPrefs *p) {
+    if (!rec_writable || !rec_valid(p)) return -1;
+    RecPrefs next=*p;
+    g_autoptr(GKeyFile) k=g_key_file_new();
+    if (rec_fields(k,&next,1)) return -1;
+    return save_ini(RECFILE,k,&rec_snapshot);
+}
+#endif
 
 #ifndef KZ_RECORDER
 /* Keep startup separate from preferences and refuse ambiguous desktop-entry
