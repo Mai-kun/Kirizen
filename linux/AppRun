@@ -1,7 +1,24 @@
 #!/bin/sh
 set -eu
-if [ -z "${APPDIR:-}" ]; then
-    APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-    export APPDIR
-fi
-exec "$APPDIR/usr/bin/kirizen" "$@"
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export APPDIR
+bin=$APPDIR/usr/bin
+case "${1:-}" in
+    --check-runtime) exec "$bin/check-runtime.sh" ;;
+    --settings|--history|--listen)
+        # These entry points can launch tools which outlive the parent.
+        # The runtime removes the mount/extraction when AppRun exits.
+        # Keep the command substitution pipe open via fd 4 in each
+        # Kirizen descendant. The shell reads EOF when the last one exits.
+        # Redirect real stdout back to the caller. Only the initial status
+        # enters the pipe. No path, token, process scan or periodic timer.
+        export KIRIZEN_APPIMAGE_LEASE=1
+        exec 5>&1
+        status=$(
+            rc=0
+            "$bin/kirizen" "$@" 4>&1 1>&5 5>&- || rc=$?
+            printf '%d\n' "$rc"
+        )
+        exit "$status" ;;
+    *) exec "$bin/kirizen" "$@" ;;
+esac

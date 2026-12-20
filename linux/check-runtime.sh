@@ -1,0 +1,37 @@
+#!/bin/sh
+# For a trusted local Kirizen distribution only. Check both targets even
+# when one cannot start. No application, library installer or probe daemon.
+set -eu
+case "$0" in
+    */*) here=${0%/*} ;;
+    *) here=. ;;
+esac
+cd -P -- "$here"
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+    ru*) missing="Файл отсутствует или недоступен для запуска"
+         advice="Проверьте системные библиотеки в DEPENDENCIES.md. Для снимков экрана видеокодеки не нужны." ;;
+    *)   missing="Missing or not executable"
+         advice="Check host libraries in DEPENDENCIES.md. Screenshots do not require recording codecs." ;;
+esac
+loader=/lib64/ld-linux-x86-64.so.2
+if [ ! -x "$loader" ]; then
+    printf '%s: %s\n%s\n' "$missing" "$loader" "$advice" >&2
+    exit 1
+fi
+failed=0
+for target in kirizen kirizen-recorder; do
+    if [ ! -f "./$target" ] || [ ! -x "./$target" ] || [ -L "./$target" ]; then
+        printf '%s: %s\n' "$missing" "$target" >&2
+        failed=1
+    elif "$loader" --list "./$target" >/dev/null; then
+        printf '%s ELF OK\n' "$target"
+    else
+        # Preserve the loader's actual SONAME or version error on stderr.
+        printf '%s ELF ERROR\n' "$target" >&2
+        failed=1
+    fi
+done
+if [ "$failed" -ne 0 ]; then
+    printf '%s\n' "$advice" >&2
+    exit 1
+fi

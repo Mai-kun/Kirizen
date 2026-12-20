@@ -2,6 +2,12 @@
 
 Use an ordinary user in a trusted, local, UTF-8 desktop session. GTK 3 and media libraries are **host requirements in both formats**. This AppImage packages Kirizen and its entry point, with no attempt to freeze a desktop stack. Never install arbitrary libraries next to a downloaded executable. No system libraries, external OCR models or encoder programs are distributed in the tarball.
 
+## Diagnose startup
+
+1. Verify the archive against the previously retained private manifest. Use an ordinary account and a trusted directory. Extraction must preserve executable permissions.
+2. From the extracted native package run `./check-runtime.sh`. With the AppImage use `./kirizen-0.1.2-experimental-linux-x86_64.AppImage --appimage-extract-and-run --check-runtime`. The shell helper calls the host x86-64 glibc loader on the two fixed local executables. It reports a missing file, library name or incompatible version even when GTK cannot start. Resolve the reported dependencies through your distribution. The recorder can fail this check independently of screenshots.
+3. Use `./kirizen --diagnose` for session capabilities. From the native folder also run `./kirizen-recorder --diagnose` to check encoders and audio availability. A resolved library does not establish that its drivers, models, desktop grants or codecs work. The previous WSL2 Ubuntu 24.04 build referenced GLIBC_2.39. Consult the current ELF inventory for this build. No supported minimum distribution is established.
+
 | Scope | Requirements and choices |
 | --- | --- |
 | Both programs | 64-bit little-endian glibc Linux, GTK 3, GDK, Cairo, Pango, GdkPixbuf with PNG, GLib/GIO including Unix FD passing, XCB core. Build uses GTK 3.24, GLib 2.80, X.Org protocol headers and Rust 1.100.1. Use the inspected ABI inventory in the engineering report before choosing a host. No tested minimum distribution. |
@@ -9,7 +15,11 @@ Use an ordinary user in a trusted, local, UTF-8 desktop session. GTK 3 and media
 | Files | procfs, an existing local directory and same-filesystem hard links. Use a private, trusted directory with no symlink ancestors. Staging and publication can fail on network, FAT or unusual virtual filesystems. Incomplete recordings may survive failure. |
 | Optional integrations | [GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) portal for Wayland listener, Ayatana AppIndicator 3 and status notifier watcher for tray, XDG autostart only after confirmation from a stable native installation. Offline OCR requires /usr/bin/tesseract with eng or rus data. No model download. |
 | Recorder | Host FFmpeg 6 ABI including libavcodec 60, libavformat 60, libavutil 58 and libswscale 7, libpulse 0 and libpipewire-0.3. MP4 requests the software libx264 encoder and native AAC when audio is enabled. GIF needs the GIF encoder. Audio needs a local Pulse-compatible server with the selected source. Wayland requires the [ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) portal and PipeWire with mappable RGB buffers. |
-| AppImage | Embedded [type 2 runtime](https://github.com/AppImage/type2-runtime) from the development environment. The FUSE mount path and desktop launcher require separate qualification. Extraction mode uses temporary storage. Keep the parent process alive while using launched tools or prefer the native archive for resident sessions. |
+| AppImage | Embedded [type 2 runtime](https://github.com/AppImage/type2-runtime) from the development environment. The FUSE mount path and desktop launcher require separate qualification. Extraction mode uses temporary storage. Use the native package at a stable private path for login integration. |
+
+### Launched tools
+
+AppRun keeps the temporary tree available for Settings, History and listener descendants by waiting for an anonymous pipe to close. Each launched Kirizen tool inherits the write end. Normal exits close it automatically. These three AppImage launch routes can retain the runtime and up to two blocked shell processes in addition to the application. Closing Settings after launching the listener can leave the initiating shell waiting until you quit the listener and close its children. Direct capture and recording launch without this extra shell wait. Killing AppRun, forcing unmount or deleting the extracted directory can still interrupt launched tools. Native users should close all Kirizen processes and disable any opt-in login entry before moving the folder.
 
 ## License review
 
