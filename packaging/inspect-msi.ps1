@@ -43,6 +43,20 @@ function Read-MsiRows([string]$Table, [string[]]$Columns) {
     }
 }
 
+function Get-PayloadDigest([string]$File) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($File)
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 function Assert-X64([string]$File) {
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($File))
     try {
@@ -162,8 +176,8 @@ try {
             [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($hash)
         }
         if ($name.EndsWith('.exe')) { Assert-X64 $member }
-        $digest = (Get-FileHash -LiteralPath $member -Algorithm SHA256).Hash
-        Assert-Msi ($digest -ceq (Get-FileHash -LiteralPath $original.FullName -Algorithm SHA256).Hash) "$name bytes"
+        $digest = Get-PayloadDigest $member
+        Assert-Msi ($digest -ceq (Get-PayloadDigest $original.FullName)) "$name bytes"
         "$name SHA256 $digest"
     }
     "Verified Kirizen $Version $($properties.ProductCode), x64, seven payload files and four shortcut definitions."

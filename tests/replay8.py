@@ -84,4 +84,12 @@ if __name__=='__main__':
     for name in ('direct','resident','timing'):
         activation(opt.folder/f'vs7-{name}.jsonl')
     dispatch(opt.folder/'dispatch.jsonl')
-    idle(opt.folder/'idle.jsonl')
+    path=opt.folder/'idle.jsonl'
+    if (opt.folder/'steady.jsonl').is_file():
+        path=opt.folder/'steady.jsonl'
+    observations=rows(path)
+    if observations and observations[-1].get('kind')=='end':
+        idle(path)
+    else:
+        print(json.dumps(dict(source=path.name, status='incomplete', observations=len(observations))))
+        raise SystemExit('stable idle not qualified')
