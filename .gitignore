@@ -15,6 +15,9 @@
 
 # Keep sensitive captures, traces and dumps out of version control
 /local-artifacts/
+recorder.ini
+recorder.lock
+recorder.tmp-*
 *.etl
 *.dmp
 *.hdmp
