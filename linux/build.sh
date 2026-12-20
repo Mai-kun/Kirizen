@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run from the repository root. Link a private Rust static library into the two
+# native programs, leaving multimedia entirely out of the screenshot binary.
+set -euo pipefail
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+out=${CARGO_TARGET_DIR:-target}/release
+mkdir -p "$out"
+if [[ ${1:-} == gate ]]; then
+    cargo fmt --all -- --check
+    cargo clippy --locked --release --lib -- -D warnings
+    cargo test --locked --release --lib
+fi
+cargo rustc --release --locked --lib --crate-type staticlib
+common=(linux/{main,common,settings,x11,portal,select}.c)
+flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now -fPIE -pie)
+base=(gtk+-3.0 gio-unix-2.0 xcb)
+media=(libpipewire-0.3 libpulse libavformat libavcodec libavutil libswscale)
+for mode in KZ_LISTENER KZ_RECORDER; do
+    if [[ $mode == KZ_LISTENER ]]; then
+        files=(linux/{actions,editor,history,listener,ocr}.c)
+        name=kirizen
+        deps=("${base[@]}")
+    else
+        files=(linux/{audio,engine,encode,pipe,record_ui}.c)
+        name=kirizen-recorder
+        deps=("${base[@]}" "${media[@]}")
+    fi
+    echo "Linking $name"
+    cc "${flags[@]}" -D"$mode" "${common[@]}" "${files[@]}" "$out/libkirizen.a" \
+       $(pkg-config --cflags --libs "${deps[@]}") -lpthread -lm -ldl -o "$out/$name"
+done
+if [[ ${1:-} == gate ]]; then
+    cc "${flags[@]}" -DKZ_AUDIO_TEST linux/audio.c $(pkg-config --cflags --libs libpulse) -o "$out/mixer-test"
+    "$out/mixer-test"
+    cc "${flags[@]}" linux/media_test.c linux/encode.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -lm -o "$out/media-test"
+    "$out/media-test"
+    cc "${flags[@]}" -DKZ_RECORDER linux/{worker_test,settings,common,portal,x11,engine,encode,pipe,audio}.c \
+       "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}" "${media[@]}") -lpthread -lm -ldl -o "$out/worker-test"
+fi

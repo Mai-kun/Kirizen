@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kirizen (experimental)
+Name[ru]=Kirizen (экспериментальная версия)
+Comment=Capture and edit screenshots locally
+Comment[ru]=Создавайте и редактируйте снимки экрана локально
+Exec=kirizen
+Icon=kirizen
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=Screenshot;Capture;Annotation;
+Keywords[ru]=Снимок;Захват;Аннотация;
