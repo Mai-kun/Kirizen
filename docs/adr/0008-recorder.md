@@ -25,3 +25,7 @@ Check 64 MiB free and nominal 32 GiB MP4 or 512 MiB GIF limits at intervals and 
 The added Rust dependencies and licenses are listed in the review evidence. Preserve required notices. Windows media components stay on the user's system. Kirizen's MIT license does not resolve AVC/AAC patent, territorial or commercial distribution obligations. Review the applicable [Microsoft notices](https://www.microsoft.com/licensing/terms/en-US/product/Notices/OVSES) and distribution rights before release. Defer vendor bundling, HEVC and AV1.
 
 Keep the clock, backpressure, selection limits and consent rules portable. A future Linux path needs authorized Wayland portal/PipeWire streams or an appropriate X11 visibility model, explicit audio routing, format negotiation and fresh codec, muxer and licensing review. Global positions, cursor metadata, control exclusion and hardware encoding cannot be assumed.
+
+## Phase 8 amendment · Proposed
+
+Retain the per-process Media Foundation and WASAPI boundary. Add an end-of-session signal veto before rename, post-gain source indicators and a bounded first-frame wait for separate pointer metadata. See [the implementation contract](../ARCHITECTURE.md#windows-candidate-boundary). Qualification needs independent decoding of actual endpoint loopback. Generated PCM alone misses endpoint selection, conversion, packet flags and timestamp handling. Keep recordings with uncertain validity as sensitive incomplete stages. Revisit the signal rule for intentional silence, unreliable devices and measured drift.

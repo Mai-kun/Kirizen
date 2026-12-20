@@ -3,7 +3,7 @@
 use kirizen::locale::tr;
 use std::{
     fs::{File, OpenOptions},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::Storage::FileSystem::*;
@@ -20,7 +20,7 @@ pub struct Stage {
 impl Stage {
     pub fn new(path: &Path, gif: bool) -> Result<Self, String> {
         let pins = kirizen::export::recording_directory(path, gif).map_err(|_| failed())?;
-        if path.try_exists().map_err(|_| failed())? {
+        if !matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
             return Err(failed());
         }
         let ext = if gif { "gif" } else { "mp4" };
@@ -75,9 +75,21 @@ impl Stage {
         let f = OpenOptions::new()
             .access_mode(windows_sys::Win32::Foundation::GENERIC_WRITE | DELETE)
             .share_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL)
             .open(&self.temp)
             .map_err(|_| failed())?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        let forbidden = FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        // SAFETY: this exclusive handle stays live through the query and rename.
+        if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0
+            || info.nNumberOfLinks != 1
+            || info.dwFileAttributes & forbidden != 0
+        {
+            return Err(failed());
+        }
         let meta = f.metadata().map_err(|_| failed())?;
         if !meta.is_file() || meta.len() == 0 || meta.len() > self.limit {
             return Err(failed());
@@ -88,6 +100,23 @@ impl Stage {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reject_short_or_aliased_staging() {
+        let path = std::env::temp_dir().join(format!("kirizen-link-{}.gif", std::process::id()));
+        let mut stage = super::Stage::new(&path, true).unwrap();
+        drop(std::fs::File::create_new(stage.path()).unwrap());
+        assert!(stage.publish().is_err());
+        std::fs::write(stage.path(), b"one").unwrap();
+        stage.limit = 2;
+        assert!(stage.publish().is_err());
+        stage.limit = 1024;
+        let alias = stage.path().with_extension("alias");
+        std::fs::hard_link(stage.path(), &alias).unwrap();
+        assert!(stage.publish().is_err());
+        assert!(!path.exists());
+        std::fs::remove_file(alias).unwrap();
+        std::fs::remove_file(stage.path()).unwrap();
+    }
     #[test]
     fn destination_race() {
         let path = std::env::temp_dir().join(format!("kirizen-race-{}.gif", std::process::id()));

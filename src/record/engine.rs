@@ -26,6 +26,8 @@ pub struct Control {
     pub millis: AtomicU64,
     pub dropped: AtomicU64,
     pub queued: AtomicU64,
+    // Set only after post-gain PCM from each enabled endpoint reaches the mixer.
+    pub signal: AtomicU8,
 }
 pub struct Plan {
     pub desktop: Desktop,
@@ -124,6 +126,49 @@ pub struct Stats {
     pub duration_ms: u64,
     pub intervals: Vec<u32>,
     pub peak_queue: u64,
+    pub source_peaks: [u16; 2],
+    pub packets: [u64; 2],
+    pub mix_peak: u16,
+}
+
+// Below approximately -60 dBFS we cannot certify a usable recording.
+// Preserve the finalized staging file for the user rather than claiming success.
+const MIN_SIGNAL: u16 = 32;
+fn check_audio(
+    requested: [bool; 2],
+    peaks: [u16; 2],
+    packets: [u64; 2],
+    combined: u16,
+) -> Result<(), String> {
+    for (i, enabled) in requested.into_iter().enumerate() {
+        if enabled && (packets[i] == 0 || peaks[i] < MIN_SIGNAL) {
+            let label = if i == 0 {
+                tr(("System audio", "Системный звук"))
+            } else {
+                tr(("Microphone", "Микрофон"))
+            };
+            let detail = if packets[i] == 0 {
+                tr((
+                    "No packets received. Check the device.",
+                    "Нет аудиопакетов. Проверьте устройство.",
+                ))
+            } else {
+                tr((
+                    "No audible signal. Check the device and volume.",
+                    "Нет слышимого сигнала. Проверьте устройство и громкость.",
+                ))
+            };
+            return Err(format!("{label} · {detail}"));
+        }
+    }
+    if requested.contains(&true) && combined < MIN_SIGNAL {
+        return Err(tr((
+            "Silent mix. Check audio sources.",
+            "Тишина после микширования. Проверьте источники.",
+        ))
+        .into());
+    }
+    Ok(())
 }
 
 fn encode(
@@ -205,6 +250,25 @@ fn scaled(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
 fn tick(n: u64, fps: u32) -> i64 {
     (n * 10_000_000 / fps as u64) as i64
 }
+// Only retain verified blocks of our reference tone. 48 samples per
+// cycle at 48 kHz. Reject extraneous energy before crossing the queue.
+#[cfg(all(test, feature = "timing"))]
+pub(crate) fn validate_test_audio(pcm: &[i16]) -> Result<(), String> {
+    if pcm.iter().any(|s| s.unsigned_abs() > 600) || !pcm.len().is_multiple_of(2) {
+        return Err("invalid PCM".into());
+    }
+    // Reference samples satisfy this second-order recurrence at every
+    // phase, including partial cycles. Allow quantization and 5 ms fades.
+    let a = 2. * (std::f64::consts::TAU / 48.).cos();
+    for window in pcm.windows(5) {
+        // Stereo interleaving places consecutive same-channel samples two apart.
+        if (f64::from(window[4]) - a * f64::from(window[2]) + f64::from(window[0])).abs() > 10. {
+            return Err("Unexpected loopback signal".into());
+        }
+    }
+    Ok(())
+}
+
 fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats, String> {
     let start = Instant::now();
     let _apt = Apartment::start()?;
@@ -223,6 +287,21 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
     let mut topology = Instant::now();
     let mut previous = None;
     let mut mix = None;
+    #[cfg(all(test, feature = "timing"))]
+    let loop_test = pattern
+        && std::env::var("KIRIZEN_SAMPLE").is_ok_and(|s| s.split(',').nth(4) == Some("loopback"));
+    #[cfg(not(all(test, feature = "timing")))]
+    let loop_test = false;
+    #[cfg(all(test, feature = "timing"))]
+    let missing_test = pattern
+        && std::env::var("KIRIZEN_SAMPLE").is_ok_and(|s| s.split(',').nth(4) == Some("silent"));
+    #[cfg(not(all(test, feature = "timing")))]
+    let missing_test = false;
+    #[cfg(all(test, feature = "timing"))]
+    let mut playback: Option<crate::loop_fixture::Playback> = None;
+    #[cfg(all(test, feature = "timing"))]
+    let mut pinned = None;
+    let mut totals = [0u64; 2];
     let mut last = None;
     let mut audio = Vec::new();
     let mut held = None;
@@ -231,6 +310,12 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
         if matches!(c.mode.load(Relaxed), PAUSE | PAUSED) {
             grab = None;
             mix = None;
+            totals = stats.packets;
+            c.signal.store(0, Relaxed);
+            #[cfg(all(test, feature = "timing"))]
+            {
+                playback = None;
+            }
             previous = None;
             last = None;
             let _ = c.mode.compare_exchange(PAUSE, PAUSED, Relaxed, Relaxed);
@@ -281,6 +366,17 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
         if c.mode.load(Relaxed) != 0 {
             continue;
         }
+        #[cfg(all(test, feature = "timing"))]
+        if loop_test && mix.is_none() {
+            if p.mic.is_some() || p.gif || p.seconds > 10 {
+                return Err(bounds());
+            }
+            let offset = (n % u64::from(fps)) as u32 * (48000 / fps);
+            let (tone, opened) = crate::loop_fixture::start(pinned.as_deref(), offset)?;
+            pinned = Some(tone.id.clone());
+            mix = Some(opened);
+            playback = Some(tone);
+        }
         if mix.is_none() && !pattern && (p.system.is_some() || p.mic.is_some()) {
             mix = Some(audio::Mix::start(
                 p.system.as_ref().map(|(s, v)| (s.as_str(), *v)),
@@ -326,16 +422,36 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
         }
         let count = (next - n) as usize * 48000 / fps as usize;
         if let Some(m) = mix.as_mut() {
-            audio.extend(m.read(count)?)
+            let pcm = m.read(count)?;
+            #[cfg(all(test, feature = "timing"))]
+            if let Some(tone) = playback.as_ref() {
+                tone.check(&m.loop_id()?)?;
+                validate_test_audio(&pcm)?;
+            }
+            for (i, peak) in m.peaks().into_iter().enumerate() {
+                stats.packets[i] = totals[i] + m.packets()[i];
+                stats.source_peaks[i] = stats.source_peaks[i].max(peak);
+                if peak >= MIN_SIGNAL {
+                    c.signal.fetch_or(1 << i, Relaxed);
+                }
+            }
+            stats.mix_peak = stats.mix_peak.max(
+                pcm.iter()
+                    .map(|s| s.unsigned_abs())
+                    .max()
+                    .unwrap_or_default(),
+            );
+            audio.extend(pcm);
         }
         #[cfg(feature = "timing")]
-        if pattern && p.system.is_some() {
+        if pattern && !loop_test && p.system.is_some() {
             for i in 0..count {
-                let sample = if (n as usize * (48000 / fps as usize) + i) % 48000 < 800 {
-                    if i % 48 < 24 { 9000 } else { -9000 }
-                } else {
-                    0
-                };
+                let sample =
+                    if !missing_test && (n as usize * (48000 / fps as usize) + i) % 48000 < 800 {
+                        if i % 48 < 24 { 9000 } else { -9000 }
+                    } else {
+                        0
+                    };
                 audio.extend([sample, sample]);
             }
         }
@@ -369,6 +485,8 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
         c.millis.store(n * 1000 / fps as u64, Relaxed);
     }
     drop(mix);
+    #[cfg(all(test, feature = "timing"))]
+    drop(playback);
     drop(grab);
     if let (Some(from), Some(pixels)) = (held, retained) {
         c.queued.fetch_add(1, Relaxed);
@@ -388,7 +506,21 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
         return Err(slow());
     }
     stats.duration_ms = c.millis.load(Relaxed);
+    let quality = if !pattern || loop_test || missing_test {
+        check_audio(
+            [p.system.is_some(), p.mic.is_some()],
+            stats.source_peaks,
+            stats.packets,
+            stats.mix_peak,
+        )
+    } else {
+        Ok(())
+    };
+    if quality.is_err() {
+        c.publish.store(3, Relaxed);
+    }
     drain(&tx, Message::End)?;
+    quality?;
     Ok(stats)
 }
 fn drain(tx: &mpsc::SyncSender<Message>, mut msg: Message) -> Result<(), String> {
@@ -439,7 +571,9 @@ pub fn run(p: Plan, c: Arc<Control>) -> Result<Stats, String> {
     };
     let elapsed = match result.recv_timeout(Duration::from_secs(20)) {
         Ok(value) => value,
-        Err(_) if c.publish.compare_exchange(0, 2, Relaxed, Relaxed).is_ok() => return Err(slow()),
+        Err(_) if c.publish.compare_exchange(0, 2, Relaxed, Relaxed) != Err(1) => {
+            return Err(slow());
+        }
         Err(_) => result.recv().map_err(|_| slow())?,
     };
     match (stats, elapsed) {
@@ -471,6 +605,15 @@ mod tests {
         );
         assert!(size([5, 1, 1, 2], 720, false).is_err());
         assert!(size([i32::MIN, 0, i32::MAX, 10], 720, true).is_err())
+    }
+    #[test]
+    fn fail_when_requested_source_is_missing_silent_or_cancelled() {
+        assert!(check_audio([false, false], [0, 0], [0, 0], 0).is_ok());
+        assert!(check_audio([true, false], [1024, 0], [1, 0], 1024).is_ok());
+        assert!(check_audio([true, false], [0, 0], [0, 0], 0).is_err());
+        assert!(check_audio([false, true], [0, 1], [0, 100], 1).is_err());
+        assert!(check_audio([true, true], [100, 0], [1, 1], 100).is_err());
+        assert!(check_audio([true, true], [100, 100], [1, 1], 0).is_err());
     }
     #[test]
     fn clock() {

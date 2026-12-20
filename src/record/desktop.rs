@@ -41,6 +41,27 @@ fn intersection([x, y, r, b]: Rect, [l, t, u, v]: Rect) -> Option<Rect> {
     (left < right && top < bottom).then_some([left, top, right, bottom])
 }
 
+fn exclusion_error() -> String {
+    tr((
+        "Windows may have embedded the cursor in the desktop image. Enable cursor recording.",
+        "Windows могла встроить указатель в изображение экрана. Включите запись указателя.",
+    ))
+    .into()
+}
+
+fn shown_cursor() -> Result<Option<[i32; 2]>, String> {
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: sized local output. The shared cursor handle is never used or owned.
+    if unsafe { GetCursorInfo(&mut info) } == 0 {
+        return Err(exclusion_error());
+    }
+    let p = info.ptScreenPos;
+    Ok((info.flags & CURSOR_SHOWING != 0).then_some([p.x, p.y]))
+}
+
 pub struct Grabber {
     parts: Vec<Part>,
     context: ID3D11DeviceContext,
@@ -59,6 +80,13 @@ struct Part {
     offset: usize,
     stage: ID3D11Texture2D,
     duplication: IDXGIOutputDuplication,
+}
+
+#[derive(Clone, Copy)]
+enum WaitFor {
+    Poll,
+    Present(Instant),
+    Pointer(Instant),
 }
 
 impl Grabber {
@@ -199,21 +227,20 @@ impl Grabber {
             return Err(failure(E_INVALIDARG.into()));
         }
         let deadline = self.first.then(|| Instant::now() + Duration::from_secs(2));
+        let wait = deadline.map_or(WaitFor::Poll, WaitFor::Present);
         let mut changed = false;
         for part in &self.parts {
             changed |= part
-                .acquire(&self.context, &mut self.pointer, self.cursor, deadline)
+                .acquire(&self.context, &mut self.pointer, self.cursor, wait)
                 .map_err(failure)?;
+        }
+        // A timeout only reuses previously checked pixels.
+        if changed && !self.cursor {
+            self.exclude_cursor(deadline)?;
         }
         // SAFETY: factory retained on this worker. Invalidate cached frames on loss.
         if !unsafe { self.factory.IsCurrent() }.as_bool() {
             return Err(failure(DXGI_ERROR_ACCESS_LOST.into()));
-        }
-        if !self.cursor && self.pointer.position.is_none() && !self.can_exclude_cursor() {
-            return Err(tr((
-                "Windows may have embedded the cursor in the desktop image. Enable cursor recording.",
-                "Windows могла встроить указатель в изображение экрана. Включите запись указателя.",
-            )).into());
         }
         if !changed {
             dst.copy_from_slice(&self.previous);
@@ -236,21 +263,50 @@ impl Grabber {
         Ok(true)
     }
 
-    fn can_exclude_cursor(&self) -> bool {
-        let mut info = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as u32,
-            ..Default::default()
+    fn exclude_cursor(&mut self, deadline: Option<Instant>) -> Result<(), String> {
+        let Some(pos) = shown_cursor()? else {
+            return Ok(());
         };
-        // SAFETY: sized local output. The shared cursor handle is never used or owned.
-        if unsafe { GetCursorInfo(&mut info) } == 0 {
-            return false;
+        let Some(part) = self
+            .parts
+            .iter()
+            .find(|p| self.pointer.unconfirmed(p.bounds, pos))
+        else {
+            return Ok(());
+        };
+        // The first present can precede the first pointer-only notification.
+        // Keep the frame private and use only the remaining startup budget.
+        let end = deadline.ok_or_else(exclusion_error)?;
+        #[cfg(all(test, feature = "timing"))]
+        let start = Instant::now();
+        let result = part.acquire(
+            &self.context,
+            &mut self.pointer,
+            false,
+            WaitFor::Pointer(end),
+        );
+        #[cfg(all(test, feature = "timing"))]
+        println!(
+            "cursor_wait_ms={} separate={}",
+            start.elapsed().as_millis(),
+            self.pointer.owner == Some(part.bounds)
+        );
+        if let Err(e) = result {
+            return Err(if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
+                exclusion_error()
+            } else {
+                failure(e)
+            });
         }
-        let p = info.ptScreenPos;
-        info.flags & CURSOR_SHOWING == 0
-            || !self.parts.iter().any(|part| {
-                let [x, y, r, b] = part.bounds;
-                (x..r).contains(&p.x) && (y..b).contains(&p.y)
-            })
+        if let Some(pos) = shown_cursor()?
+            && self
+                .parts
+                .iter()
+                .any(|p| self.pointer.unconfirmed(p.bounds, pos))
+        {
+            return Err(exclusion_error());
+        }
+        Ok(())
     }
 }
 
@@ -260,8 +316,12 @@ impl Part {
         context: &ID3D11DeviceContext,
         pointer: &mut Pointer,
         cursor: bool,
-        deadline: Option<Instant>,
+        until: WaitFor,
     ) -> Native<bool> {
+        let deadline = match until {
+            WaitFor::Poll => None,
+            WaitFor::Present(end) | WaitFor::Pointer(end) => Some(end),
+        };
         loop {
             let wait = if let Some(end) = deadline {
                 let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
@@ -330,7 +390,12 @@ impl Part {
             // surface above finish before releasing, including error paths.
             unsafe { self.duplication.ReleaseFrame()? };
             let changed = result?;
-            if deadline.is_none() || info.LastPresentTime != 0 {
+            let ready = match until {
+                WaitFor::Poll => true,
+                WaitFor::Present(_) => info.LastPresentTime != 0,
+                WaitFor::Pointer(_) => pointer.owner == Some(self.bounds),
+            };
+            if ready {
                 return Ok(changed);
             }
         }
@@ -372,13 +437,24 @@ struct Pointer {
 }
 
 impl Pointer {
-    fn update(&mut self, part: &Part, info: &DXGI_OUTDUPL_FRAME_INFO, draw: bool) -> Native<()> {
+    fn unconfirmed(&self, bounds: Rect, [x, y]: [i32; 2]) -> bool {
+        let [l, t, r, b] = bounds;
+        (l..r).contains(&x) && (t..b).contains(&y) && self.owner != Some(bounds)
+    }
+
+    // Return whether this output can also supply a replacement shape.
+    fn update_position(&mut self, bounds: Rect, info: &DXGI_OUTDUPL_FRAME_INFO) -> bool {
         let time = info.LastMouseUpdateTime;
-        if time != 0 && !self.move_to(part.bounds, time, info.PointerPosition) {
-            return Ok(());
+        if time == 0 {
+            return self.owner.is_none_or(|o| o == bounds);
         }
+        self.move_to(bounds, time, info.PointerPosition)
+    }
+
+    fn update(&mut self, part: &Part, info: &DXGI_OUTDUPL_FRAME_INFO, draw: bool) -> Native<()> {
+        let current = self.update_position(part.bounds, info);
         let len = info.PointerShapeBufferSize as usize;
-        if !draw || len == 0 {
+        if !draw || !current || len == 0 {
             return Ok(());
         }
         if len > 1024 * 1024 {
@@ -410,7 +486,7 @@ impl Pointer {
         // Only the owning output can hide the pointer. A late notification
         // from the previous monitor must not erase a newer visible pointer.
         let visible = pos.Visible.as_bool();
-        if time < self.time || (!visible && self.owner.is_some_and(|o| o != bounds)) {
+        if time <= 0 || time < self.time || (!visible && self.owner.is_some_and(|o| o != bounds)) {
             return false;
         }
         if visible {
@@ -531,6 +607,51 @@ mod tests {
         assert_eq!(p.position, Some([98, 1]));
         assert!(p.move_to(right, 12, Default::default()));
         assert_eq!(p.position, None);
+    }
+
+    #[test]
+    fn exclusion_requires_a_visible_update_from_the_cursor_output() {
+        let left = [-100, -20, 0, 40];
+        let right = [0, -20, 100, 40];
+        let visible = DXGI_OUTDUPL_POINTER_POSITION {
+            Visible: true.into(),
+            Position: POINT { x: 0, y: 0 },
+        };
+        let mut p = Pointer::default();
+        assert!(p.unconfirmed(left, [-100, -20]));
+        assert!(!p.unconfirmed(left, [0, 0]));
+        assert!(!p.unconfirmed(left, [-1, 40]));
+        assert!(!p.move_to(left, 0, visible));
+        assert!(p.unconfirmed(left, [-1, 0]));
+        assert!(p.move_to(right, 7, visible));
+        assert!(p.unconfirmed(left, [-1, 0]));
+        assert!(!p.unconfirmed(right, [0, 0]));
+        assert!(p.move_to(left, 8, visible));
+        assert!(!p.unconfirmed(left, [-1, 0]));
+        assert!(p.move_to(left, 9, Default::default()));
+        assert!(p.unconfirmed(left, [-1, 0]));
+    }
+
+    #[test]
+    fn shape_only_updates_do_not_move_or_replace_another_outputs_pointer() {
+        let left = [-100, -20, 0, 40];
+        let right = [0, -20, 100, 40];
+        let mut p = Pointer::default();
+        let visible = DXGI_OUTDUPL_POINTER_POSITION {
+            Visible: true.into(),
+            Position: POINT { x: 98, y: 0 },
+        };
+        assert!(p.move_to(left, 9, visible));
+        let mut update = DXGI_OUTDUPL_FRAME_INFO {
+            PointerShapeBufferSize: 64,
+            ..Default::default()
+        };
+        assert!(!p.update_position(right, &update));
+        assert!(p.update_position(left, &update));
+        update.LastMouseUpdateTime = 8;
+        assert!(!p.update_position(left, &update));
+        assert_eq!(p.position, Some([-2, -20]));
+        assert_eq!(p.time, 9);
     }
 
     #[test]

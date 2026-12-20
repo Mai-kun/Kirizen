@@ -4,7 +4,7 @@ use kirizen::locale::{Message, tr};
 use std::{mem::MaybeUninit, os::windows::ffi::OsStrExt, path::Path};
 use windows::{
     Win32::{Foundation::E_POINTER, Media::MediaFoundation::*, System::Com::CoTaskMemFree},
-    core::{Error, PCWSTR, Result as Native},
+    core::{Error, GUID, PCWSTR, Result as Native},
 };
 
 fn failure(stage: Message) -> impl FnOnce(Error) -> String {
@@ -38,6 +38,33 @@ impl Drop for Runtime {
 /// still depends on the selected resolution, rate, driver and active sessions.
 pub fn hardware() -> Result<Vec<String>, String> {
     let _runtime = Runtime::start()?;
+    let mut names = Vec::new();
+    visit_hardware(|attrs| {
+        if let Some(name) = friendly_name(attrs) {
+            // The synthetic recording test logs this list. Keep arbitrary
+            // registration strings out of its evidence too.
+            #[cfg(all(feature = "timing", test))]
+            let name = diagnostics::public_name(&name).to_owned();
+            names.push(name);
+        }
+    })?;
+    Ok(names)
+}
+
+fn attribute<'a>(attrs: &IMFAttributes, key: &GUID, buf: &'a mut [u16]) -> Option<&'a [u16]> {
+    let mut len = 0;
+    // SAFETY: The caller holds the COM reference on its owning thread.
+    // GetString writes into the supplied buffer including a terminator.
+    unsafe { attrs.GetString(key, buf, Some(&mut len)) }.ok()?;
+    (len > 0 && len < buf.len() as u32).then(|| &buf[..len as usize])
+}
+
+fn friendly_name(attrs: &IMFAttributes) -> Option<String> {
+    attribute(attrs, &MFT_FRIENDLY_NAME_Attribute, &mut [0; 512]).map(String::from_utf16_lossy)
+}
+
+// Both callers keep Media Foundation active throughout enumeration.
+fn visit_hardware(mut visit: impl FnMut(&IMFAttributes)) -> Result<(), String> {
     let input = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_NV12,
@@ -63,29 +90,19 @@ pub fn hardware() -> Result<Vec<String>, String> {
         "H.264 discovery failed",
         "Ошибка поиска кодировщиков H.264",
     )))?;
-    let mut names = Vec::new();
     if !list.is_null() {
         // SAFETY: The returned array owns count activation references. Move
-        // each out once, read its bounded name, then free the outer allocation.
+        // each out once, borrow its attributes, then free the outer allocation.
         unsafe {
             for entry in std::slice::from_raw_parts_mut(list, count as usize) {
                 if let Some(transform) = entry.take() {
-                    let mut buf = [0; 512];
-                    let mut len = 0;
-                    if transform
-                        .GetString(&MFT_FRIENDLY_NAME_Attribute, &mut buf, Some(&mut len))
-                        .is_ok()
-                        && len > 0
-                        && len < buf.len() as u32
-                    {
-                        names.push(String::from_utf16_lossy(&buf[..len as usize]));
-                    }
+                    visit(&transform);
                 }
             }
             CoTaskMemFree(Some(list.cast()));
         }
     }
-    Ok(names)
+    Ok(())
 }
 
 fn pair(a: u32, b: u32) -> u64 {
@@ -294,32 +311,7 @@ impl Mp4 {
                 "Ошибка запуска кодировщика MP4",
             )))?;
             #[cfg(all(feature = "timing", test))]
-            {
-                use windows::core::Interface;
-                if let Ok(ex) = writer.cast::<IMFSinkWriterEx>() {
-                    for i in 0..8 {
-                        let mut cat = windows::core::GUID::zeroed();
-                        let mut transform = None;
-                        if ex
-                            .GetTransformForStream(video, i, Some(&mut cat), &mut transform)
-                            .is_err()
-                        {
-                            break;
-                        }
-                        if cat == MFT_CATEGORY_VIDEO_ENCODER {
-                            let attrs = transform.and_then(|m| m.GetAttributes().ok());
-                            // A hardware URL can contain private machine IDs. Report only
-                            // the presence of the attribute, never its value.
-                            println!(
-                                "encoder_hardware_attribute={:?}",
-                                attrs.map(|a| a
-                                    .GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute)
-                                    .is_ok())
-                            );
-                        }
-                    }
-                }
-            }
+            diagnostics::report(&writer, video);
             (Track::new(video), sound.map(Track::new))
         };
         Ok(Self {
@@ -388,6 +380,118 @@ impl Mp4 {
         // SAFETY: No callback was configured and ownership precludes later writes.
         unsafe { self.writer.Finalize() }
             .map_err(failure(("Cannot finalize MP4", "Не удалось завершить MP4")))
+    }
+}
+
+#[cfg(all(feature = "timing", test))]
+mod diagnostics {
+    use super::*;
+    use windows::core::Interface;
+
+    pub(super) fn public_name(name: &str) -> &'static str {
+        [
+            "NVIDIA H.264 Encoder MFT",
+            "Intel® Quick Sync Video H.264 Encoder MFT",
+            "AMD H.264 Encoder MFT",
+        ]
+        .into_iter()
+        .find(|&known| known == name)
+        .unwrap_or("unknown")
+    }
+
+    fn name(attrs: &IMFAttributes) -> &'static str {
+        public_name(&friendly_name(attrs).unwrap_or_default())
+    }
+
+    fn resolve(direct: &'static str, matches: &[&'static str]) -> (&'static str, &'static str) {
+        match matches {
+            [] | ["unknown"] if direct != "unknown" => (direct, "transform_name"),
+            [] => ("unknown", "unmatched"),
+            ["unknown"] => ("unknown", "unrecognized_registration"),
+            [only] if direct == "unknown" || direct == *only => (*only, "registered_url"),
+            [_] => ("unknown", "conflict"),
+            _ => ("unknown", "ambiguous"),
+        }
+    }
+
+    fn identify(attrs: &IMFAttributes, hardware: bool) -> (&'static str, &'static str) {
+        let direct = name(attrs);
+        // SAFETY: Read from the live transform attributes on the writer thread.
+        // A missing hardware attribute alone cannot prove software.
+        if unsafe { attrs.GetGUID(&MFT_TRANSFORM_CLSID_Attribute) }.ok()
+            == Some(CLSID_MSH264EncoderMFT)
+        {
+            if hardware || direct != "unknown" {
+                return ("unknown", "conflict");
+            }
+            return ("Microsoft H.264 Encoder MFT", "transform_clsid");
+        }
+
+        // Compare exact UTF-16 values locally. Never log URLs, even on failure.
+        let mut buf = [0; 2048];
+        let key = &MFT_ENUM_HARDWARE_URL_Attribute;
+        let Some(url) = attribute(attrs, key, &mut buf).filter(|s| !s.contains(&0)) else {
+            return resolve(direct, &[]);
+        };
+        let mut matches = Vec::new();
+        if visit_hardware(|candidate| {
+            if attribute(candidate, key, &mut [0; 2048]) == Some(url) {
+                matches.push(name(candidate));
+            }
+        })
+        .is_err()
+        {
+            return ("unknown", "enumeration_failed");
+        }
+        resolve(direct, &matches)
+    }
+
+    pub(super) fn report(writer: &IMFSinkWriter, video: u32) {
+        let mut found = false;
+        if let Ok(ex) = writer.cast::<IMFSinkWriterEx>() {
+            for i in 0..8 {
+                let mut cat = GUID::zeroed();
+                let mut transform = None;
+                // SAFETY: This writer has begun writing on the calling thread.
+                // The stream belongs to it and both output slots are live.
+                if unsafe { ex.GetTransformForStream(video, i, Some(&mut cat), &mut transform) }
+                    .is_err()
+                {
+                    break;
+                }
+                if cat == MFT_CATEGORY_VIDEO_ENCODER {
+                    // SAFETY: The transform and its returned attributes are
+                    // owned COM references released before writer shutdown.
+                    let attrs = transform.and_then(|m| unsafe { m.GetAttributes() }.ok());
+                    let hardware = attrs.as_ref().map(|a| {
+                        // SAFETY: Read a length from the live attribute store.
+                        unsafe { a.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok()
+                    });
+                    let (encoder, source) = attrs
+                        .as_ref()
+                        .zip(hardware)
+                        .map_or(("unknown", "no_attributes"), |(a, hw)| identify(a, hw));
+                    println!("encoder_hardware_attribute={hardware:?}");
+                    println!("encoder_negotiated={encoder:?} encoder_identity_source={source}");
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            println!("encoder_negotiated=\"unknown\" encoder_identity_source=no_transform");
+        }
+    }
+
+    #[test]
+    fn only_disclose_known_names_and_reject_ambiguous_matches() {
+        let known = "NVIDIA H.264 Encoder MFT";
+        assert_eq!(public_name(known), known);
+        assert_eq!(public_name("NVIDIA H.264 Encoder MFT/device"), "unknown");
+        assert_eq!(resolve("unknown", &[]).0, "unknown");
+        assert_eq!(resolve("unknown", &[known]), (known, "registered_url"));
+        assert_eq!(resolve(known, &[]), (known, "transform_name"));
+        assert_eq!(resolve("unknown", &[known, known]).0, "unknown");
+        assert_eq!(resolve(known, &["AMD H.264 Encoder MFT"]).0, "unknown");
     }
 }
 

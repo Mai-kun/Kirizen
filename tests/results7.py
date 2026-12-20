@@ -19,7 +19,7 @@ def describe(items):
 
 
 def replay(row):
-    result={k:row[k] for k in ("status","scenario")}
+    result={k:row.get(k) for k in ("status","scenario")}
     if "output" not in row:
         return result
     assert row["exit"]>=row["start"]
@@ -46,9 +46,20 @@ def replay(row):
         assert row["reader"]==0 and "1 passed" in row["decoded"]
         count=int(re.search(r"video samples=(\d+)",row["decoded"])[1])
         assert count==values["samples"]
-        peak=re.search(r"peak_abs=(\d+)",row["decoded"])
-        if peak:
-            result["av_peak_ms"]=int(peak[1])/10000
+        peaks=re.findall(r"peak_abs=(\d+)",row["decoded"])
+        if peaks:
+            result["av_peak_ms"]=max(map(int,peaks))/10000
+        marker=re.search(r"changes=(\d+) reversals=(\d+) frame_ids=(\[.*?\])",row["decoded"])
+        if marker:
+            ids=json.loads(marker[3])
+            assert len(ids)==count and int(marker[2])==0
+            assert int(marker[1])==sum(a!=b for a,b in zip(ids,ids[1:]))
+            result["decoded_distinct"]=len(set(ids))
+            result["decoded_changes"]=int(marker[1])
+            result["distinct_per_s"]=round(len(set(ids))*1000/values["duration_ms"],2)
+        readings=[s["max_pct"]["VideoEncode"] for s in row.get("gpu_samples",[]) if "VideoEncode" in s["max_pct"]]
+        result["gpu_encode_pct"]=describe(readings)
+        result["encoder"]=re.findall(r"encoder_\w+=[^\n]*",output)
     else:
         count=len(row["decoded"])
         assert count==values["samples"]

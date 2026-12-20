@@ -12,6 +12,9 @@ mod desktop;
 mod engine;
 #[path = "../record/file.rs"]
 mod file;
+#[cfg(all(test, feature = "timing"))]
+#[path = "../record/loop_fixture.rs"]
+mod loop_fixture;
 #[path = "../record/mp4.rs"]
 mod mp4;
 #[path = "../record/select.rs"]
@@ -120,6 +123,14 @@ fn synthetic_recording() {
         });
     }
     let now = Instant::now();
+    if args[4] == "silent" {
+        let path = p.path.clone();
+        let err = engine::run(p, c.clone()).expect_err("silent AAC was published");
+        assert_eq!(c.publish.load(std::sync::atomic::Ordering::Relaxed), 3);
+        assert!(!path.exists());
+        println!("vetoed silent fixture: {err}");
+        return;
+    }
     let stats = engine::run(p, c).unwrap();
     println!("elapsed_ms={} {:?}", now.elapsed().as_millis(), stats);
 }

@@ -155,6 +155,7 @@ fn decode_recording() -> Result<()> {
     let args: Vec<_> = spec.split(',').collect();
     let value = |i: usize| args[i].parse::<usize>().unwrap();
     let (w, h, fps, seconds) = (value(0), value(1), value(2), value(3) as i64);
+    let loopback = args.get(4) == Some(&"loopback");
     let fixture = args.get(4) == Some(&"fixture");
     assert!(matches!(fps, 30 | 60) && (1..=7200).contains(&seconds));
     assert!((16..=4096).contains(&w) && (16..=2160).contains(&h));
@@ -196,12 +197,36 @@ fn decode_recording() -> Result<()> {
     };
     assert!((w..=8192).contains(&stride));
     println!("video={w}x{h} nominal_fps={fps} requested_seconds={seconds} indexed={fixture}");
+    let moving = args.contains(&"moving8");
+    let mut ids = Vec::new();
     let mut flashes = Vec::new();
     let mut bright = false;
     samples(&video, VIDEO, seconds, |pts, frame| {
         assert!(frame.len() >= stride * h);
         if fixture {
             check_indexed(frame, w, h, stride);
+            if moving {
+                assert!(w >= 384 && h >= 64);
+                let mut id = 0u32;
+                for bit in 0..12 {
+                    let mut delta = 0.0;
+                    for y in 4..60 {
+                        for x in bit * 32 + 4..bit * 32 + 28 {
+                            let r = (x >> 8) + 37;
+                            let y0 = 16.0
+                                + (219.0 / 255.0)
+                                    * (0.2126 * r as f64
+                                        + 0.7152 * y as f64
+                                        + 0.0722 * (x & 255) as f64);
+                            delta += f64::from(frame[y * stride + x]) - y0;
+                        }
+                    }
+                    if delta / (56. * 24.) > 2.9 {
+                        id |= 1 << bit
+                    }
+                }
+                ids.push(id);
+            }
         } else {
             let y = &frame[h / 2 * stride..][..w];
             let white = y.iter().filter(|&&v| v > 180).count() > w / 2;
@@ -212,6 +237,18 @@ fn decode_recording() -> Result<()> {
         }
     })?;
     drop(video);
+    if moving {
+        let changes = ids.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        let reversals = ids
+            .windows(2)
+            .filter(|pair| pair[1].wrapping_sub(pair[0]) % 4096 > 2048)
+            .count();
+        println!("changes={changes} reversals={reversals} frame_ids={ids:?}");
+        assert!(
+            changes > 0 && reversals == 0,
+            "ambiguous or static decoded index"
+        );
+    }
     if fixture {
         return Ok(());
     }
@@ -224,36 +261,65 @@ fn decode_recording() -> Result<()> {
         assert_eq!(ty.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE)?, 16);
         assert_eq!(ty.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?, 2);
     }
-    let mut pulses = Vec::new();
-    let mut last_loud = -SECOND;
+    let mut peak = [0u16; 2];
+    let mut spectrum = [[0.0_f64; 3]; 2];
+    let mut pulses = [Vec::new(), Vec::new()];
+    let mut last_loud = [-SECOND; 2];
     samples(&audio, AUDIO, seconds, |pts, pcm| {
         assert!(pcm.len().is_multiple_of(4));
-        for (i, pair) in pcm.as_chunks::<4>().0.iter().enumerate() {
-            if i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > 3000 {
-                let at = pts + i as i64 * SECOND / 48_000;
-                // Group the cycles of one 800-frame tone across AAC packets.
-                if at - last_loud > SECOND / 10 {
-                    pulses.push(at);
+        for channel in 0..2 {
+            let sample = |b: &[u8]| i16::from_le_bytes([b[channel * 2], b[channel * 2 + 1]]);
+            if loopback {
+                for (bucket, freq) in spectrum[channel].iter_mut().zip([750., 1000., 1250.]) {
+                    let (mut x, mut y) = (0., 0.);
+                    for (i, b) in pcm.as_chunks::<4>().0.iter().enumerate() {
+                        let v = f64::from(sample(b));
+                        let (sn, cs) = (std::f64::consts::TAU * freq * i as f64 / 48000.).sin_cos();
+                        x += cs * v;
+                        y += sn * v;
+                    }
+                    *bucket += x * x + y * y;
                 }
-                last_loud = at;
+            }
+            for (i, b) in pcm.as_chunks::<4>().0.iter().enumerate() {
+                let v = sample(b).unsigned_abs();
+                peak[channel] = peak[channel].max(v);
+                if v > if loopback { 48 } else { 3000 } {
+                    let at = pts + i as i64 * SECOND / 48000;
+                    if at - last_loud[channel] > SECOND / 2 {
+                        pulses[channel].push(at);
+                    }
+                    last_loud[channel] = at;
+                }
             }
         }
     })?;
-    println!("flashes_100ns={flashes:?} pulses_100ns={pulses:?}");
-    assert_eq!(flashes.len(), seconds as usize);
-    assert_eq!(pulses.len(), flashes.len());
-    let offsets: Vec<_> = pulses.iter().zip(&flashes).map(|(a, v)| a - v).collect();
-    let first = offsets[0];
-    let last = *offsets.last().unwrap();
-    let peak = offsets.iter().map(|d| d.abs()).max().unwrap();
-    println!(
-        "audio_minus_video_100ns first={first} last={last} peak_abs={peak} drift={}",
-        last - first
-    );
-    for (i, (&flash, &tone)) in flashes.iter().zip(&pulses).enumerate() {
-        let expected = i as i64 * SECOND;
-        assert!((flash - expected).abs() <= SECOND / 10 && (tone - expected).abs() <= SECOND / 10);
+    if loopback {
+        println!("decoded_stereo_peaks={peak:?} power_750_1000_1250={spectrum:?}");
+        assert!(peak.iter().all(|v| (48..=2048).contains(v)));
+        for powers in spectrum {
+            assert!(powers[1] > 20. * powers[0].max(powers[2]));
+        }
     }
-    assert!(peak <= SECOND / 10, "A/V offset exceeds 100 ms");
+    for pulses in pulses {
+        println!("flashes_100ns={flashes:?} pulses_100ns={pulses:?}");
+        assert_eq!(flashes.len(), seconds as usize);
+        assert_eq!(pulses.len(), flashes.len());
+        let offsets: Vec<_> = pulses.iter().zip(&flashes).map(|(a, v)| a - v).collect();
+        let first = offsets[0];
+        let last = *offsets.last().unwrap();
+        let peak = offsets.iter().map(|d| d.abs()).max().unwrap();
+        println!(
+            "audio_minus_video_100ns first={first} last={last} peak_abs={peak} drift={}",
+            last - first
+        );
+        for (i, (&flash, &tone)) in flashes.iter().zip(&pulses).enumerate() {
+            let expected = i as i64 * SECOND;
+            assert!(
+                (flash - expected).abs() <= SECOND / 10 && (tone - expected).abs() <= SECOND / 10
+            );
+        }
+        assert!(peak <= SECOND / 10, "A/V offset exceeds 100 ms");
+    }
     Ok(())
 }

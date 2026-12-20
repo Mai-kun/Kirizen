@@ -4,6 +4,7 @@ use gif::{Encoder, Frame, Repeat};
 use std::{
     fs::File,
     io::{BufWriter, Write},
+    os::windows::fs::OpenOptionsExt,
     path::Path,
 };
 pub struct Animation {
@@ -15,7 +16,12 @@ pub struct Animation {
 impl Animation {
     pub fn open(path: &Path, w: u32, h: u32, quality: bool) -> Result<Self, String> {
         let (w, h) = (w as u16, h as u16);
-        let file = File::create_new(path).map_err(|_| failed())?;
+        let file = File::options()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(path)
+            .map_err(|_| failed())?;
         let mut stream = Encoder::new(BufWriter::new(file), w, h, &[]).map_err(|_| failed())?;
         stream.set_repeat(Repeat::Infinite).map_err(|_| failed())?;
         Ok(Self {

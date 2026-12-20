@@ -304,7 +304,12 @@ fn save(
         lpstrDefExt: if gif { w!("gif") } else { w!("mp4") },
         lpstrFile: name.as_mut_ptr(),
         nMaxFile: name.len() as _,
-        Flags: OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | OFN_EXPLORER,
+        Flags: OFN_NODEREFERENCELINKS
+            | OFN_NOTESTFILECREATE
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_DONTADDTORECENT
+            | OFN_EXPLORER,
         ..Default::default()
     };
     // SAFETY: dialog borrows HWND, static filter and writable 32K buffer synchronously.
@@ -874,12 +879,12 @@ impl Console {
                             if p.system.is_some() {
                                 tr(("System", "Звук"))
                             } else {
-                                ""
+                                tr(("S−", "Зв−"))
                             },
                             if p.mic.is_some() {
                                 tr(("Mic", "Микрофон"))
                             } else {
-                                ""
+                                tr(("M−", "Мк−"))
                             }
                         );
                         waiting = Some((Instant::now() + std::time::Duration::from_secs(delay), p));
@@ -1001,7 +1006,12 @@ impl Console {
                         state,
                         control.millis.load(Relaxed) / 60000,
                         (control.millis.load(Relaxed) / 1000) % 60,
-                        label,
+                        match control.signal.load(Relaxed) {
+                            1 => format!("{label} ✓S"),
+                            2 => format!("{label} ✓M"),
+                            3 => format!("{label} ✓S+M"),
+                            _ => label.clone(),
+                        },
                         control.dropped.load(Relaxed)
                     ),
                 );

@@ -1,4 +1,4 @@
-"""Lead-only recorder checks. No system or mic audio. Fixture mode requires a
+"""Lead-only recorder checks. Explicit loopback uses a guarded test tone. Never open a microphone. Fixture mode requires a
 vacant desktop and independently matches *every* captured RGB pixel in Rust.
 Pass explicit prebuilt harnesses and a new filename (never a private input)."""
 import argparse
@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 import app as a
+from gpu8 import Engines
 
 
 def run(row, exe, reader, path, scenario):
@@ -34,6 +35,8 @@ def run(row, exe, reader, path, scenario):
         row["start"] = a.qpc()
         with subprocess.Popen([exe,"--ignored","--nocapture","synthetic_recording"],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,env=env) as p:
+            engines=Engines(p,row)
+            stack.callback(engines.close)
             deadline = time.monotonic()+int(scenario.split(",")[3])+45
             band = 0
             while True:
@@ -57,19 +60,20 @@ def run(row, exe, reader, path, scenario):
                         raise
                     try:
                         row["resources"].append(a.snapshot(p))
+                        engines.sample()
                     except (ValueError,OSError):
                         if p.poll() is None:
                             row["sample_errors"]=row.get("sample_errors",0)+1
             row.update(code=p.returncode,output=output,exit=a.qpc(),after=a.system_times())
     print(output[:335],flush=True)
-    assert p.returncode == 0 and path.is_file()
+    assert p.returncode == 0 and "1 passed" in output and path.is_file()
     row.update(bytes=path.stat().st_size,sha256=a.r.digest(path))
     if path.suffix==".mp4":
         read=subprocess.run([reader,"--ignored","--nocapture","decode_recording"],
                             env=env,capture_output=True,timeout=60)
         row.update(reader=read.returncode,decoded=(read.stdout+read.stderr).decode("utf8","replace"))
         print(row["decoded"][-740:])
-        assert read.returncode==0
+        assert read.returncode==0 and "1 passed" in row["decoded"]
     else:
         verify=subprocess.check_output(["magick",str(path),"-format","%wx%h %T\n","info:"],timeout=45).decode()
         w,h,_,duration,*_=scenario.split(",")
