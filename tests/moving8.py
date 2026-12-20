@@ -1,4 +1,5 @@
-"""Lead-only MP4 check on the vacant dual-SDR fixture. No audio or clipboard.
+"""Lead-only MP4 check on the vacant dual-SDR fixture. No clipboard access. The optional loopback flag requires an isolated,
+controlled non-default playback endpoint, no other audio and explicit consent.
 
 Use the prebuilt timing recorder and reader, a new local output path, a spec
 like 1920,1080,60,4,fixture,auto,moving8 and the append-only JSONL log.
@@ -80,7 +81,7 @@ def animate(row, process, scene, seconds, engines):
 def run(row, exe, reader, path, scenario):
     args = scenario.split(",")
     a.require(len(args) >= 7 and args[4] == "fixture" and args[5] in ("auto", "software")
-              and "moving8" in args[6:] and set(args[6:]) <= {"moving8", "pause"},
+              and "moving8" in args[6:] and set(args[6:]) <= {"moving8", "pause", "loopback"},
               "expected moving8 fixture")
     w, h, fps, seconds = map(int, args[:4])
     a.require(WIDTH <= w <= a.r.BOX[2] and HEIGHT <= h <= a.r.BOX[3]

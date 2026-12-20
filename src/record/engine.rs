@@ -363,6 +363,11 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
     #[cfg(feature = "timing")]
     let loop_test = pattern && sample == Some("loopback");
     #[cfg(all(test, feature = "timing"))]
+    let loop_test = loop_test
+        || (p.check_scene
+            && sample == Some("fixture")
+            && fixture.split(',').any(|s| s == "loopback"));
+    #[cfg(all(test, feature = "timing"))]
     let mut playback: Option<crate::loop_fixture::Playback> = None;
     #[cfg(all(test, feature = "timing"))]
     let mut pinned = None;

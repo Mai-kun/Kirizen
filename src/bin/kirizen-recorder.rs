@@ -83,6 +83,9 @@ fn synthetic_recording() {
     let gif = path.extension().unwrap() == "gif";
     let desktop = kirizen::windows::discover().unwrap();
     let pattern = args[4] != "fixture";
+    // Test-only controlled playback can be paired with the covered desktop.
+    let live_pair = !pattern && args.contains(&"loopback");
+    assert!(!live_pair || (!gif && seconds <= 60));
     // The fixture option has a mandatory pixel oracle before encoding every frame.
     let (x, y) = if pattern { (0, 0) } else { desktop.origin() };
     let p = Plan {
@@ -94,7 +97,7 @@ fn synthetic_recording() {
         fps,
         bitrate: 8_000_000,
         hardware: args[5] == "auto",
-        system: if gif || !pattern {
+        system: if gif || (!pattern && !live_pair) {
             None
         } else {
             Some((String::new(), 100))

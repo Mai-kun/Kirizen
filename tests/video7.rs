@@ -155,7 +155,7 @@ fn decode_recording() -> Result<()> {
     let args: Vec<_> = spec.split(',').collect();
     let value = |i: usize| args[i].parse::<usize>().unwrap();
     let (w, h, fps, seconds) = (value(0), value(1), value(2), value(3) as i64);
-    let loopback = args.get(4) == Some(&"loopback");
+    let loopback = args.contains(&"loopback");
     let fixture = args.get(4) == Some(&"fixture");
     assert!(matches!(fps, 30 | 60) && (1..=7200).contains(&seconds));
     assert!((16..=4096).contains(&w) && (16..=2160).contains(&h));
@@ -186,7 +186,7 @@ fn decode_recording() -> Result<()> {
             .GetNativeMediaType(VIDEO, 0)?
             .GetUINT64(&MF_MT_FRAME_SIZE)?;
         assert_eq!((size >> 32, size as u32), (w as u64, h as u32));
-        if fixture {
+        if fixture && !loopback {
             assert_eq!(
                 video.GetNativeMediaType(1, 0).unwrap_err().code(),
                 MF_E_INVALIDSTREAMNUMBER
@@ -205,6 +205,12 @@ fn decode_recording() -> Result<()> {
         assert!(frame.len() >= stride * h);
         if fixture {
             check_indexed(frame, w, h, stride);
+            // Compare pulse onsets to the first actual decoded video PTS of
+            // each active second. No simulated flashes on the desktop path.
+            if loopback && pts >= flashes.len() as i64 * SECOND && flashes.len() < seconds as usize
+            {
+                flashes.push(pts);
+            }
             if moving {
                 assert!(w >= 384 && h >= 64);
                 let mut id = 0u32;
@@ -249,7 +255,10 @@ fn decode_recording() -> Result<()> {
             "ambiguous or static decoded index"
         );
     }
-    if fixture {
+    if fixture && loopback {
+        println!("reference=decoded_desktop_second_boundaries");
+    }
+    if fixture && !loopback {
         return Ok(());
     }
 
