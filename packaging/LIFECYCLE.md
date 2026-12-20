@@ -1,21 +1,21 @@
 # Private Windows installer lifecycle
 
-[lifecycle.ps1](lifecycle.ps1) is a destructive guest-only test for the unsigned 0.1.0 → 0.1.1 upgrade. The lead runs it on prebuilt inputs. **No native result is implied by this procedure.** Keep [package inspection](inspect-msi.ps1), lifecycle evidence and publisher trust separate in the qualification matrix.
+[lifecycle.ps1](lifecycle.ps1) is a destructive guest-only test for the unsigned 0.1.1 → 0.1.2 upgrade. The lead runs it on prebuilt inputs. **No native result is implied by this procedure.** Keep [package inspection](inspect-msi.ps1), lifecycle evidence and publisher trust separate in the qualification matrix.
 
 ## Prepare a disposable snapshot
 
 1. Use a fresh, isolated English Windows 11 x64 client VM on each build under qualification. Name it `KZ-MSI-QA`. The hardware model must report `Virtual Machine`, `VMware Virtual Platform` or `VirtualBox` with a hypervisor present. Keep the system on C with default local folders. Include the [host runtime prerequisites](../docs/DISTRIBUTION.md). Finish updates and pending reboots first. Leave Windows Installer rollback enabled.
 2. Disconnect networking and remove IP-enabled adapters. Disable shared folders, clipboard, host-drive mapping and profile sync. Use an interactive desktop with no personal data, other users or competing installers. Do not mount writable host volumes. VM detection alone cannot prove isolation, snapshot status or clean provenance.
 3. Use a local standard account named **KZ QA Я** (last character U+042F). Its profile must be `C:\Users\KZ QA Я`. This exercises spaces and Unicode in both the MSI source and install destination. A filtered administrator token is rejected. Leave the Start menu and desktop unredirected. Require a clean profile with no Kirizen data, registrations, links or processes. Never rename an existing machine or reuse a personal account for this test.
-4. On the trusted build side retain the original [0.1.0 evidence](../docs/research/phase_8/manifest.json) and matching package. Preserve the exact manifest bytes for each build. Obtain each SHA-256 manifest digest independently from that retained evidence, before transporting the packages. Record any rebuilt baseline separately. Follow the [distribution checks](../docs/DISTRIBUTION.md) for both builds, including comparison of expanded MSI payloads with the corresponding trusted stage. Do not derive either pin from the guest package directory or adjacent checksum file. The harness authenticates inputs only to these pins and cannot establish publisher identity.
+4. On the trusted build side retain the original [0.1.1 evidence](../docs/research/phase_8/manifest.json) and matching package. Preserve the exact manifest bytes for each build. Obtain each SHA-256 manifest digest independently from that retained evidence, before transporting the packages. Record any rebuilt baseline separately. Follow the [distribution checks](../docs/DISTRIBUTION.md) for both builds, including comparison of expanded MSI payloads with the corresponding trusted stage. Do not derive either pin from the guest package directory or adjacent checksum file. The harness authenticates inputs only to these pins and cannot establish publisher identity.
 5. Transfer the reviewed script and the following inputs through trusted offline media to the guest profile. Remove the media and take the snapshot before launching. Each manifest must be the one produced for its MSI.
 
 ```text
 %USERPROFILE%\lifecycle.ps1
-%USERPROFILE%\Packages\0.1.0\manifest.json
-%USERPROFILE%\Packages\0.1.0\kirizen-0.1.0-windows-x64.msi
 %USERPROFILE%\Packages\0.1.1\manifest.json
 %USERPROFILE%\Packages\0.1.1\kirizen-0.1.1-windows-x64.msi
+%USERPROFILE%\Packages\0.1.2\manifest.json
+%USERPROFILE%\Packages\0.1.2\kirizen-0.1.2-windows-x64.msi
 ```
 
 ## Run in the guest
@@ -24,8 +24,8 @@ In the interactive account use 64-bit Windows PowerShell 5.1. Replace both place
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -File "$env:USERPROFILE\lifecycle.ps1" `
-    -DisposableVm -BaselineManifestSha256 '<trusted 0.1.0 manifest SHA-256>' `
-    -CandidateManifestSha256 '<trusted 0.1.1 manifest SHA-256>'
+    -DisposableVm -BaselineManifestSha256 '<trusted 0.1.1 manifest SHA-256>' `
+    -CandidateManifestSha256 '<trusted 0.1.2 manifest SHA-256>'
 ```
 
 The script stops on unexpected state. It writes private MSI logs and an event stream under `%USERPROFILE%\Lifecycle results`. Require both exit zero and a final `complete` event. A recorded installer exit alone cannot establish the result. Inspect the event sequence, the corresponding log for each expected rejection and the first missing assertion on failure. Keep raw logs private. They may contain paths, environment values and identifiers. Retain sanitized evidence with build revision, VM details, prerequisites, pins, outcomes and skips. Never distribute the modified test MSI. Discard or restore the guest after preserving evidence. If a timeout occurs, the transaction may still be running. Do not start another installer, terminate services or retry in that guest.

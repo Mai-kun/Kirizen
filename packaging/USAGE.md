@@ -1,4 +1,4 @@
-# Kirizen for Windows 11 x64 · 0.1.1 local candidate
+# Kirizen for Windows 11 x64 · 0.1.2 local candidate
 
 Private engineering build. Unsigned. No automatic updates. Keep all four executables together in a trusted, private local folder. Extract the portable archive into a fresh writable folder. Keep the empty kirizen.portable file for adjacent preferences. Keep recorder.ini private because it can identify audio devices. Keep the portable marker out of the installation folder. To upgrade a portable copy, close every Kirizen window and listener, extract into a new directory and transfer your own settings and history separately. Preserve the old directory for rollback.
 

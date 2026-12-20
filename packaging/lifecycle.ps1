@@ -306,8 +306,8 @@ function Test-Relocation {
 
 Assert-Guest
 Assert-NoStartup
-$old = Read-Package '0.1.0' $BaselineManifestSha256 '{87914C58-49CB-4101-9DDB-A48F00010000}'
-$new = Read-Package '0.1.1' $CandidateManifestSha256 '{87914C58-49CB-4101-9DDB-A48F00010001}'
+$old = Read-Package '0.1.1' $BaselineManifestSha256 '{87914C58-49CB-4101-9DDB-A48F00010001}'
+$new = Read-Package '0.1.2' $CandidateManifestSha256 '{87914C58-49CB-4101-9DDB-A48F00010002}'
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $shell = New-Object -ComObject WScript.Shell
 $fixtures = @{}

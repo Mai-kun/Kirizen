@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Path,
     [Parameter(Mandatory)][string]$Source,
-    [string]$Version = '0.1.1'
+    [string]$Version = '0.1.2'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
