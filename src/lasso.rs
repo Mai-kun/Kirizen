@@ -7,16 +7,19 @@ use kirizen::image::{OwnedImage, Rect};
 type Point = (u32, u32);
 const MAX_POINTS: usize = 8192;
 const MAX_CROSSINGS: usize = 131072;
+#[cfg(windows)]
 pub(crate) const SCRATCH: usize =
     MAX_POINTS * size_of::<Point>() + MAX_CROSSINGS * size_of::<[u16; 2]>();
 
 #[derive(Default)]
 pub(crate) struct Path {
     points: Vec<Point>,
+    #[cfg(any(windows, test))]
     extent: Option<Rect>,
 }
 
 impl Path {
+    #[cfg(any(windows, test))]
     pub fn clear(&mut self) -> Option<Rect> {
         self.points.clear();
         self.extent.take()
@@ -24,6 +27,7 @@ impl Path {
 
     /// Append to the visible trace only. Publication remains disarmed until
     /// the mouse button is released and a non-empty polygon was rasterized.
+    #[cfg(any(windows, test))]
     pub fn push(&mut self, p: Point, display: &mut [u8], width: u32) -> Result<(), ()> {
         if self.points.last() == Some(&p) {
             return Ok(());
@@ -48,6 +52,19 @@ impl Path {
             pixel.fill(255);
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn polygon(points: Vec<Point>) -> Result<Mask, ()> {
+        if points.len() > MAX_POINTS || points.iter().any(|&(x, y)| x >= 32767 || y >= 32767) {
+            return Err(());
+        }
+        Self {
+            points,
+            #[cfg(test)]
+            extent: None,
+        }
+        .finish()
     }
 
     pub fn finish(&self) -> Result<Mask, ()> {
@@ -126,6 +143,7 @@ impl Mask {
         })
     }
 
+    #[cfg(any(windows, test))]
     pub fn preview(&self, source: &[u8], display: &mut [u8], stride: usize) {
         let [l, t, r, b] = self.rect.bounds().map(|v| v as usize);
         for y in t..b {

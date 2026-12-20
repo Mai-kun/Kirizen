@@ -1,8 +1,12 @@
 //! Additional formats for an explicit editor export. No clipboard or history side effects.
+#[cfg(windows)]
 use crate::session;
+#[cfg(all(test, target_os = "linux"))]
+use kirizen::export;
+use kirizen::image::ImageView;
+#[cfg(windows)]
 use kirizen::{
     export::{self, ExportError},
-    image::ImageView,
     locale::{key, tr},
 };
 use std::io::{self, Write};
@@ -52,7 +56,7 @@ fn web_samples(image: ImageView<'_>) -> Result<Vec<u8>, ()> {
     Ok(samples)
 }
 
-fn encode(image: ImageView<'_>, ext: &str, quality: u8) -> Result<Vec<u8>, ()> {
+pub(crate) fn encode(image: ImageView<'_>, ext: &str, quality: u8) -> Result<Vec<u8>, ()> {
     let layout = image.layout();
     let (w, h) = (layout.width(), layout.height());
     if w.max(h) > 16384 || layout.byte_len() > LIMIT {
@@ -99,6 +103,7 @@ fn encode(image: ImageView<'_>, ext: &str, quality: u8) -> Result<Vec<u8>, ()> {
     Ok(buf.0)
 }
 
+#[cfg(windows)]
 pub fn save(image: ImageView<'_>, ext: &str, quality: u8) -> Result<bool, &'static str> {
     if ext == "jpg"
         && image.has_alpha()

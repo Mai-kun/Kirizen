@@ -3,16 +3,18 @@
 //! clear the color of fully transparent pixels before editing.
 use crate::image::{Layout, OwnedImage};
 use png::{BitDepth, ColorType, DecodeOptions, Decoder, DecodingError};
+#[cfg(windows)]
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::{
     fmt,
     fs::OpenOptions,
     io::{BufRead, BufReader, Seek},
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
     path::Path,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::*;
 
 const FILE_LIMIT: u64 = 96 << 20;
@@ -53,6 +55,7 @@ impl From<DecodingError> for InputError {
 
 /// Only accept explicit absolute PNG paths on local drives. Refuse devices,
 /// links and offline placeholders. Deny concurrent writers during decoding.
+#[cfg(windows)]
 pub fn open(path: &Path) -> Result<OwnedImage, InputError> {
     let _parents = crate::export::local::validate(path).map_err(|_| Inaccessible)?;
     let file = OpenOptions::new()
@@ -71,6 +74,27 @@ pub fn open(path: &Path) -> Result<OwnedImage, InputError> {
         || meta.file_attributes() & REFUSE != 0
         || unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK
     {
+        return Err(Inaccessible);
+    }
+    if meta.len() > FILE_LIMIT {
+        return Err(Limit);
+    }
+    decode(BufReader::new(file))
+}
+
+/// Open a regular local PNG, without following a final symlink or blocking on a FIFO.
+#[cfg(target_os = "linux")]
+pub fn open(path: &Path) -> Result<OwnedImage, InputError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _parent = crate::export::local::validate(path).map_err(|_| Inaccessible)?;
+    const NOFOLLOW_NONBLOCK: i32 = 0o400000 | 0o4000;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW_NONBLOCK)
+        .open(path)
+        .map_err(|_| Inaccessible)?;
+    let meta = file.metadata().map_err(|_| Inaccessible)?;
+    if !meta.is_file() {
         return Err(Inaccessible);
     }
     if meta.len() > FILE_LIMIT {

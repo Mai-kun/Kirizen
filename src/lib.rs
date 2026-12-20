@@ -16,12 +16,24 @@
 
 #[cfg(windows)]
 pub mod clipboard;
-#[cfg(windows)]
 pub mod export;
 pub mod image;
-#[cfg(windows)]
 pub mod input;
 pub mod naming;
+
+#[cfg(target_os = "linux")]
+extern crate self as kirizen;
+#[cfg(target_os = "linux")]
+mod codecs;
+#[cfg(target_os = "linux")]
+#[path = "../linux/core.rs"]
+mod editor;
+#[cfg(target_os = "linux")]
+mod lasso;
+#[cfg(target_os = "linux")]
+mod redact;
+#[cfg(target_os = "linux")]
+mod stitch;
 
 #[cfg(windows)]
 pub mod windows;

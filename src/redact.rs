@@ -1,12 +1,11 @@
 //! Dedicated black-mask release. This action never accepts an alternate
 //! output source. Source storage, previous copies and the live undo history
 //! are deliberately outside the released PNG's security boundary.
-use kirizen::{
-    image::{ImageView, Layout, OwnedImage, Rect},
-    locale::{error, tr},
-};
+use kirizen::image::{ImageView, Layout, OwnedImage, Rect};
+#[cfg(windows)]
+use kirizen::locale::{error, tr};
 
-fn sanitized(src: ImageView<'_>, rect: Rect) -> Result<OwnedImage, ()> {
+pub(crate) fn sanitized(src: ImageView<'_>, rect: Rect) -> Result<OwnedImage, ()> {
     let [l, t, r, b] = rect.bounds();
     let layout = src.layout();
     if r > layout.width() || b > layout.height() {
@@ -48,6 +47,7 @@ fn sanitized(src: ImageView<'_>, rect: Rect) -> Result<OwnedImage, ()> {
     OwnedImage::from_packed(out.width(), out.height(), buffer).map_err(|_| ())
 }
 
+#[cfg(windows)]
 pub fn release(src: ImageView<'_>, rect: Rect, filtered: bool) -> Result<(), ()> {
     if filtered {
         error(tr((

@@ -22,6 +22,8 @@ pub enum ExportError {
     Write(io::Error),
     AlreadyExists,
     Publish(io::Error),
+    #[cfg(target_os = "linux")]
+    PublishedCleanup(io::Error),
     Cleanup {
         original: Box<Self>,
         cleanup: io::Error,
@@ -253,6 +255,7 @@ fn save(
 }
 
 /// Pin a trusted existing parent chain during local recording publication.
+#[cfg(windows)]
 pub fn recording_directory(path: &Path, gif: bool) -> Result<Vec<std::fs::File>, ExportError> {
     local::validate_extension(path, if gif { "gif" } else { "mp4" })
 }
@@ -260,6 +263,7 @@ pub fn recording_directory(path: &Path, gif: bool) -> Result<Vec<std::fs::File>,
 /// Complete a recording made in a trusted, pinned private folder. The exclusive
 /// file handle must have DELETE access and refer to the finalized stage.
 /// The caller keeps any incomplete file for recovery if publication fails.
+#[cfg(windows)]
 pub fn publish_recording(file: std::fs::File, destination: &Path) -> Result<(), ExportError> {
     let gif = destination
         .extension()
@@ -268,6 +272,11 @@ pub fn publish_recording(file: std::fs::File, destination: &Path) -> Result<(), 
     local::publish_recording(file, destination)
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../linux/output.rs"]
+pub(crate) mod local;
+
+#[cfg(windows)]
 pub(crate) mod local {
     use super::*;
     use std::{
