@@ -17,6 +17,8 @@ mod file;
 mod loop_fixture;
 #[path = "../record/mp4.rs"]
 mod mp4;
+#[path = "../record/prefs.rs"]
+mod prefs;
 #[path = "../record/select.rs"]
 mod select;
 #[path = "../record/ui.rs"]
@@ -106,7 +108,7 @@ fn synthetic_recording() {
         check_scene: !pattern,
     };
     let c = Arc::new(Control::default());
-    if args.contains(&"pause") {
+    let paused = args.contains(&"pause").then(|| {
         let pause = c.clone();
         std::thread::spawn(move || {
             let deadline = Instant::now() + std::time::Duration::from_secs(8);
@@ -118,10 +120,24 @@ fn synthetic_recording() {
             pause
                 .mode
                 .store(engine::PAUSE, std::sync::atomic::Ordering::Relaxed);
+            let deadline = Instant::now() + std::time::Duration::from_secs(3);
+            while pause.mode.load(std::sync::atomic::Ordering::Relaxed) != engine::PAUSED {
+                if Instant::now() >= deadline {
+                    pause
+                        .mode
+                        .store(engine::STOP, std::sync::atomic::Ordering::Relaxed);
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let at = pause.millis.load(std::sync::atomic::Ordering::Relaxed);
             std::thread::sleep(std::time::Duration::from_millis(500));
+            let stopped = pause.millis.load(std::sync::atomic::Ordering::Relaxed) == at;
+            println!("pause_ack_ms={at} frozen={stopped}");
             pause.mode.store(0, std::sync::atomic::Ordering::Relaxed);
-        });
-    }
+            stopped
+        })
+    });
     let now = Instant::now();
     if args[4] == "silent" {
         let path = p.path.clone();
@@ -132,5 +148,11 @@ fn synthetic_recording() {
         return;
     }
     let stats = engine::run(p, c).unwrap();
+    if args[4] == "quiet" {
+        assert!(stats.warning.is_some());
+    }
+    if let Some(task) = paused {
+        assert!(task.join().unwrap());
+    }
     println!("elapsed_ms={} {:?}", now.elapsed().as_millis(), stats);
 }

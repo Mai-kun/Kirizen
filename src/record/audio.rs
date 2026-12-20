@@ -19,7 +19,18 @@ use windows::{
 const RATE: usize = 48_000;
 const TICKS: i64 = 10_000_000;
 const DELAY: i64 = 30 * RATE as i64 / 1000;
+// Allow at most one requested WASAPI buffer of successive discarded
+// packets or extra lead beyond the current video interval.
+const CLOCK_LIMIT: usize = RATE / 2;
 type Stereo = [i16; 2];
+
+fn clock_error() -> String {
+    tr((
+        "Audio timing failed. Check the selected devices and try again.",
+        "Сбой синхронизации звука. Проверьте выбранные устройства и повторите попытку.",
+    ))
+    .into()
+}
 
 fn failure(error: Error) -> String {
     let message = match error.code() {
@@ -152,7 +163,7 @@ impl Source {
         }
     }
 
-    fn drain(&mut self, epoch: i64, cursor: i64) -> Native<()> {
+    fn drain(&mut self, epoch: i64, cursor: i64) -> Result<(), String> {
         // Never wait for the next packet or chase a producer indefinitely.
         for _ in 0..256 {
             let (mut data, mut frames, mut flags, mut stamp) = (std::ptr::null_mut(), 0, 0, 0);
@@ -161,16 +172,12 @@ impl Source {
             // until release, except silent packets whose data we never touch.
             // Copy synchronously and always release before propagating errors.
             unsafe {
-                if self.capture.GetNextPacketSize()? == 0 {
+                if self.capture.GetNextPacketSize().map_err(failure)? == 0 {
                     return Ok(());
                 }
-                self.capture.GetBuffer(
-                    &mut data,
-                    &mut frames,
-                    &mut flags,
-                    None,
-                    Some(&mut stamp),
-                )?;
+                self.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut stamp))
+                    .map_err(failure)?;
                 if frames == 0 {
                     return Ok(());
                 }
@@ -178,7 +185,7 @@ impl Source {
                 let result = if frames as usize > RATE
                     || (!silent && (data.is_null() || !data.cast::<Stereo>().is_aligned()))
                 {
-                    Err(E_FAIL.into())
+                    Err(failure(E_FAIL.into()))
                 } else {
                     let samples = if silent {
                         None
@@ -193,11 +200,11 @@ impl Source {
                     self.queue
                         .append(cursor, start, gap, frames as usize, samples)
                 };
-                self.capture.ReleaseBuffer(frames)?;
+                self.capture.ReleaseBuffer(frames).map_err(failure)?;
                 result?;
             }
         }
-        Err(E_FAIL.into())
+        Err(failure(E_FAIL.into()))
     }
 }
 
@@ -217,6 +224,8 @@ struct Queue {
     pending: VecDeque<Stereo>,
     next: Option<i64>,
     last_stamp: Option<i64>,
+    confirmed_end: i64,
+    discarded: usize,
     packets: u64,
     peak: u16,
 }
@@ -229,41 +238,59 @@ impl Queue {
         gap: bool,
         frames: usize,
         samples: Option<&[Stereo]>,
-    ) -> Native<()> {
+    ) -> Result<(), String> {
         let queued_end = cursor + self.pending.len() as i64;
         // Only substitute an absent or stuck clock. Preserve a progressing
         // but late stamp so that the next valid packet can re-anchor.
         let usable = stamp.filter(|&t| Some(t) != self.last_stamp);
         let start = match (self.next, usable) {
             // Preserve continuity through <= 2 ms of clock jitter.
-            (Some(next), Some(t)) if !gap && t.abs_diff(next) <= 96 => next,
+            (Some(next), Some(t)) if !gap && next == queued_end && t.abs_diff(next) <= 96 => next,
             (_, Some(t)) => t,
-            (Some(next), None) if !gap && next >= cursor => next.max(0),
+            (_, None) if !gap && (!self.pending.is_empty() || self.next == Some(cursor)) => {
+                queued_end.max(0)
+            }
             // No reliable anchor at startup or after a break. Use the
             // beginning of this video interval, retaining the delivery delay.
             _ => (cursor + DELAY).max(queued_end),
         };
         let end = start + frames as i64;
         if end > cursor + 2 * RATE as i64 {
-            return Err(E_FAIL.into());
+            return Err(clock_error());
         }
-        self.last_stamp = stamp;
-        self.next = Some(end);
-        self.packets += 1;
-        // Trim pre-start audio, late packets and overlaps. Gaps stay silent.
-        let first = start.max(0).max(queued_end);
+        // A fresh time can correct the unplayed, estimated tail. Never
+        // overwrite confirmed packets or replay already consumed samples.
+        let first = if usable.is_some() {
+            start.max(cursor).max(self.confirmed_end)
+        } else {
+            start.max(queued_end).max(0)
+        };
         if first < end {
+            self.packets += 1;
+            self.discarded = 0;
+            if usable.is_some() {
+                self.confirmed_end = end;
+            }
             self.pending.resize((first - cursor) as usize, [0; 2]);
             if let Some(samples) = samples {
                 self.pending.extend(&samples[(first - start) as usize..]);
             } else {
                 self.pending.resize((end - cursor) as usize, [0; 2]);
             }
+        } else {
+            self.discarded += frames;
+            if self.discarded > CLOCK_LIMIT {
+                return Err(clock_error());
+            }
         }
+        // A missing stamp says nothing about whether the last clock moved.
+        self.last_stamp = stamp.or(self.last_stamp);
+        self.next = Some(end);
         Ok(())
     }
 
     fn mix(&mut self, output: &mut [i16], volume: u8) {
+        self.peak = 0;
         let count = self.pending.len().min(output.len() / 2);
         for (out, frame) in output
             .as_chunks_mut::<2>()
@@ -318,7 +345,7 @@ impl Mix {
         })
     }
 
-    /// Peak magnitude per source (system, microphone) since start. Measure
+    /// Peak magnitude per source (system, microphone) in the latest read. Measure
     /// only samples actually consumed, after gain and before summation.
     pub fn peaks(&self) -> [u16; 2] {
         self.sources
@@ -334,7 +361,8 @@ impl Mix {
         crate::loop_fixture::identity(&src.client).map_err(failure)
     }
 
-    /// Accepted WASAPI packets since start, including silent packets.
+    /// WASAPI packets adding at least one frame to the timeline since start.
+    /// Count silent packets, exclude wholly stale or overlapping packets.
     pub fn packets(&self) -> [u64; 2] {
         self.sources
             .each_ref()
@@ -349,7 +377,10 @@ impl Mix {
         }
         let mut output = vec![0; 2 * frames];
         for source in self.sources.iter_mut().flatten() {
-            source.drain(self.epoch, self.cursor).map_err(failure)?;
+            source.drain(self.epoch, self.cursor)?;
+            if source.queue.pending.len() > frames + DELAY as usize + CLOCK_LIMIT {
+                return Err(clock_error());
+            }
             source.queue.mix(&mut output, source.volume);
         }
         self.cursor += frames as i64;
@@ -409,6 +440,102 @@ mod tests {
     }
 
     #[test]
+    fn missing_stamps_do_not_make_a_stuck_clock_fresh() {
+        let invalid = AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32;
+        let mut q = Queue::default();
+        let mut cursor = -DELAY;
+        let mut out = [0; 960];
+        for i in 1..=120i16 {
+            let stamp = match i % 4 {
+                0 => packet_time(0, TICKS, 0),
+                2 => packet_time(TICKS as u64, TICKS, invalid),
+                _ => packet_time(TICKS as u64, TICKS, 0),
+            };
+            q.append(cursor, stamp, false, 480, Some(&[[i, -i]; 480]))
+                .unwrap();
+            out.fill(0);
+            q.mix(&mut out, 100);
+            let heard = (i - 3).max(0);
+            assert!(out.as_chunks::<2>().0.iter().all(|s| *s == [heard, -heard]));
+            cursor += 480;
+        }
+        assert_eq!(q.pending.len(), DELAY as usize);
+        assert_eq!(q.packets, 120);
+    }
+
+    #[test]
+    fn fresh_audio_replaces_only_the_overlapping_estimate() {
+        let mut q = Queue::default();
+        q.append(0, Some(0), false, 480, Some(&[[1, -1]; 480]))
+            .unwrap();
+        q.append(0, None, false, 480, Some(&[[2, -2]; 480]))
+            .unwrap();
+        q.append(0, Some(720), false, 480, Some(&[[3, -3]; 480]))
+            .unwrap();
+        q.append(0, Some(960), false, 480, Some(&[[4, -4]; 480]))
+            .unwrap();
+        let mut out = [0; 2880];
+        q.mix(&mut out, 100);
+        for (frame, stereo) in out.as_chunks::<2>().0.iter().enumerate() {
+            let value = match frame {
+                0..480 => 1,
+                480..720 => 2,
+                720..1200 => 3,
+                _ => 4,
+            };
+            assert_eq!(*stereo, [value, -value]);
+        }
+        assert!(q.pending.is_empty());
+    }
+
+    #[test]
+    fn progressing_late_packet_is_trimmed_without_shifting_following_audio() {
+        let mut q = Queue::default();
+        for (stamp, value) in [(4320, 1), (4800, 2), (5280, 3)] {
+            q.append(4800, Some(stamp), false, 480, Some(&[[value, -value]; 480]))
+                .unwrap();
+        }
+        let mut out = [0; 1920];
+        q.mix(&mut out, 100);
+        assert!(out[..960].as_chunks::<2>().0.iter().all(|s| *s == [2, -2]));
+        assert!(out[960..].as_chunks::<2>().0.iter().all(|s| *s == [3, -3]));
+        assert!(q.pending.is_empty());
+        assert_eq!(q.packets, 2);
+    }
+
+    #[test]
+    fn count_only_packets_that_contribute_to_the_timeline() {
+        let mut q = Queue::default();
+        q.append(-DELAY, Some(-480), true, 480, None).unwrap();
+        assert_eq!(q.packets, 0);
+        q.append(-DELAY, Some(-240), true, 480, None).unwrap();
+        assert_eq!(q.packets, 1);
+        q.append(-DELAY, Some(0), true, 240, None).unwrap();
+        assert_eq!(q.packets, 1);
+        q.append(-DELAY, Some(120), true, 240, None).unwrap();
+        assert_eq!(q.packets, 2);
+        assert_eq!(q.pending.len(), DELAY as usize + 360);
+    }
+
+    #[test]
+    fn sustained_stale_clock_fails_but_silent_packets_keep_time() {
+        let mut stale = Queue::default();
+        let mut silent = Queue::default();
+        for i in 0..=50 {
+            let cursor = 480 * i;
+            let result = stale.append(cursor, Some(cursor - 480), false, 480, None);
+            assert_eq!(result.is_err(), i == 50);
+            silent
+                .append(cursor, Some(cursor), false, 480, None)
+                .unwrap();
+            silent.mix(&mut [0; 960], 100);
+        }
+        assert_eq!(silent.packets, 51);
+        assert_eq!(silent.peak, 0);
+        assert_eq!(stale.packets, 0);
+    }
+
+    #[test]
     fn stuck_clock_does_not_erase_a_stream_but_fresh_times_reanchor() {
         let mut q = Queue::default();
         let block = [[300, -300]; 480];
@@ -426,7 +553,7 @@ mod tests {
         let mut tail = [0; 2];
         q.mix(&mut tail, 100);
         assert_eq!(tail, [300, -300]);
-        assert_eq!(q.packets, 6);
+        assert_eq!(q.packets, 5);
     }
 
     #[test]
@@ -443,7 +570,27 @@ mod tests {
         assert_eq!(q.peak, 32768);
         assert_eq!(out, [-32268, -500]);
         q.mix(&mut out, 100);
-        assert_eq!(q.peak, 32768);
+        assert_eq!(q.peak, 0);
+    }
+
+    #[test]
+    fn system_and_mic_have_independent_gain_peaks_and_silence() {
+        let mut system = Queue::default();
+        let mut mic = Queue::default();
+        system
+            .append(0, Some(0), false, 2, Some(&[[128, -128], [120, -120]]))
+            .unwrap();
+        mic.append(0, Some(0), false, 1, None).unwrap();
+        mic.append(0, Some(1), false, 1, Some(&[[-60, 60]]))
+            .unwrap();
+        for (expected, peaks) in [([32, -32], [32, 0]), ([0, 0], [30, 30]), ([0, 0], [0, 0])] {
+            let mut out = [0; 2];
+            system.mix(&mut out, 25);
+            mic.mix(&mut out, 50);
+            assert_eq!(out, expected);
+            assert_eq!([system.peak, mic.peak], peaks);
+        }
+        assert_eq!([system.packets, mic.packets], [1, 2]);
     }
 
     #[test]
@@ -460,6 +607,6 @@ mod tests {
         let mut out = [0; 4];
         q.mix(&mut out, 50);
         assert_eq!(out, [-50, 50, 0, 0]);
-        assert_eq!(q.peak, 100);
+        assert_eq!(q.peak, 50);
     }
 }

@@ -260,6 +260,10 @@ fn decode_recording() -> Result<()> {
         assert_eq!(ty.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, 48_000);
         assert_eq!(ty.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE)?, 16);
         assert_eq!(ty.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?, 2);
+        let source = audio.GetNativeMediaType(AUDIO, 0)?;
+        assert_eq!(source.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, 48_000);
+        assert_eq!(source.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?, 2);
+        println!("native_aac=48000/stereo decoded_pcm=48000/stereo/16");
     }
     let mut peak = [0u16; 2];
     let mut spectrum = [[0.0_f64; 3]; 2];
@@ -294,6 +298,11 @@ fn decode_recording() -> Result<()> {
             }
         }
     })?;
+    if args.get(4) == Some(&"quiet") {
+        println!("quiet_stereo_peaks={peak:?}");
+        assert!(peak.iter().all(|v| *v <= 5));
+        return Ok(());
+    }
     if loopback {
         println!("decoded_stereo_peaks={peak:?} power_750_1000_1250={spectrum:?}");
         assert!(peak.iter().all(|v| (48..=2048).contains(v)));

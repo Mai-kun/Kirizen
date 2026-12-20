@@ -4,7 +4,9 @@ use crate::{
     audio,
     engine::{self, Control, PAUSE, Plan, STOP},
     file::failed,
-    mp4, select,
+    mp4,
+    prefs::{Preferences, Store},
+    select,
 };
 use kirizen::{
     config::Settings,
@@ -328,12 +330,52 @@ fn save(
     Ok(Some(path))
 }
 
+// A preferred mic is a hint in the menu only. The live selection starts
+// at Off even on an exact match and after every recording attempt.
+fn restore_endpoint(id: &mut String, devices: &[(String, String)], mic: bool) -> (usize, bool) {
+    if id.is_empty() {
+        return (0, false);
+    }
+    if let Some(i) = devices.iter().position(|(key, _)| key == id.as_str()) {
+        (if mic { 0 } else { i + 1 }, false)
+    } else {
+        id.clear();
+        (0, true)
+    }
+}
+
+fn audio_status(enabled: u8, receiving: u8, signal: u8, live: bool) -> String {
+    let source = |bit: u8, name: &str, off: &str| {
+        if enabled & bit == 0 {
+            return off.to_owned();
+        }
+        if !live {
+            return name.to_owned();
+        }
+        let state = if receiving & bit == 0 {
+            tr(("no data", "нет данных"))
+        } else if signal & bit == 0 {
+            tr(("silent", "тишина"))
+        } else {
+            tr(("signal", "сигнал"))
+        };
+        format!("{name} · {state}")
+    };
+    format!(
+        "{}   {}",
+        source(1, tr(("System", "Звук")), tr(("S−", "Зв−"))),
+        source(2, tr(("Mic", "Мик.")), tr(("M−", "Мк−")))
+    )
+}
+
 struct Console {
     h: HWND,
     brush: HBRUSH,
     font: HFONT,
     desk: Desktop,
     settings: Settings,
+    store: Option<Store>,
+    prefs: Preferences,
     system: Vec<(String, String)>,
     mic: Vec<(String, String)>,
 }
@@ -468,59 +510,161 @@ impl Console {
         }
         Ok(())
     }
-    fn format(&self, active: bool) -> Result<(), String> {
-        let gif = self.index(11) == 1;
-        if !active {
-            if gif {
-                self.choices(12, &["5 FPS", "10 FPS", "15 FPS"], 1)?;
-                self.choices(13, &["360p", "480p", "720p"], 1)?;
-                self.choices(
-                    14,
-                    &[
-                        tr(("Fast palette", "Быстрая палитра")),
-                        tr(("Fine palette", "Точная палитра")),
-                    ],
-                    0,
-                )?;
-                self.choices(15, &["5 s", "10 s", "20 s", "30 s"], 1)?;
-            } else {
-                self.choices(12, &["30 FPS", "60 FPS"], 0)?;
-                self.choices(
-                    13,
-                    &[
-                        "720p",
-                        "1080p",
-                        tr(("Source · ≤ 4096 × 2160", "Исходное · ≤ 4096 × 2160")),
-                    ],
-                    2,
-                )?;
-                self.choices(14, &["4 Mbps", "8 Mbps", "16 Mbps", "32 Mbps"], 1)?;
-                self.choices(
-                    15,
-                    &[
-                        tr(("Auto · H.264", "Авто · H.264")),
-                        tr(("Software · H.264", "Программный · H.264")),
-                    ],
-                    0,
-                )?;
-            }
-            self.text(
-                54,
-                if gif {
-                    tr(("Palette", "Палитра"))
-                } else {
-                    tr(("Video bitrate", "Битрейт видео"))
-                },
-            );
-            self.text(
-                55,
-                if gif {
-                    tr(("Time limit", "Длительность"))
-                } else {
-                    tr(("Encoder", "Кодировщик"))
-                },
+    fn snapshot(&mut self) {
+        // The format control may already show the new value while controls
+        // 12–15 still contain the previous format's choices.
+        let video = [
+            self.index(12),
+            self.index(13),
+            self.index(14),
+            self.index(15),
+        ];
+        if self.prefs.format == 1 {
+            self.prefs.gif = video;
+        } else {
+            self.prefs.mp4 = video;
+        }
+        self.prefs.format = self.index(11);
+        self.prefs.cursor = self.index(20);
+        self.prefs.countdown = self.index(21);
+        self.prefs.pause = self.index(22);
+        self.prefs.stop = self.index(23);
+        self.prefs.gain = [self.index(17), self.index(19)];
+        self.prefs.system = self.endpoint(16, &self.system).unwrap_or_default();
+        if let Some(mic) = self.endpoint(18, &self.mic) {
+            self.prefs.preferred_mic = mic;
+        }
+    }
+
+    fn endpoint(&self, id: i32, devices: &[(String, String)]) -> Option<String> {
+        let index = self.index(id).checked_sub(1)?;
+        devices.get(index).map(|(key, _)| key.clone())
+    }
+
+    fn persist(&mut self) {
+        if let Some(store) = &mut self.store
+            && store.save(&self.prefs).is_err()
+        {
+            self.store = None;
+            kirizen::notice::show(
+                tr((
+                    "Recording settings could not be saved. Check recorder.ini and reopen the recorder.",
+                    "Не удалось сохранить параметры записи. Проверьте recorder.ini и заново откройте окно записи.",
+                )),
+                MB_ICONWARNING,
             );
         }
+    }
+
+    fn audio_choices(
+        &self,
+        id: i32,
+        devices: &[(String, String)],
+        selected: usize,
+    ) -> Result<(), String> {
+        let mut names = vec![if devices.is_empty() {
+            tr(("Unavailable", "Недоступно")).to_owned()
+        } else {
+            tr(("Off", "Выкл.")).to_owned()
+        }];
+        for (i, (key, name)) in devices.iter().enumerate() {
+            let name = if devices
+                .iter()
+                .any(|(other, label)| other != key && name == label)
+            {
+                format!("#{} · {name}", i + 1)
+            } else {
+                name.clone()
+            };
+            if id == 18 && key == &self.prefs.preferred_mic {
+                names.push(format!("{} · {name}", tr(("Preferred", "Выбран ранее"))));
+            } else {
+                names.push(name);
+            }
+        }
+        self.choices(
+            id,
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            selected,
+        )
+    }
+
+    fn restore_audio(&mut self) -> Result<Option<&'static str>, String> {
+        let (playback, lost_playback) =
+            restore_endpoint(&mut self.prefs.system, &self.system, false);
+        let (mic, lost_mic) = restore_endpoint(&mut self.prefs.preferred_mic, &self.mic, true);
+        self.audio_choices(16, &self.system, playback)?;
+        self.audio_choices(18, &self.mic, mic)?;
+        Ok(match (lost_playback, lost_mic) {
+            (true, true) => Some(tr((
+                "Saved audio devices unavailable. Both inputs are off.",
+                "Сохранённые аудиоустройства недоступны. Оба источника выключены.",
+            ))),
+            (true, false) => Some(tr((
+                "Saved playback device unavailable. System audio is off.",
+                "Устройство воспроизведения недоступно. Системный звук выключен.",
+            ))),
+            (false, true) => Some(tr((
+                "Preferred microphone unavailable. Microphone is off.",
+                "Выбранный ранее микрофон недоступен. Микрофон выключен.",
+            ))),
+            (false, false) => None,
+        })
+    }
+
+    fn format(&self) -> Result<(), String> {
+        let gif = self.prefs.format == 1;
+        if gif {
+            let [fps, size, palette, duration] = self.prefs.gif;
+            self.choices(12, &["5 FPS", "10 FPS", "15 FPS"], fps)?;
+            self.choices(13, &["360p", "480p", "720p"], size)?;
+            self.choices(
+                14,
+                &[
+                    tr(("Fast palette", "Быстрая палитра")),
+                    tr(("Fine palette", "Точная палитра")),
+                ],
+                palette,
+            )?;
+            self.choices(15, &["5 s", "10 s", "20 s", "30 s"], duration)?;
+        } else {
+            let [fps, size, bitrate, encoder] = self.prefs.mp4;
+            self.choices(12, &["30 FPS", "60 FPS"], fps)?;
+            self.choices(
+                13,
+                &[
+                    "720p",
+                    "1080p",
+                    tr(("Source · ≤ 4096 × 2160", "Исходное · ≤ 4096 × 2160")),
+                ],
+                size,
+            )?;
+            self.choices(14, &["4 Mbps", "8 Mbps", "16 Mbps", "32 Mbps"], bitrate)?;
+            self.choices(
+                15,
+                &[
+                    tr(("Auto · H.264", "Авто · H.264")),
+                    tr(("Software · H.264", "Программный · H.264")),
+                ],
+                encoder,
+            )?;
+        }
+        self.text(
+            54,
+            if gif {
+                tr(("Palette", "Палитра"))
+            } else {
+                tr(("Video bitrate", "Битрейт видео"))
+            },
+        );
+        self.text(
+            55,
+            if gif {
+                tr(("Time limit", "Длительность"))
+            } else {
+                tr(("Encoder", "Кодировщик"))
+            },
+        );
         self.enable(false);
         Ok(())
     }
@@ -549,7 +693,10 @@ impl Console {
             ("Encoder", "Кодировщик"),
             ("System audio", "Системный звук"),
             ("Playback gain", "Громкость звука"),
-            ("Microphone", "Микрофон"),
+            (
+                "Microphone · this recording only",
+                "Микрофон · на одну запись",
+            ),
             ("Microphone gain", "Громкость микрофона"),
             ("Cursor", "Курсор"),
             ("Countdown", "Отсчёт"),
@@ -588,16 +735,10 @@ impl Console {
             &labels.iter().map(String::as_str).collect::<Vec<_>>(),
             0,
         )?;
-        self.choices(11, &["MP4 · H.264", "GIF"], 0)?;
-        for (id, devices) in [(16, &self.system), (18, &self.mic)] {
-            let mut names = vec![if devices.is_empty() {
-                tr(("Unavailable", "Недоступно"))
-            } else {
-                tr(("Off", "Выкл."))
-            }];
-            names.extend(devices.iter().map(|(_, n)| n.as_str()));
-            self.choices(id, &names, 0)?;
-            self.choices(id + 1, &["25%", "50%", "75%", "100%"], 3)?;
+        self.choices(11, &["MP4 · H.264", "GIF"], self.prefs.format)?;
+        let unavailable = self.restore_audio()?;
+        for (id, gain) in [(17, self.prefs.gain[0]), (19, self.prefs.gain[1])] {
+            self.choices(id, &["25%", "50%", "75%", "100%"], gain)?;
         }
         self.choices(
             20,
@@ -605,10 +746,10 @@ impl Console {
                 tr(("Include pointer", "С указателем")),
                 tr(("Exclude if supported", "Без указателя, если возможно")),
             ],
-            0,
+            self.prefs.cursor,
         )?;
-        self.choices(21, &["0 s", "3 s", "5 s"], 1)?;
-        for id in [22, 23] {
+        self.choices(21, &["0 s", "3 s", "5 s"], self.prefs.countdown)?;
+        for (id, chord) in [(22, self.prefs.pause), (23, self.prefs.stop)] {
             self.choices(
                 id,
                 &[
@@ -618,16 +759,23 @@ impl Console {
                     "Ctrl + Alt + F10",
                     "Ctrl + Alt + F11",
                 ],
-                (id - 19) as usize,
+                chord,
             )?;
         }
         self.layout()?;
-        self.format(false)?;
+        self.format()?;
         let names = mp4::hardware().unwrap_or_default();
-        let msg = if names.is_empty() {
+        let msg = if self.store.is_none() {
             tr((
-                "No hardware H.264 reported. Audio stays off unless selected.",
-                "Аппаратный H.264 не обнаружен. Звук по умолчанию выключен.",
+                "Cannot read recorder.ini. Using defaults without saving changes.",
+                "Не удалось прочитать recorder.ini. Используются исходные настройки без сохранения изменений.",
+            )).into()
+        } else if let Some(message) = unavailable {
+            message.to_owned()
+        } else if names.is_empty() {
+            tr((
+                "No hardware H.264 reported. Review audio devices before starting.",
+                "Аппаратный H.264 не обнаружен. Перед началом проверьте источники звука.",
             ))
             .into()
         } else {
@@ -643,7 +791,28 @@ impl Console {
         self.text(STATUS, &msg);
         Ok(())
     }
-    fn plan(&self) -> Result<Option<Plan>, String> {
+    fn plan(&mut self) -> Result<Option<Plan>, String> {
+        self.snapshot();
+        // Keep the live choice visible while picking a file, then consume
+        // it once, even when a dialog is canceled or the start fails.
+        let result = self.choose_destination();
+        if self.index(18) != 0 {
+            self.audio_choices(18, &self.mic, 0)?;
+        }
+        result
+    }
+
+    fn choose_destination(&self) -> Result<Option<Plan>, String> {
+        if self.prefs.pause != 0 && self.prefs.pause == self.prefs.stop {
+            return Err(tr((
+                "Choose different pause and stop shortcuts.",
+                "Выберите разные сочетания клавиш для паузы и остановки.",
+            ))
+            .into());
+        }
+        // Consent comes only from the current dropdown, never preferred_mic.
+        let system = self.endpoint(16, &self.system);
+        let mic = self.endpoint(18, &self.mic);
         let desk = discover().map_err(|_| fail())?;
         if self.desk != desk {
             return Err(tr((
@@ -693,14 +862,11 @@ impl Console {
         let Some(path) = save(self.h, &self.settings, (width, height), gif)? else {
             return Ok(None);
         };
-        let source = |id, list: &[(String, String)]| {
-            if gif || self.index(id) == 0 {
+        let source = |id, endpoint: Option<String>| {
+            if gif {
                 None
             } else {
-                Some((
-                    list[self.index(id) - 1].0.clone(),
-                    25 * (self.index(id + 1) + 1) as u8,
-                ))
+                endpoint.map(|key| (key, 25 * (self.index(id + 1) + 1) as u8))
             }
         };
         Ok(Some(Plan {
@@ -719,8 +885,8 @@ impl Console {
                 7200
             },
             cursor: self.index(20) == 0,
-            system: source(16, &self.system),
-            mic: source(18, &self.mic),
+            system: source(16, system),
+            mic: source(18, mic),
             path,
             #[cfg(feature = "timing")]
             pattern: false,
@@ -827,6 +993,7 @@ impl Console {
         let mut control = Arc::new(Control::default());
         let mut closing = false;
         let mut label = String::new();
+        let mut enabled_audio = 0;
         loop {
             let mut msg = MSG::default();
             // SAFETY: synchronous pump on owning thread. EVENT data are scalar IDs.
@@ -862,31 +1029,31 @@ impl Console {
                     }
                     self.compact(job.is_some() || waiting.is_some())
                 }
-                11 if job.is_none() && waiting.is_none() => self.format(false)?,
+                11 if job.is_none() && waiting.is_none() => {
+                    self.snapshot();
+                    self.audio_choices(18, &self.mic, 0)?;
+                    self.format()?;
+                }
+                18 if job.is_none()
+                    && waiting.is_none()
+                    && self.index(18) == 0
+                    && !self.prefs.preferred_mic.is_empty() =>
+                {
+                    self.prefs.preferred_mic.clear();
+                    self.audio_choices(18, &self.mic, 0)?;
+                }
                 START if job.is_none() && waiting.is_none() => match self.plan() {
                     Ok(Some(p)) => {
+                        self.persist();
                         if let Err(e) = self.arm() {
                             self.disarm();
                             error(&e);
                             continue;
                         }
                         let delay = [0, 3, 5][self.index(21)];
-                        label = format!(
-                            "{}×{}  {} FPS  {} {}",
-                            p.width,
-                            p.height,
-                            p.fps,
-                            if p.system.is_some() {
-                                tr(("System", "Звук"))
-                            } else {
-                                tr(("S−", "Зв−"))
-                            },
-                            if p.mic.is_some() {
-                                tr(("Mic", "Микрофон"))
-                            } else {
-                                tr(("M−", "Мк−"))
-                            }
-                        );
+                        enabled_audio =
+                            u8::from(p.system.is_some()) | (u8::from(p.mic.is_some()) << 1);
+                        label = format!("{}×{}  {} FPS", p.width, p.height, p.fps);
                         waiting = Some((Instant::now() + std::time::Duration::from_secs(delay), p));
                         control = Arc::new(Control::default());
                     }
@@ -896,6 +1063,8 @@ impl Console {
                 END | IDCANCEL => {
                     if job.is_none() {
                         if waiting.take().is_none() || id == IDCANCEL {
+                            self.snapshot();
+                            self.persist();
                             self.disarm();
                             return Ok(());
                         }
@@ -934,10 +1103,11 @@ impl Console {
                     self.text(
                         STATUS,
                         &format!(
-                            "{} {}  ·  {}",
+                            "{} {}  ·  {}\r\n{}",
                             tr(("Starting in", "Начало через")),
                             deadline.saturating_duration_since(Instant::now()).as_secs() + 1,
-                            label
+                            label,
+                            audio_status(enabled_audio, 0, 0, false)
                         ),
                     );
                     continue;
@@ -964,9 +1134,8 @@ impl Console {
             {
                 self.disarm();
                 match j.join().unwrap_or_else(|_| Err(fail())) {
-                    Ok(s) => self.text(
-                        STATUS,
-                        &format!(
+                    Ok(s) => {
+                        let summary = format!(
                             "{} · {:.2} s · {} {} · {} {} · {} {} ms",
                             tr(("Saved", "Сохранено")),
                             s.duration_ms as f64 / 1000.,
@@ -976,9 +1145,30 @@ impl Console {
                             tr(("duplicates", "повторов")),
                             tr(("finalization", "завершение")),
                             s.finalize_ms
-                        ),
-                    ),
-                    Err(e) => {
+                        );
+                        if let Some(warning) = s.warning {
+                            let status = format!("{} · {}", tr(("Saved", "Сохранено")), warning);
+                            self.text(STATUS, &status);
+                            kirizen::notice::show(
+                                &format!("{summary}\n\n{warning}"),
+                                MB_ICONWARNING,
+                            );
+                        } else {
+                            self.text(STATUS, &summary);
+                        }
+                    }
+                    Err(mut e) => {
+                        if enabled_audio != 0 {
+                            // Refresh after the acquisition thread has released
+                            // its clients. Never move a request to another ID.
+                            self.system = audio::devices(false).unwrap_or_default();
+                            self.mic = audio::devices(true).unwrap_or_default();
+                            if let Some(message) = self.restore_audio()? {
+                                e.push_str("\n\n");
+                                e.push_str(message);
+                                self.persist();
+                            }
+                        }
                         self.text(
                             STATUS,
                             tr((
@@ -993,7 +1183,8 @@ impl Console {
                     return Ok(());
                 }
             } else if job.is_some() {
-                let state = match control.mode.load(Relaxed) {
+                let mode = control.mode.load(Relaxed);
+                let state = match mode {
                     STOP => tr(("Finishing…", "Завершение…")),
                     PAUSE => tr(("Pausing…", "Пауза…")),
                     engine::PAUSED => tr(("Ⅱ Paused", "Ⅱ Пауза")),
@@ -1002,16 +1193,17 @@ impl Console {
                 self.text(
                     STATUS,
                     &format!(
-                        "{}  {:02}:{:02} · {} · ↓ {}",
+                        "{}  {:02}:{:02} · {}\r\n{}   ↓ {}",
                         state,
                         control.millis.load(Relaxed) / 60000,
                         (control.millis.load(Relaxed) / 1000) % 60,
-                        match control.signal.load(Relaxed) {
-                            1 => format!("{label} ✓S"),
-                            2 => format!("{label} ✓M"),
-                            3 => format!("{label} ✓S+M"),
-                            _ => label.clone(),
-                        },
+                        label,
+                        audio_status(
+                            enabled_audio,
+                            control.receiving.load(Relaxed),
+                            control.signal.load(Relaxed),
+                            mode == 0,
+                        ),
                         control.dropped.load(Relaxed)
                     ),
                 );
@@ -1041,6 +1233,8 @@ pub fn run(settings: Settings) -> Result<(), String> {
     }
     let _sta = Sta;
     let colors = palette(settings.theme, settings.accent);
+    let store = Store::load().ok();
+    let prefs = store.as_ref().map(Store::preferences).unwrap_or_default();
     // SAFETY: process-local class and controls live on this thread, no retained
     // pointers into stack state. Console owns all window and brush cleanup.
     let mut app = unsafe {
@@ -1100,6 +1294,8 @@ pub fn run(settings: Settings) -> Result<(), String> {
             font: null_mut(),
             desk,
             settings,
+            prefs,
+            store,
             system: audio::devices(false).unwrap_or_default(),
             mic: audio::devices(true).unwrap_or_default(),
         }
@@ -1111,4 +1307,47 @@ pub fn run(settings: Settings) -> Result<(), String> {
         SetFocus(app.child(10));
     }
     app.events()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_id_restore_never_arms_the_mic_or_substitutes_a_device() {
+        let mut devices = vec![
+            ("one".to_owned(), "Fixture".to_owned()),
+            ("two".to_owned(), "Fixture".to_owned()),
+        ];
+        let mut id = String::from("two");
+        assert_eq!(restore_endpoint(&mut id, &devices, false), (2, false));
+        devices.reverse();
+        assert_eq!(restore_endpoint(&mut id, &devices, false), (1, false));
+        assert_eq!(restore_endpoint(&mut id, &devices, true), (0, false));
+        assert_eq!(id, "two");
+        devices.remove(0);
+        assert_eq!(restore_endpoint(&mut id, &devices, true), (0, true));
+        assert!(id.is_empty());
+        id = "TWO".into();
+        assert_eq!(restore_endpoint(&mut id, &devices, false), (0, true));
+        assert!(id.is_empty());
+        assert_eq!(restore_endpoint(&mut id, &devices, false), (0, false));
+    }
+
+    #[test]
+    fn strip_distinguishes_packets_from_signal_and_hides_stale_data() {
+        let off = audio_status(0, 0, 0, true);
+        assert_eq!(audio_status(0, 3, 3, true), off);
+        let idle = audio_status(3, 0, 0, false);
+        assert_eq!(audio_status(3, 3, 3, false), idle);
+        let no_data = audio_status(3, 0, 0, true);
+        assert_ne!(no_data, idle);
+        assert_eq!(audio_status(3, 0, 3, true), no_data);
+        let mixed = audio_status(3, 3, 1, true);
+        assert!(mixed.contains(tr(("silent", "тишина"))));
+        assert!(mixed.contains(tr(("signal", "сигнал"))));
+        assert_ne!(mixed, audio_status(3, 3, 2, true));
+        assert_ne!(mixed, audio_status(3, 1, 1, true));
+        assert_ne!(mixed, audio_status(1, 3, 1, true));
+    }
 }

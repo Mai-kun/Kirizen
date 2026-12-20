@@ -1,6 +1,6 @@
 """Metadata-only explanation of an isolation refusal. Never obtain a
 capture service, sample data or session names. No default endpoints.
-Run once with no other test active, only after an isolation veto."""
+Use --snapshot for read-only session counts without initializing audio clients."""
 import ctypes as c
 import json
 import os
@@ -90,7 +90,7 @@ def probe(device, paired):
         row["stop"]=sessions(mgr)
         return row
 
-def run():
+def run(snapshot=False):
     ole.CoInitializeEx(None,0)
     with ExitStack() as stack:
         stack.callback(ole.CoUninitialize)
@@ -104,6 +104,10 @@ def run():
             device=inspect(stack,devices,4,U(index))
             if device_id(device) not in defaults:
                 try:
+                    if snapshot:
+                        mgr = inspect(stack, device, 3, iid('77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f'),U(23),P())
+                        print(json.dumps({"active":len(sessions(mgr))}))
+                        continue
                     for paired in (False,True):
                         print(json.dumps(dict(paired=paired,**probe(device,paired))))
                         time.sleep(.5)
@@ -111,4 +115,7 @@ def run():
                     print(json.dumps({"error":str(e)}))
 
 if __name__=="__main__":
-    run()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--snapshot", action="store_true")
+    run(parser.parse_args().snapshot)
