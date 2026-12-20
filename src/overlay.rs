@@ -541,8 +541,9 @@ impl<'a> Frame<'a> {
         let source = view.bytes();
         let mut display = Vec::new();
         display.try_reserve_exact(source.len()).map_err(|_| ())?;
-        display.resize(source.len(), 0);
-        darken(&mut display, source);
+        // Initialize exactly once. Each BGRX byte halves independently, as
+        // in darken() when restoring a dirty rectangle.
+        display.extend(source.iter().map(|channel| channel >> 1));
         Ok(Self {
             w: w as i32,
             h: h as i32,
@@ -695,7 +696,9 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
     let hwnd = popup.hwnd;
     crate::mark("window");
     let mut hints = Hints::new(hwnd, frozen.source(), settings)?;
+    crate::mark("hints");
     hints.compose(&mut frame, None, false)?;
+    crate::mark("composed");
 
     // Prepare everything before exposing a brushless popup. Submit immediately
     // after show. No assumption that a visible scanout has occurred yet.
