@@ -1,0 +1,18 @@
+{
+  "unchanged_external_packages": 42,
+  "previous_snapshot": "c5d0516f42507460e57f18636b3dccc07e4344cb",
+  "0.1.0": {
+    "package_matches": true,
+    "guide_license_notices_match_git": true,
+    "binaries_match": true,
+    "manifest_sha256": "3287a51212952eef45f51965075133299708f7b455ab1540ca99bb668fe8505b",
+    "manifest_matches": true
+  },
+  "0.1.1": {
+    "package_matches": true,
+    "guide_license_notices_match_git": true,
+    "binaries_match": true,
+    "manifest_sha256": "189271b9ed3b2d07f0b77b04b37ca4fdb4d1644a4329f8302c148b4fb309d1c4",
+    "manifest_matches": true
+  }
+}

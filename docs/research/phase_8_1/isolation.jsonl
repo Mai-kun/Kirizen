@@ -1,0 +1,3 @@
+{"paired": false, "before": [], "initialized": [], "start": ["test"], "later": ["test"], "stop": []}
+{"paired": true, "before": [], "render_only": [], "initialized": [], "start": ["test"], "later": ["test"], "stop": []}
+{"error": "0x8889000a"}

@@ -98,3 +98,7 @@ Pair the unchanged desktop observer with verified Phase 6 executable hashes. Rep
 ## Phase 8 comparisons
 
 Use the preserved hashes of the Phase 7 ordinary release, disposable portable profiles, the same desktop and the same external input and RGB observer. Report first executions and outliers. Keep timing-feature QPC diagnostics separate from ordinary measurements. Include busy time, load, queue occupancy and uncertainty. Compare recorder samples, acquisition duplicates, missed timeline slots and distinct decoded fixture IDs separately. Count actual workload across all owned processes, including transient menu presentation. Repeat 30 seconds settling and 301 one-second observations on each side of real work in minimal mode. The [candidate report](research/PHASE_8_REPORT.md) carries the results. Both activation objectives remain open.
+
+## Qualified comparisons for 8.1
+
+Use the preserved Phase 8 binaries, current packaged hashes and identical foreground fixture. Report setup, first use, response and steady observations separately. Record the [paired comparison](research/PHASE_8_1_REPORT.md) including both slow and failed attempts. Account for the temporary menu process while visible, the listener after dismissal and after disabling tray, then the minimal profile before and after 100 real worker requests. Treat quiet audio, received packets and decoded signal as distinct measurements.

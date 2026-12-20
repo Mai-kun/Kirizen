@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 8 covers [Windows candidate hardening](research/PHASE_8_REPORT.md). Follow the [synthetic fixture procedure](research/phase_8/REPRODUCE.md). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before public distribution or Linux implementation.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 8.1 covers [Windows candidate hardening](research/PHASE_8_1_REPORT.md). Follow the [synthetic fixture procedure](research/phase_8_1/REPRODUCE.md). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before public distribution or Linux implementation.
 
 ## Change workflow
 

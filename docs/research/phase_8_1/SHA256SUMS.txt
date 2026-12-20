@@ -1,0 +1,3 @@
+8a93cb9aa72c60a5d1e9a667e51835dbd67338f1ca8a96577c6b192f362e98ab  kirizen-0.1.1-windows-x64-portable.zip
+bf8e12773dd638e3ad10d3da24e43551089899cb6c2f2a8bdc86b635f49df048  kirizen-0.1.1-windows-x64.msi
+189271b9ed3b2d07f0b77b04b37ca4fdb4d1644a4329f8302c148b4fb309d1c4  manifest.json

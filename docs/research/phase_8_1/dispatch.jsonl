@@ -1,0 +1,1 @@
+{"kind": "preflight", "reason": "ValueError: competing compiler", "attempts": 0, "source": "stderr summary, abort before first fixture row"}

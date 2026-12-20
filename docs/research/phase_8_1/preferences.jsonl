@@ -1,0 +1,11 @@
+{"kind":"recorder","sha256":"dd71a84462d2a4a069f73bd37a1deaf6e29b73133a7864e5cc08be63952a06af"}
+{"kind":"untouched_defaults","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"edit_both_formats","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"relaunch_gif_then_mp4","language":"russian","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"relaunch_mp4","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"stale_playback","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"stale_mic","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"stale_both","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"invalid_shortcuts_preserved","language":"english","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"concurrent_edit_preserved","language":"russian","status":"ok","audio_off":true,"settings_unchanged":true,"clean_exit":true}
+{"kind":"end","status":"ok","temporary_directory_removed":true}

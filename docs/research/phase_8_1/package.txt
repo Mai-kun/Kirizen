@@ -1,0 +1,8 @@
+PowerShell 5.1.26100.10248
+Parsed inspect-msi.ps1
+Parsed installer.ps1
+Parsed lifecycle.ps1
+PowerShell 7.7.1
+Parsed inspect-msi.ps1
+Parsed installer.ps1
+Parsed lifecycle.ps1

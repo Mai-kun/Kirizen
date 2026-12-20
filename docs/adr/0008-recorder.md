@@ -29,3 +29,11 @@ Keep the clock, backpressure, selection limits and consent rules portable. A fut
 ## Phase 8 amendment · Proposed
 
 Retain the per-process Media Foundation and WASAPI boundary. Add an end-of-session signal veto before rename, post-gain source indicators and a bounded first-frame wait for separate pointer metadata. See [the implementation contract](../ARCHITECTURE.md#windows-candidate-boundary). Qualification needs independent decoding of actual endpoint loopback. Generated PCM alone misses endpoint selection, conversion, packet flags and timestamp handling. Keep recordings with uncertain validity as sensitive incomplete stages. Revisit the signal rule for intentional silence, unreliable devices and measured drift.
+
+## Phase 8.1 amendment · Proposed
+
+This supersedes the earlier signal veto. Check packet delivery per active segment on the common media clock. Withhold the destination when a requested source supplies no usable packets or stops supplying them for two seconds. Valid silent packets, low gain and cancellation between channels can all produce a quiet recording. Preserve the output with a warning instead of requiring a minimum peak. A warning does not certify track content. Revisit the packet-gap policy for devices that stop sending data when playback is idle.
+
+Store the exact endpoint IDs and fixed choices in the recorder's own versioned file. Never restore microphone enablement. The [loopback test](../../src/record/loop_fixture.rs) uses a controlled non-default endpoint. [Process loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) would narrow the test to selected processes and could not qualify the actual endpoint selection and mix.
+
+Keep a creation pin while Media Foundation writes the MP4 and a metadata witness until an exclusive handle matches both fields of [FILE_ID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info). Retain the GIF handle continuously. Preserve incomplete files when publication fails. Still require trusted local writers. See [evidence](../research/PHASE_8_1_REPORT.md).

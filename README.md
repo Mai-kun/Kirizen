@@ -2,7 +2,7 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Windows OCR works offline with installed recognition languages. A separate Windows recorder saves MP4 and GIF locally.
 
-**Windows candidate under qualification.** See the [package guide](docs/DISTRIBUTION.md), [verification matrix](docs/research/phase_8/MATRIX.md) and [Phase 8 report](docs/research/PHASE_8_REPORT.md) for limitations. Packages are private and unsigned. Update checks are disabled.
+**Windows candidate under qualification.** See the [package guide](docs/DISTRIBUTION.md), [verification matrix](docs/research/phase_8_1/MATRIX.md) and [Phase 8.1 report](docs/research/PHASE_8_1_REPORT.md) for limitations. Packages are private and unsigned. Update checks are disabled.
 
 ## Capture on Windows 11
 
@@ -28,11 +28,11 @@ Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it
 ## Record locally on Windows 11
 
 1. Open **Screen recording** in Settings or the tray menu, or launch `target/release/kirizen-recorder.exe`. No listener is required. Keep this window open for the session.
-2. Select a region, one monitor or the desktop. Choose MP4 at 30 or 60 requested FPS or a short silent GIF. The size setting is a ceiling. For MP4 you can choose Auto or Software, bitrate, playback device and microphone. Both audio inputs start off. Review them before each recording. The same window retains choices until closed.
+2. Select a region, one monitor or the desktop. Choose MP4 at 30 or 60 requested FPS or a short silent GIF. The size setting is a ceiling. For MP4 you can choose Auto or Software, bitrate, playback device and microphone. Both inputs default off. Review playback before each start. The recorder remembers your last selection and gains in a private recorder.ini file. A preferred microphone is labeled for convenience and always needs a fresh selection. A canceled start can still update preferences.
 3. Choose pointer behavior and countdown. Click **Choose destination and start**. For a region, drag in either direction and release, or use arrows and Shift to adjust before Enter. Escape cancels. Select a new file in a private local folder. Keep other apps and sensitive information out of view. Everything visible in the rectangle can be recorded.
 4. Use the compact panel or **Ctrl+Alt+F10** to pause or resume and **Ctrl+Alt+F11** to stop. Change either key in the recorder before starting. Stop during countdown cancels. Keep the process open through finalization. Check the saved status and dropped count. A failed operation can leave a `Kirizen-*.incomplete.mp4` or `.gif` beside the requested file. Treat it as sensitive and potentially unplayable.
-5. On the compact panel S− and M− mean playback and microphone are off respectively. A check beside S or M means the source passed the signal threshold since start or resume. It does not certify continuous sound. If any requested source never registers a signal or the mix stays silent, Kirizen reports failure and withholds the destination. Check the selected playback output and device gain. A finalized but incomplete recording may remain beside the chosen name.
-6. Close the recorder separately. See [recording limits and verification](docs/research/PHASE_8_REPORT.md). Isolated windows remain out of scope.
+5. S− and M− mean system audio and microphone are off. **Signal** means recent nonzero samples. **Silent** means recent data without a detected signal. **No data** means no recent packets. These indicators cannot certify audibility. Quiet sources or a silent mix can produce a saved file with a warning. A requested input with no packets during a recording segment or a gap of two seconds blocks publication. An idle playback endpoint may stop delivering packets. Check the endpoint, source playback and gain before retrying.
+6. Close the recorder separately. See [recording limits and verification](docs/research/PHASE_8_1_REPORT.md). Isolated windows remain out of scope.
 
 ## Settings and shortcuts
 

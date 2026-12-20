@@ -1,0 +1,55 @@
+{"kind": "host", "functional_only": true, "displays": [{"x": 0, "y": 0, "w": 1920, "h": 1080, "dpi": 96, "rotation": 0, "color": "SDR", "hz": 144.001, "adapter_luid": [-1,7], "source": 0, "target": 80001}, {"x": -1920, "y": 0, "w": 1920, "h": 1080, "dpi": 96, "rotation": 0, "color": "SDR", "hz": 74.973, "adapter_luid": [-1,7], "source": 80001, "target": 80002}], "compiler": true}
+{"kind": "process", "test": "windows::tests::native_failures", "sha256": "3e2d105bd7a71044d7fcf9ad3d7c9d004975301e5dcc903462bce19243aafd11", "code": 0}
+{"kind": "fault", "pid": 2001613, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 0}
+{"kind": "fault", "pid": 2001613, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 1}
+{"kind": "fault", "pid": 2001613, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 2}
+{"kind": "process", "test": "native_sdr", "sha256": "4f9645c1b4b502ea46629812ed9d16679e7337b886b36ba2d92d4e893be14836", "code": 0}
+{"kind": "trial", "path": "baseline", "seq": 0, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 1, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 2, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 3, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 4, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 5, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 6, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 7, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 8, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 9, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 10, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 11, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 12, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 13, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 14, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 15, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 16, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 17, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 18, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 19, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 20, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 21, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 22, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 23, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 24, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 25, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 26, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 27, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 28, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 29, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 30, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 31, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 32, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 33, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 34, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 35, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 36, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 37, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 38, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 39, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 40, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 41, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 42, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 43, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 44, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 45, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "production", "seq": 46, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "trial", "path": "baseline", "seq": 47, "bad": 0, "crop_bad": 0, "status": "ok"}
+{"kind": "end", "status": "ok"}
