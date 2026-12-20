@@ -12,6 +12,8 @@
 
 - [0008 · Local Windows recorder](0008-recorder.md) — **Proposed**. On-demand visible SDR capture, media timing, consent and publication.
 
+- [0009 · Private Windows candidate](0009-private-windows-candidate.md) — **Proposed** for local packaging and trust limits.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog

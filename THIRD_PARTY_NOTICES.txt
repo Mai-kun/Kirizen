@@ -1,4 +1,7 @@
 Kirizen third-party notices for the root lockfile, including test and build dependencies.
+Windows Media Foundation, WASAPI and Windows OCR are system components.
+No Windows DLLs, model packs, external encoders or vendor SDKs are bundled.
+The application's MIT license grants no additional multimedia patent rights.
 This software is based in part on the work of the Independent JPEG Group.
 
 ------------------------------------------------------------------------
