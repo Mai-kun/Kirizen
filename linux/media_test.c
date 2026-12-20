@@ -35,32 +35,35 @@ static int stage(void) {
 static void failure_cases(void) {
     int fd = stage();
     unsigned char frame[16 * 16 * 4] = {0};
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 1) < 0);
-    REQUIRE(encode_begin(fd, 1281, 16, 10, 1, 0) < 0);
-    REQUIRE(encode_begin(fd, 17, 16, 30, 0, 0) < 0);
-    REQUIRE(encode_begin(fd, 4098, 16, 30, 0, 0) < 0);
-    REQUIRE(encode_begin(fd, 16, 16, 29, 0, 0) < 0);
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0) == 0);
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0) < 0);
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 1, 8000) < 0);
+    REQUIRE(encode_begin(fd, 1281, 16, 10, 1, 0, 8000) < 0);
+    REQUIRE(encode_begin(fd, 17, 16, 30, 0, 0, 8000) < 0);
+    REQUIRE(encode_begin(fd, 4098, 16, 30, 0, 0, 8000) < 0);
+    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 0, 499) < 0);
+    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 0, 50001) < 0);
+    REQUIRE(audio_encoder());
+    REQUIRE(encode_begin(fd, 16, 16, 29, 0, 0, 8000) < 0);
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0, 8000) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0, 8000) < 0);
     REQUIRE(encode_video(frame, 0) == 0);
     REQUIRE(encode_video(frame, 0) < 0);
     REQUIRE(encode_finish() < 0);
     REQUIRE(ftruncate(fd, 0) == 0);
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0, 8000) == 0);
     REQUIRE(encode_video(frame, 300) < 0);
     REQUIRE(encode_finish() < 0);
     REQUIRE(ftruncate(fd, 0) == 0);
-    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1, 8000) == 0);
     REQUIRE(encode_video(frame, 0) == 0);
     REQUIRE(encode_finish() < 0); /* Requested AAC must not go missing. */
     REQUIRE(ftruncate(fd, 0) == 0);
-    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1, 8000) == 0);
     int16_t pcm[2] = {INT16_MIN, INT16_MAX};
     REQUIRE(encode_audio(pcm, 1) == 0);
     REQUIRE(encode_audio(pcm, 2 * RATE + 1) < 0);
     REQUIRE(encode_finish() < 0);
     REQUIRE(ftruncate(fd, 0) == 0);
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0, 8000) == 0);
     REQUIRE(encode_video(frame, 0) == 0);
     REQUIRE(fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE) == 0);
     REQUIRE(encode_finish() < 0); /* The buffered trailer cannot be written. */
@@ -74,7 +77,7 @@ static double phase(int channel, int sample) {
 }
 
 static void write_clip(int fd, const Trial *t) {
-    REQUIRE(encode_begin(fd, t->width, t->height, t->fps, t->gif, t->sound) == 0);
+    REQUIRE(encode_begin(fd, t->width, t->height, t->fps, t->gif, t->sound, 8000) == 0);
     unsigned char *image = malloc((size_t)t->width * t->height * 4);
     REQUIRE(image);
     for (int slot = 0; slot < t->fps; slot++) {
@@ -103,7 +106,7 @@ static void write_clip(int fd, const Trial *t) {
     free(image);
     REQUIRE(encode_finish() == 0);
     REQUIRE(lseek(fd, 0, SEEK_END) > 0);
-    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0) < 0); /* Nonempty stage. */
+    REQUIRE(encode_begin(fd, 16, 16, 10, 1, 0, 8000) < 0); /* Nonempty stage. */
 }
 
 static void verify_picture(Trial *t, const AVFrame *f, double pts) {

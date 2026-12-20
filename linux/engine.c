@@ -42,7 +42,8 @@ void release_source(void) {
 static int current(Job *j,Frame *next,int wait) {
     int result=wayland()?pipe_frame(next,wait):x11_grab(next,j->cursor);
     if((wayland()&&!portal_alive()) || (!result && (next->w!=j->source.w ||
-        next->h!=j->source.h || next->topology!=j->source.topology))) return -1;
+        next->h!=j->source.h || !next->data || next->bytes!=(size_t)next->w*next->h*4 ||
+        next->topology!=j->source.topology))) return -1;
     return result;
 }
 static void extract(const Frame *f,Box b,unsigned char *dst,int w,int h) {
@@ -55,12 +56,15 @@ static void extract(const Frame *f,Box b,unsigned char *dst,int w,int h) {
     }
 }
 
-static int valid_target(const char *path,int gif) {
-    if(!path || !g_path_is_absolute(path) || !g_str_has_suffix(path,gif?".gif":".mp4")) return 0;
-    g_autofree char *dir=g_path_get_dirname(path);
-    g_autofree char *resolved=realpath(dir,NULL);
+static int target_directory(const char *path,int gif) {
+    int dir=stage_directory(path,gif);
+    if(dir<0) return -1;
     struct stat s;
-    return resolved && !strcmp(dir,resolved) && lstat(path,&s)<0 && errno==ENOENT;
+    g_autofree char *base=g_path_get_basename(path);
+    // Early collision feedback only. linkat decides the actual race.
+    if(fstatat(dir,base,&s,AT_SYMLINK_NOFOLLOW)<0 && errno==ENOENT) return dir;
+    close(dir);
+    return -1;
 }
 
 static const char *run(Job *j,int fd) {
@@ -71,10 +75,14 @@ static const char *run(Job *j,int fd) {
     int sound=j->system_id||j->mic_id;
     if(b.x<0||b.y<0||b.w<16||b.h<16||b.x>j->source.w-b.w||b.y>j->source.h-b.h ||
        j->seconds<1 || j->seconds>(j->gif?30:7200)) return source_error;
-    double factor=fmin(1.0,fmin((j->gif?1280.:4096.)/b.w,(j->gif?720.:2160.)/b.h));
+    int ceiling=j->gif?720:2160;
+    if(j->height<0 || j->height>ceiling) return source_error;
+    if(j->height) ceiling=j->height;
+    double factor=fmin(1.0,fmin((j->gif?1280.:4096.)/b.w,(double)ceiling/b.h));
     int w=b.w*factor,h=b.h*factor;
     if(!j->gif) {w&=~1;h&=~1;}
-    if(w<16||h<16 || encode_begin(fd,w,h,j->fps,j->gif,sound)) return codec_error;
+    if(w<16||h<16) return codec_error;
+    int opened=0;
     g_autofree unsigned char *buf=g_try_malloc_n((size_t)w*h,4);
     if(!buf) return codec_error;
     int next=0,limit=j->seconds*j->fps,skipped=0;
@@ -86,10 +94,19 @@ static const char *run(Job *j,int fd) {
         extract(&f,b,buf,w,h);
         free(f.data);
         if(g_atomic_int_get(&j->stop)) break;
-        if(sound && audio_start(j->system_id,j->gain_system,j->mic_id,j->gain_mic)) return audio_error;
+        // A cancelled or stale initial source must leave no container header.
+        if(!opened) {
+            if(encode_begin(fd,w,h,j->fps,j->gif,sound,j->kbps)) return codec_error;
+            opened=1;
+        }
+        if(sound && audio_start(j->system_id,j->gain_system,j->mic_id,j->gain_mic,&j->stop)) {
+            if(g_atomic_int_get(&j->stop)) break;
+            return audio_error;
+        }
         gint64 start=g_get_monotonic_time();
         g_atomic_int_set(&j->status,1);
         while(next<limit) {
+            int reused=0;
             if(next!=first) {
                 if(g_atomic_int_get(&j->stop)||g_atomic_int_get(&j->paused)) break;
                 gint64 remaining=start+G_USEC_PER_SEC*(gint64)(next-first)/j->fps-g_get_monotonic_time();
@@ -103,6 +120,7 @@ static const char *run(Job *j,int fd) {
                 Frame fresh={0};
                 int result=current(j,&fresh,0);
                 if(result<0){free(fresh.data);return source_error;}
+                reused=result==1;
                 if(!result){extract(&fresh,b,buf,w,h);free(fresh.data);}
             }
             if(interrupted(j)) break;
@@ -112,6 +130,7 @@ static const char *run(Job *j,int fd) {
             if(slot-next>j->fps) return T("Recorder overloaded","Перегрузка записи");
             skipped+=slot-next;
             if(encode_video(buf,slot)) return codec_error;
+            if(reused) g_atomic_int_inc(&j->reused);
             if(sound) {
                 int samples=(slot+1-next)*(48000/j->fps);
                 while(samples) {
@@ -125,28 +144,41 @@ static const char *run(Job *j,int fd) {
             }
             next=slot+1;
             g_atomic_int_set(&j->elapsed,next/j->fps);
-            g_atomic_int_set(&j->drops,skipped+(wayland()?pipe_dropped():0));
+            int pending=wayland()?pipe_dropped():0;
+            g_atomic_int_set(&j->drops,skipped+MIN(pending,G_MAXINT-skipped));
         }
         audio_stop();
         if(next>=limit || g_atomic_int_get(&j->stop)) break;
-        if(wayland() && pipe_pause(1)) return source_error;
+        if(wayland() && (!portal_alive() || !pipe_alive() || pipe_pause(1))) return source_error;
         g_atomic_int_set(&j->status,2);
         g_atomic_int_set(&j->levels,0);
         g_mutex_lock(&control);
-        while(g_atomic_int_get(&j->paused)&&!g_atomic_int_get(&j->stop)) g_cond_wait(&change,&control);
+        while(g_atomic_int_get(&j->paused)&&!g_atomic_int_get(&j->stop)) {
+            if(!wayland()) g_cond_wait(&change,&control);
+            else if(!g_cond_wait_until(&change,&control,g_get_monotonic_time()+G_USEC_PER_SEC)) {
+                // A paused portal grant can still be revoked while no frame
+                // callbacks are arriving. Never wait here with mic active.
+                g_mutex_unlock(&control);
+                if(!portal_alive() || !pipe_alive()) return source_error;
+                g_mutex_lock(&control);
+            }
+        }
         g_mutex_unlock(&control);
     }
     g_atomic_int_set(&j->status,3);
     if(!next) return T("Stopped before the first frame","Остановка до первого кадра");
-    return encode_finish()?codec_error:NULL;
+    if(wayland() && (!portal_alive() || !pipe_alive() || pipe_pause(1))) return source_error;
+    if(encode_finish()) return codec_error;
+    if(wayland() && (!portal_alive() || !pipe_alive())) return source_error;
+    return NULL;
 }
 
 void *record_worker(void *job) {
     Job *j=job;
     j->error=T("Choose a new file in a trusted local folder","Выберите новое имя в доверенной локальной папке");
-    if(valid_target(j->path,j->gif)) {
-        g_autofree char *dir=g_path_get_dirname(j->path);
-        g_autofree char *temp=g_build_filename(dir,"Kirizen.incomplete.XXXXXX",NULL);
+    int dir=target_directory(j->path,j->gif);
+    if(dir>=0) {
+        g_autofree char *temp=g_strdup_printf("/proc/self/fd/%d/Kirizen.incomplete.XXXXXX",dir);
         int fd=g_mkstemp_full(temp,O_RDWR|O_CLOEXEC,0600);
         if(fd>=0) {
             j->error=run(j,fd);
@@ -155,10 +187,13 @@ void *record_worker(void *job) {
             struct stat a,b;
             if(!j->error && (fsync(fd)||publish_fd(fd,j->path)))
                 j->error=T("Publication failed. Check the incomplete file.","Ошибка публикации. Проверьте незавершённый файл.");
-            if(!fstat(fd,&a)&&!lstat(temp,&b)&&a.st_ino==b.st_ino&&a.st_dev==b.st_dev&&
-               (!j->error||!a.st_size)) unlink(temp);
+            // Preserve a nonempty failed recording. Check the staging name before cleanup.
+            if(!fstat(fd,&a)&&!lstat(temp,&b)&&a.st_ino==b.st_ino&&a.st_dev==b.st_dev) {
+                if((!j->error||!a.st_size) && unlink(temp)) j->cleanup_warning=1;
+            } else if(!j->error) j->cleanup_warning=1;
             close(fd);
         }
+        close(dir);
     }
     release_source();
     g_atomic_int_set(&j->done,1);

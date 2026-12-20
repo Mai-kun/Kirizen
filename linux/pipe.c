@@ -8,10 +8,23 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/param/buffers.h>
+
+/* Damage-driven desktops can be silent for long periods. After five seconds
+ * without a usable image ask the granted stream for a new initial frame.
+ * A live daemon alone cannot prove the screen producer is still working. */
+enum Refresh { CURRENT, WAIT_PAUSE, REACTIVATE, WAIT_FRAME };
+enum { QUIET_MS = 5000, GRACE_MS = 1000 };
+
+static int64_t now_ms(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t)) return -1;
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
 
 static struct {
     struct pw_thread_loop *loop;
@@ -19,7 +32,10 @@ static struct {
     struct pw_core *core;
     struct pw_stream *stream;
     struct spa_hook core_hook, stream_hook;
-    bool started, failed, paused, swap, alpha;
+    bool started, failed, paused, swap, alpha, core_attached;
+    enum Refresh refresh;
+    int64_t last_ms;
+    bool has_frame;
     int dropped;
     Frame pending;
 } cast;
@@ -37,6 +53,10 @@ static void core_error(void *data, uint32_t id, int seq, int res, const char *me
 static void state_changed(void *data, enum pw_stream_state old,
                           enum pw_stream_state state, const char *error) {
     (void)data; (void)error;
+    if (state == PW_STREAM_STATE_PAUSED && cast.refresh == WAIT_PAUSE) {
+        cast.refresh = REACTIVATE;
+        return;
+    }
     if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED ||
         (old == PW_STREAM_STATE_STREAMING && state != PW_STREAM_STATE_STREAMING && !cast.paused))
         lost();
@@ -50,7 +70,7 @@ static void format_changed(void *data, uint32_t id, const struct spa_pod *param)
         return;
     struct spa_video_info_raw raw = {0};
     uint32_t type, subtype;
-    if (!param && (!cast.pending.w || cast.paused))
+    if (!param && (!cast.pending.w || cast.paused || cast.refresh != CURRENT))
         return;
     if (!param || spa_format_parse(param, &type, &subtype) < 0 ||
         type != SPA_MEDIA_TYPE_video || subtype != SPA_MEDIA_SUBTYPE_raw ||
@@ -102,7 +122,8 @@ static void dropped(void) {
 
 static void receive(const struct spa_buffer *buffer) {
     const int w = cast.pending.w, h = cast.pending.h;
-    if (!w || !buffer || buffer->n_datas != 1 || !buffer->datas) {
+    if (w <= 0 || h <= 0 || !buffer || buffer->n_datas != 1 || !buffer->datas ||
+        (buffer->n_metas && !buffer->metas)) {
         lost();
         return;
     }
@@ -141,6 +162,15 @@ static void receive(const struct spa_buffer *buffer) {
         lost();
         return;
     }
+    int64_t now = now_ms();
+    if (now < 0 || (cast.has_frame && now - cast.last_ms >= QUIET_MS + GRACE_MS)) {
+        lost();
+        return;
+    }
+    cast.last_ms = now;
+    cast.has_frame = true;
+    cast.refresh = CURRENT;
+    cast.pending.bytes = row * h;
     if (cast.pending.data)
         dropped();
     else if (!(cast.pending.data = malloc(row * h))) {
@@ -181,7 +211,8 @@ static void process(void *data) {
     struct pw_buffer *buffer = pw_stream_dequeue_buffer(cast.stream);
     if (!buffer)
         return;
-    if (!cast.failed && !cast.paused)
+    if (!cast.failed && !cast.paused &&
+        (cast.refresh == CURRENT || cast.refresh == WAIT_FRAME))
         receive(buffer->buffer);
     if (pw_stream_queue_buffer(cast.stream, buffer) < 0)
         lost();
@@ -208,7 +239,8 @@ void pipe_stop(void) {
         pw_stream_destroy(cast.stream);
     }
     if (cast.core) {
-        spa_hook_remove(&cast.core_hook);
+        if (cast.core_attached)
+            spa_hook_remove(&cast.core_hook);
         pw_core_disconnect(cast.core);
     }
     if (cast.context)
@@ -245,6 +277,7 @@ int pipe_start(int fd, uint32_t node, uint64_t serial) {
         goto failed;
     if (pw_core_add_listener(cast.core, &cast.core_hook, &core_events, NULL) < 0)
         goto failed;
+    cast.core_attached = true;
     struct pw_properties *p = pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
         PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen",
         "node.dont-fallback", "true", NULL);
@@ -289,6 +322,35 @@ int pipe_dropped(void) {
     return count;
 }
 
+/* The worker drives this from its existing frame clock. No extra timers,
+ * daemon reconnection or change to the authorized source. Only an actual
+ * frame after the acknowledged pause can complete a refresh. */
+static void check_freshness(int64_t now) {
+    if (cast.failed || cast.paused || !cast.has_frame) return;
+    int64_t age = now - cast.last_ms;
+    if (age < 0 || age >= QUIET_MS + GRACE_MS) {
+        lost();
+    } else if (cast.refresh == CURRENT && age >= QUIET_MS) {
+        cast.refresh = WAIT_PAUSE;
+        if (pw_stream_set_active(cast.stream, false) < 0) lost();
+    } else if (cast.refresh == REACTIVATE) {
+        cast.refresh = WAIT_FRAME;
+        if (pw_stream_flush(cast.stream, false) < 0 ||
+            pw_stream_set_active(cast.stream, true) < 0) lost();
+    }
+}
+
+/* Paused sessions age no frames. At stop, withhold publication if the
+ * freshness request has not yet been answered or the grant was lost. */
+int pipe_alive(void) {
+    if (!cast.started) return 0;
+    pw_thread_loop_lock(cast.loop);
+    check_freshness(now_ms());
+    int healthy = !cast.failed && (cast.paused || (cast.has_frame && cast.refresh == CURRENT));
+    pw_thread_loop_unlock(cast.loop);
+    return healthy;
+}
+
 /* Called after the initial frame. Wait for an acknowledged pause before
  * permitting resume. No pending slot or in-flight packet belongs to both
  * segments. The consumer must also discard its own last-frame cache. */
@@ -296,9 +358,12 @@ int pipe_pause(int paused) {
     if (!cast.started)
         return -1;
     pw_thread_loop_lock(cast.loop);
+    if (paused && !cast.paused && (cast.refresh != CURRENT || !cast.has_frame))
+        lost();
     if (!cast.failed && cast.paused != !!paused) {
         free(cast.pending.data);
         cast.pending.data = NULL;
+        cast.has_frame = false;
         if (paused) {
             cast.paused = true;
             struct timespec until;
@@ -332,7 +397,9 @@ int pipe_frame(Frame *out, int timeout_ms) {
     while (rc == 0 && !cast.failed && !cast.pending.data && timeout_ms)
         rc = pw_thread_loop_timed_wait_full(cast.loop, &until);
     int result = -1;
-    if (!cast.failed && (!rc || rc == -ETIMEDOUT || rc == ETIMEDOUT)) {
+    check_freshness(now_ms());
+    if (!cast.failed && !cast.paused && cast.has_frame &&
+        (!rc || rc == -ETIMEDOUT || rc == ETIMEDOUT)) {
         result = 1;
         if (cast.pending.data) {
             *out = cast.pending;

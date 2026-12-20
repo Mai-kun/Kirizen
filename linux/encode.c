@@ -25,7 +25,7 @@ typedef struct {
 } Track;
 
 static struct {
-    int fd, fps, gif, pending, failed;
+    int fd, fps, gif, pending, failed, kbps;
     int64_t pos, size, limit, last_slot, audio_pts;
     AVIOContext *io;
     AVFormatContext *format;
@@ -34,6 +34,11 @@ static struct {
     unsigned char tail[2 * 4096 * 4 + AV_INPUT_BUFFER_PADDING_SIZE];
     Track video, audio;
 } rec;
+
+int audio_encoder(void) {
+    const AVCodec *a = avcodec_find_encoder_by_name("aac");
+    return a && a->id == AV_CODEC_ID_AAC && (a->capabilities & AV_CODEC_CAP_SMALL_LAST_FRAME);
+}
 
 const char *video_encoder(int gif) {
     const AVCodec *codec = avcodec_find_encoder_by_name(gif ? "gif" : "libx264");
@@ -130,9 +135,9 @@ static int start_track(Track *t, const char *name, int w, int h) {
             c->color_trc = AVCOL_TRC_BT709;
             c->gop_size = 2 * rec.fps;
             c->max_b_frames = 0;
+            c->bit_rate = (int64_t)rec.kbps * 1000;
             if (av_opt_set(c->priv_data, "preset", "veryfast", 0) < 0 ||
-                av_opt_set(c->priv_data, "tune", "zerolatency", 0) < 0 ||
-                av_opt_set(c->priv_data, "crf", "21", 0) < 0) return -1;
+                av_opt_set(c->priv_data, "tune", "zerolatency", 0) < 0) return -1;
         }
         f->format = c->pix_fmt;
     } else {
@@ -155,7 +160,8 @@ static int start_track(Track *t, const char *name, int w, int h) {
     return av_frame_get_buffer(f, 0);
 }
 
-int encode_begin(int fd, int width, int height, int fps, int gif, int audio) {
+int encode_begin(int fd, int width, int height, int fps, int gif, int audio, int kbps) {
+    if ((!gif && (kbps < 500 || kbps > 50000)) || (audio && !audio_encoder())) return -1;
     if (rec.format || width < 16 || height < 16) return -1;
     if (gif) {
         if (audio || width > 1280 || height > 720 ||
@@ -170,6 +176,7 @@ int encode_begin(int fd, int width, int height, int fps, int gif, int audio) {
     rec.failed = 0;
     rec.gif = gif;
     rec.fps = fps;
+    rec.kbps = kbps;
     rec.limit = gif ? 512LL << 20 : 32LL << 30;
     rec.last_slot = -1;
     if (avformat_alloc_output_context2(&rec.format, NULL, gif ? "gif" : "mp4", NULL) < 0)

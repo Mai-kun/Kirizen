@@ -26,6 +26,7 @@ typedef struct {
     pa_context *context;
     Input inputs[2]; /* monitor, microphone */
     int failed, levels;
+    const int *stop;
     pa_usec_t epoch;
     int64_t cursor;
 } Audio;
@@ -40,13 +41,18 @@ static void expire(pa_mainloop_api *api, pa_time_event *event,
 
 /* Bound the blocking iteration itself. Pulse uses the monotonic clock for
  * rttime events. Never leave a deadline callback referencing expired state. */
+/* The recorder owns the job until worker completion. Read the UI's
+ * atomic stop flag during setup only, including after blocking dispatch. */
+static int cancelled(void) {
+    return audio.stop && __atomic_load_n(audio.stop, __ATOMIC_ACQUIRE);
+}
 static int dispatch(pa_usec_t deadline) {
-    if (audio.failed || pa_rtclock_now() >= deadline) return -1;
+    if (cancelled() || audio.failed || pa_rtclock_now() >= deadline) return -1;
     pa_time_event *timer = pa_context_rttime_new(audio.context, deadline, expire, &audio);
     if (!timer) return -1;
     int rc = pa_mainloop_iterate(audio.loop, 1, NULL);
     pa_mainloop_get_api(audio.loop)->time_free(timer);
-    return rc < 0 || audio.failed ||
+    return rc < 0 || cancelled() || audio.failed ||
            !PA_CONTEXT_IS_GOOD(pa_context_get_state(audio.context)) ? -1 : 0;
 }
 
@@ -151,8 +157,11 @@ static void invalidated(pa_stream *stream, void *data) {
 static int pinned(const Input *in) {
     if (pa_stream_get_state(in->stream) != PA_STREAM_READY) return 0;
     const char *name = pa_stream_get_device_name(in->stream);
+    const pa_channel_map *map = pa_stream_get_channel_map(in->stream);
+    pa_channel_map stereo;
     return name && !strcmp(in->name, name) &&
            pa_stream_get_device_index(in->stream) == in->index &&
+           map && pa_channel_map_equal(map, pa_channel_map_init_stereo(&stereo)) &&
            pa_sample_spec_equal(&spec, pa_stream_get_sample_spec(in->stream));
 }
 
@@ -186,8 +195,10 @@ static int setup(int i) {
         PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_ADJUST_LATENCY);
 }
 
-int audio_start(const char *system_id, int system_gain, const char *mic_id, int mic_gain) {
+int audio_start(const char *system_id, int system_gain, const char *mic_id, int mic_gain, const int *stop) {
     if (audio.loop || (!system_id && !mic_id)) return -1;
+    audio.stop = stop;
+    if (cancelled()) goto fail;
     const char *ids[2] = { system_id, mic_id };
     int gains[2] = { system_gain, mic_gain };
     pa_usec_t deadline = pa_rtclock_now() + WAIT_US;
@@ -213,6 +224,7 @@ int audio_start(const char *system_id, int system_gain, const char *mic_id, int 
     for (int i = 0; i < 2; i++) {
         Input *in = &audio.inputs[i];
         if (!in->stream) continue;
+        if (cancelled()) goto fail;
         pa_operation *op = pa_stream_cork(in->stream, 0, started, in);
         if (!op) goto fail;
         pa_operation_unref(op);
@@ -222,6 +234,12 @@ int audio_start(const char *system_id, int system_gain, const char *mic_id, int 
         while (in->stream && !in->uncorked)
             if (dispatch(deadline)) goto fail;
     }
+    /* Dispatching the second uncork can also deliver loss of the first
+     * stream. Do not mark the session active after a partial startup. */
+    for (int i = 0; i < 2; i++)
+        if (audio.inputs[i].stream && !pinned(&audio.inputs[i])) goto fail;
+    if (cancelled()) goto fail;
+    audio.stop = NULL;
     audio.epoch = pa_rtclock_now();
     return 0;
 fail:
@@ -241,9 +259,9 @@ static int64_t first_slot(Input *in, size_t frames) {
 }
 
 static int enqueue(Input *in, const void *pcm, int frames, int64_t slot) {
-    if (!pcm || frames <= 0 || frames > CAPACITY) return -1;
+    if (!pcm || frames <= 0 || frames > CAPACITY || in->end < audio.cursor ||
+        slot < in->end - RATE / 2 || slot > in->end + RATE / 2) return -1;
     int64_t error = slot - in->end;
-    if (error > RATE / 2 || error < -RATE / 2) return -1;
     /* Align the first acquired packet. Subsequently tolerate delivery jitter,
      * correcting slower clock skew at most one sample per fragment. */
     int correction = !in->end ? (int)error :
@@ -283,8 +301,15 @@ static int receive(Input *in, int64_t until) {
     return 1;
 }
 
-static void mix(int16_t *out, int frames) {
+static int mix(int16_t *out, int frames) {
     audio.levels = 0;
+    /* Neither channel of either source may be consumed until every requested
+     * source has a complete block. Never substitute stale ring contents. */
+    if (audio.failed) return -1;
+    for (int i = 0; i < 2; i++) {
+        Input *in = &audio.inputs[i];
+        if (in->ring && in->end - audio.cursor < frames) return -1;
+    }
     for (int f = 0; f < frames; f++, audio.cursor++) {
         for (int ch = 0; ch < CHANNELS; ch++) {
             int sum = 0;
@@ -299,6 +324,7 @@ static void mix(int16_t *out, int frames) {
             *out++ = sum < INT16_MIN ? INT16_MIN : sum > INT16_MAX ? INT16_MAX : sum;
         }
     }
+    return 0;
 }
 
 int audio_levels(void) {
@@ -324,8 +350,7 @@ int audio_pull(int16_t *stereo, int frames) {
         if (ready) break;
         if (dispatch(deadline)) return -1;
     }
-    mix(stereo, frames);
-    return 0;
+    return mix(stereo, frames);
 }
 
 #ifdef KZ_AUDIO_TEST
@@ -343,14 +368,24 @@ int main(void) {
     m->gain = 200;
     assert(enqueue(s, NULL, 4, 0) < 0);
     assert(!enqueue(s, sys, 4, 0) && !enqueue(m, mic, 4, 0));
-    mix(out, 2);
+    assert(!mix(out, 2));
     assert(!audio_levels() && !out[0] && !out[1] && out[2] == 1 && out[3] == -2);
-    mix(out, 1);
+    assert(!mix(out, 1));
     assert(audio_levels() == 3 && !out[0] && !out[1]);
-    mix(out, 1);
+    assert(!mix(out, 1));
     assert(audio_levels() == 7 && out[0] == INT16_MAX && out[1] == INT16_MIN);
     assert(enqueue(m, mic, 4, RATE) < 0);
+    assert(enqueue(m, mic, 4, INT64_MIN) < 0);
     assert(enqueue(s, sys, CAPACITY + 1, 0) < 0);
+    assert(!enqueue(s, sys, 1, 4));
+    assert(mix(out, 1) < 0 && audio.cursor == 4 && out[0] == INT16_MAX);
+    assert(!enqueue(m, mic, 1, 4));
+    invalidated(NULL, NULL);
+    assert(mix(out, 1) < 0 && audio.cursor == 4 && out[0] == INT16_MAX);
+    audio.failed = 0;
+    assert(!mix(out, 1) && !out[0] && !out[1] && !audio_levels());
+    s->end = CAPACITY + audio.cursor;
+    assert(enqueue(s, sys, 1, s->end) < 0);
     s->end = m->end = audio.cursor = 0;
     assert(!enqueue(s, sys, 4, 1) && s->end == 5);
     assert(!enqueue(m, mic, 4, -1) && m->end == 3);
@@ -368,6 +403,12 @@ int main(void) {
     assert(m->index == 42);
     audio_stop();
     assert(!audio_levels() && !audio.cursor && audio_pull(out, 1) < 0);
+    int stopped = 1;
+    assert(audio_start("test.monitor", 100, NULL, 0, &stopped) < 0);
+    assert(audio_start(NULL, 100, "", 100, NULL) < 0);
+    assert(audio_start("test.monitor", 201, NULL, 0, NULL) < 0);
+    assert(!audio.loop && !audio.context && !s->ring && !m->ring);
+    audio_stop();
     return 0;
 }
 #endif

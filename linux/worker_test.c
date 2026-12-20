@@ -49,7 +49,7 @@ int main(void) {
     assert(!g_strcmp0(g_getenv("KZ_XVFB"),"1") && !wayland());
     av_log_set_level(AV_LOG_ERROR);
     g_autofree char *path=g_build_filename(g_get_home_dir(),"fixture.mp4",NULL);
-    Job job={.fps=30,.seconds=4,.region={16,16,160,120},.path=path};
+    Job job={.kbps=8000,.fps=30,.seconds=4,.region={16,16,160,120},.path=path};
     assert(!prepare_source(&job.source,0));
     Frame *s=&job.source;
     assert(s->w==1280 && s->h==800 && s->nm>0);
@@ -80,9 +80,18 @@ int main(void) {
     decode(path,30);
     assert(!unlink(path));
     job.done=0;
+    job.stop=1;
+    record_worker(&job);
+    assert(job.error && job.done && access(path,F_OK));
+    job.done=job.stop=0;
+    g_autofree char *alias=g_build_filename(g_get_home_dir(),"redirect",NULL);
+    g_autofree char *link_path=g_build_filename(alias,"fixture.mp4",NULL);
+    assert(!symlink(g_get_home_dir(),alias));
+    assert(stage_directory(link_path,0)<0 && stage_directory(path,1)<0);
+    assert(!unlink(alias));
     job.source.topology^=1;
     record_worker(&job);
     assert(job.error && job.done && access(path,F_OK));
-    g_print("Xvfb cursor request, pause/resume, collision and stale topology refusal OK\n");
+    g_print("Xvfb cursor request, pause/resume, early stop, symlink, collision and stale topology refusal OK\n");
     return 0;
 }
