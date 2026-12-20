@@ -203,3 +203,7 @@ Run from the root as an ordinary user with the [native prerequisites](../linux/D
 4. Provide absolute APPIMAGETOOL and APPIMAGE_RUNTIME paths for local reviewed tools. Run `bash linux/package.sh /absolute/path/to/release /fresh/output` through the manager, then `bash linux/check-package.sh /absolute/path/to/release /fresh/output` for the locally built packages. Check against a separately retained manifest. The test extracts and runs unprivileged. FUSE and desktop integration remain unqualified.
 
 [Gate evidence](research/PHASE_9_11_REPORT.md) records Windows frozen builds and applicable profiles. Desktop testing deferred in the current authorization includes the native Wayland and X11 checks described above.
+
+## Final hardening
+
+Use the [Phase 12 procedure](research/phase_12/REPRODUCE.md) and [evidence](research/FINAL_HARDENING_REPORT.md). Keep a failed attempt even if a later attempt succeeds. Distinguish the Windows production engine harness from interactive configuration, injected stream state from a real Wayland grant and isolated Xvfb from a native desktop. Keep real microphones out of these fixtures. Verify the copied artifacts against separately trusted references without regenerating the references.

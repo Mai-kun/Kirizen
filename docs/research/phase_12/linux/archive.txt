@@ -1,0 +1,24 @@
+session=x11 x11_root=1 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr=engine-missing required=/usr/bin/tesseract models=eng,rus
+ocr_eng=0 ocr_rus=0 clipboard_display=1 preferences=valid
+session=x11 x11_root=1 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+aac=1 recorder_preferences=valid
+h264=libx264 gif=gif pulse=0 monitors=0 inputs=0 pipewire=requires-grant
+synthetic UI settings 760 500
+settings apply and reload OK
+history disabled, settings lifecycle OK
+capture 261 161 3 2468ac24
+synthetic UI editor 1030 720
+editor open, resize, Fit, actual, rotate, undo, redo, close OK
+lasso alpha and collision OK 200 179
+Xvfb isolated live clipboard, enabled history count retention OK
+history disabled during active selection, no new entry OK
+listener idle 2s ticks ('0', '0') ('0', '0') ['Rss:               11732 kB', 'Pss:                3909 kB', 'Private_Clean:         4 kB', 'Private_Dirty:      1464 kB']
+Russian settings, listener conflict, activation, recall and quit OK
+synthetic UI record-setup 490 524
+recorder Apply, defaults, cancellation OK
+recorder shortcut conflict and declined fallback, no output OK
+countdown cancellation, no output OK
+synthetic UI record-active 264 147
+recorder region, reloaded global pause/resume/stop, release and MP4 structure OK 2692
+corrupt preference refusal OK

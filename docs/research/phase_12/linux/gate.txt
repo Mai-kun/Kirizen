@@ -1,0 +1,126 @@
+Finished `release` profile [optimized] target(s) in 1.71s
+    Finished `release` profile [optimized] target(s) in 0.25s
+     Running unittests src/lib.rs ($CARGO_TARGET_DIR/release/build/kirizen/b80f0ef996db03e9/out/kirizen-b80f0ef996db03e9)
+
+running 48 tests
+test codecs::tests::profile ... ignored, requires an explicit, fresh KIRIZEN_CODEC_FIXTURE directory for synthetic output
+test editor::bridge_tests::mismatched_frame_storage_cannot_change_document ... ok
+test editor::bridge_tests::null_handles_and_invalid_name_inputs_are_rejected ... ok
+test codecs::tests::channels_padding_and_limits ... ok
+test editor::bridge_tests::crop_lifetime_and_editor_promotion ... ok
+test editor::bridge_tests::rejects_bad_abi_shapes ... ok
+test editor::document::tests::alpha_and_steps_survive_geometry_and_undo ... ok
+test editor::document::tests::eraser_uses_unmarked_original_through_geometry ... ok
+test editor::document::tests::profile ... ignored, explicit synthetic long-history profile
+test editor::document::tests::exact_transforms_and_replay ... ok
+test editor::raster::tests::arrow_adds_wings_and_preserves_line ... ok
+test editor::document::tests::rejected_edits_keep_redo_and_branch_invalidates_save ... ok
+test editor::raster::tests::boxes_clip_and_preserve_alpha ... ok
+test editor::raster::tests::brush_crossing_words_clips_and_is_direction_independent ... ok
+test editor::raster::tests::invalid_commands_leave_destination_untouched ... ok
+test editor::document::tests::bounded_without_evicting_commands ... ok
+test editor::raster::tests::mask_clips_to_image_without_changing_row_pitch ... ok
+test editor::raster::tests::crossing_highlighter_blends_once_and_erase_restores_source ... ok
+test editor::raster::tests::number_changes_disc_and_two_heads_are_symmetric ... ok
+test editor::raster::tests::shapes_follow_inclusive_endpoints_and_inward_stroke ... ok
+test editor::raster::tests::sliding_filter_matches_direct_neighbors ... ok
+test editor::raster::tests::straight_alpha_has_no_dark_halo ... ok
+test export::tests::extension_must_match_known_encoder ... ok
+test export::tests::handles_short_writes_and_never_ignores_last_idat_failure ... ok
+test export::tests::includes_padding_and_encoder_rows_in_budget ... ok
+test export::tests::incomplete_encoder_input_fails_at_finish ... ok
+test export::tests::straight_alpha_excludes_hidden_color_and_padding ... ok
+test image::tests::alpha_is_explicit_and_survives_cropping ... ok
+test image::tests::budget_includes_source_padding_and_output_before_allocation ... ok
+test image::tests::invalid_geometry_never_clamps ... ok
+test image::tests::layout_is_more_than_byte_length ... ok
+test image::tests::reverse_seam_crop_outlives_padded_source ... ok
+test image::tests::single_pixel_preserves_bgr_and_reserved_byte ... ok
+test input::tests::packed_samples_and_straight_alpha ... ok
+test input::tests::reject_dimensions_before_reading_any_image_data ... ok
+test input::tests::requires_a_complete_frame_and_valid_end ... ok
+test lasso::tests::concave_shape_matches_preview_and_excludes_all_channels ... ok
+test lasso::tests::rejects_empty_and_limits_and_wrong_shape ... ok
+test naming::bounded_component ... ok
+test redact::tests::profile ... ignored, requires synthetic profile directory
+test redact::tests::twins ... ok
+test stitch::tests::ignore_padding_and_reserved_channel ... ok
+test stitch::tests::multiple_frames_fixed_edges_and_end ... ok
+test stitch::tests::profile ... ignored, lead-only synthetic stitch timing in release mode
+test stitch::tests::reject_unproven_seams_without_mutation ... ok
+test export::local::refuse_secondary_link_to_sensitive_stage ... ok
+test export::local::refuse_moved_parent_and_clean_up_only_original_directory ... ok
+test export::local::no_replace_even_when_stage_changes ... ok
+
+test result: ok. 44 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+    Finished `release` profile [optimized] target(s) in 0.20s
+Linking kirizen
+Linking kirizen-recorder
+media: bounds, duplicate PTS, missing audio and failed final write rejected
+MP4 318x180 1.000s 30 requested fps, 29 decoded frames, skipped slot 3, stereo AAC 48000 Hz 48128 samples, 1000 Hz 0.2451, 2000 Hz 0.2474
+MP4 318x180 1.000s 60 requested fps, 59 decoded frames, skipped slot 3
+GIF 319x181 1.000s 10 requested fps, 9 decoded frames, skipped slot 3
+PipeWire injected static refresh, stale timeout, revoke, pause and failure OK
+recording preferences: defaults, formats, limits, hint IDs, stale writes and unsafe files OK
+    Finished `release` profile [optimized] target(s) in 0.10s
+     Running unittests src/lib.rs ($CARGO_TARGET_DIR/release/build/kirizen/b80f0ef996db03e9/out/kirizen-b80f0ef996db03e9)
+
+running 4 tests
+test codecs::tests::profile ... ok
+test editor::document::tests::profile ... ok
+test redact::tests::profile ... ok
+test stitch::tests::profile ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 2.84s
+
+$CARGO_TARGET_DIR/release/kirizen: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=badfffec4b812669798f8e84e04368a102994529, for GNU/Linux 3.2.0, with debug_info, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgtk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpangocairo-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpango-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libatk-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcairo.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk_pixbuf-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libxcb.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+GLIBC_2.39
+213c4306c4cc6be84462f4fb8310bfe1b045d877300e36d051c7dec1caf4196f  $CARGO_TARGET_DIR/release/kirizen
+$CARGO_TARGET_DIR/release/kirizen-recorder: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=2a79357ad9085d4bbbb12657d62cbff3661b4722, for GNU/Linux 3.2.0, with debug_info, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgtk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpangocairo-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpango-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libatk-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcairo.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk_pixbuf-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libxcb.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpipewire-0.3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpulse.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libavformat.so.60]
+ 0x0000000000000001 (NEEDED)             Shared library: [libavcodec.so.60]
+ 0x0000000000000001 (NEEDED)             Shared library: [libavutil.so.58]
+ 0x0000000000000001 (NEEDED)             Shared library: [libswscale.so.7]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+GLIBC_2.39
+162d8a57c43bee8fd630822776912e590a0ab4c78d4dcd4b158b9d7307426049  $CARGO_TARGET_DIR/release/kirizen-recorder
+3.24.41
+2.80.0
+1.15
+1.0.5
+16.1
+60.31.102
+60.16.100
+58.29.100
+7.5.100

@@ -2,11 +2,13 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Windows OCR works offline with installed recognition languages. A separate Windows recorder saves MP4 and GIF locally.
 
-**Windows candidate under qualification.** See the [package guide](docs/DISTRIBUTION.md), [verification matrix](docs/research/phase_8_1/MATRIX.md) and [Phase 8.1 report](docs/research/PHASE_8_1_REPORT.md) for limitations. Packages are private and unsigned. Update checks are disabled.
+**0.1.2 · Private evaluation.** See the [Windows package guide](docs/DISTRIBUTION.md), [capability matrix](docs/research/phase_12/MATRIX.md) and [hardening report](docs/research/FINAL_HARDENING_REPORT.md) for verification and remaining release requirements. Packages are private and unsigned. Update checks are disabled.
 
 ## Experimental Linux x86-64
 
 Run `bash linux/build.sh gate` from the repository root with the [native prerequisites](linux/DEPENDENCIES.md) and a Rust 2024 toolchain. This builds `target/release/kirizen` and `target/release/kirizen-recorder` unless CARGO_TARGET_DIR is set. Use `./kirizen --diagnose`, `./kirizen --settings` or `./kirizen` from that directory. The private native archive and AppImage both use host libraries.
+
+For recording use `./kirizen --record`. Apply saves preferences. Confirm microphone use separately for each attempt. Keep the control panel outside the capture area. For startup failures use `./check-runtime.sh` beside the native binaries or pass `--check-runtime` to the AppImage.
 
 Read the [Linux guide](linux/USAGE.md), [capability matrix](docs/research/phase_9_11/MATRIX.md) and [implementation report](docs/research/PHASE_9_11_REPORT.md). Linux is native-unqualified. X11 captures visible root pixels. Wayland requests authorization and a portal-created file may persist independently of history. Use Ctrl+Shift+F8 and Ctrl+Shift+F9 with the Linux listener where granted. Paste while the visible clipboard owner remains open.
 

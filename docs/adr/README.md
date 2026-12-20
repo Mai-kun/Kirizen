@@ -16,6 +16,8 @@
 
 - [0010 - Linux desktop and media boundary](0010-linux-desktop.md) - **Proposed** for the experimental x86-64 port. Native qualification deferred by the owner.
 
+- [0011 · Recorder lifetime and private Linux packaging](0011-recorder-lifetime.md) — **Proposed** for the hardened experimental adapter.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog

@@ -21,3 +21,5 @@ Reassess the tooling after installation, locked-process and rollback testing. Re
 ## Phase 8.1 amendment · Proposed
 
 Create the manifest once in a fresh directory. Review payload and document digests against build inputs and retain the reference separately. Verification consumes the trusted copy, rejects aliases, checks exact membership and never refreshes checksums. Compare distributed bytes to the same reference even after repacking or relocation. Do not infer signing, update authority or a successful MSI transaction from matching digests. Require the [offline guest gate](../../packaging/LIFECYCLE.md) before installation claims.
+
+The [0.1.2 hardening record](../research/FINAL_HARDENING_REPORT.md) keeps the 0.1.1 artifacts separate for rollback and upgrade testing. Review digests against independently retained references. Signing, release metadata and automatic update installation remain disabled pending owner-approved trust and recovery policy.

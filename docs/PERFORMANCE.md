@@ -108,3 +108,9 @@ Use the preserved Phase 8 binaries, current packaged hashes and identical foregr
 The [Xvfb smoke](research/phase_9_11/xvfb.txt) records one listener after two requests, its memory breakdown and two CPU tick readings. Other fixture processes can affect shared-page accounting. Neither this interval nor a requested video rate establishes native performance. Measure aggregate PSS, private clean and dirty pages, wakeups, graphics allocations and child lifetimes on the selected desktop. Keep the listener, tray, clipboard owner, editor and recorder costs visible separately. [ELF inspection](research/phase_9_11/linux.txt) distinguishes GTK linkage from recorder-only dependencies.
 
 The Windows 50 ms and 16.7 ms activation goals remain missed. The 1 MiB minimal Windows Private Working Set objective is unchanged. This port supplies no replacement latency measurement or Linux numeric memory limit.
+
+## Private 0.1.2
+
+The [source review](research/phase_12/WINDOWS_REVIEW.md) retained the single-pass dimming path. Removing mandatory validation, focus or first-paint work would change the benchmark contract. The 0.1.1 reference was verified for a six-pair direct and resident comparison. The [observer](research/phase_12/windows/vs81-direct.jsonl) stopped before sampling after 60 seconds of competing compilation. The later preflight still saw a compiler. No 0.1.2 percentile or comparative gain is available. The [0.1.1 loaded observations](research/PHASE_8_1_REPORT.md) remain historical.
+
+In the [final isolated Xvfb exercise](research/phase_12/linux/resume.txt) listener RSS was 11,476 KiB, PSS 3,802 KiB and private clean plus dirty 1,472 KiB. CPU tick counters were unchanged across two seconds. This is diagnostic only. Account for the AppImage runtime and blocked launcher shells when used. Neither native Linux performance nor Windows Private Working Set is established by this sample.

@@ -1,0 +1,24 @@
+kirizen-0.1.2-experimental-linux-x86_64.tar.xz: OK
+kirizen-0.1.2-experimental-linux-x86_64.AppImage: OK
+213c4306c4cc6be84462f4fb8310bfe1b045d877300e36d051c7dec1caf4196f  $CARGO_TARGET_DIR/release/kirizen
+162d8a57c43bee8fd630822776912e590a0ab4c78d4dcd4b158b9d7307426049  $CARGO_TARGET_DIR/release/kirizen-recorder
+Both binary pairs, documents, licenses and AppDir entry assets match
+kirizen ELF OK
+kirizen-recorder ELF OK
+kirizen ELF OK
+kirizen-recorder ELF OK
+Missing component reported
+No local graphical session
+AppRun returned the headless child failure status
+AppRun held simulated child lease and preserved launcher status
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr=engine-missing required=/usr/bin/tesseract models=eng,rus
+ocr_eng=0 ocr_rus=0 clipboard_display=0 preferences=valid
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+aac=1 recorder_preferences=valid
+h264=libx264 gif=gif pulse=0 monitors=0 inputs=0 pipewire=requires-grant
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr=engine-missing required=/usr/bin/tesseract models=eng,rus
+ocr_eng=0 ocr_rus=0 clipboard_display=0 preferences=valid
+No local graphical session
+headless capture refused

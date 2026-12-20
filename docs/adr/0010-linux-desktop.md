@@ -17,3 +17,5 @@ Use the same image-oriented selector on a recording preview. Acquire a single au
 ## Evidence and revisit conditions
 
 See the [report](../research/PHASE_9_11_REPORT.md), [capability matrix](../research/phase_9_11/MATRIX.md) and [runtime requirements](../../linux/DEPENDENCIES.md). Revisit benefits, UI cost, access grants, release baseline, distribution rights, failure handling and accessibility after an actual desktop is selected. Keep both packages experimental.
+
+[ADR 0011](0011-recorder-lifetime.md) records the Phase 12 changes to this private ABI, stream policy, controls, staging and AppImage lifetime. See the [current matrix](../research/phase_12/MATRIX.md) for implementation and verification limits.

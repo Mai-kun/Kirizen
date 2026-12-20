@@ -69,3 +69,7 @@ A request with an enabled audio source must expose its state and surface endpoin
 ## Owner-approved Linux qualification scope
 
 Windows 11 x64 remains primary. Implement maximum practical Linux parity now. Defer native qualification across distributions, compositors and desktops until the owner selects an environment. This changes the evidence required for the combined implementation milestone only. PL-02 to PL-04 remain product goals. Label builds experimental and report compilation, automated fixtures, runtime prerequisites and actual native coverage separately in the [matrix](research/phase_9_11/MATRIX.md). Do not assign routine QA to the owner. Flatpak and ARM64 remain deferred.
+
+## Phase 12 private acceptance boundary
+
+Windows 11 x64 stays primary. Linux x86-64 remains experimental. Preserve distinct MP4 and GIF settings, explicit microphone consent per attempt, no fallback to another endpoint, visible controls, conflict feedback, clean shortcut release and refusal to publish a recording after known acquisition failure. A disabled microphone or missing permission must never trigger microphone acquisition. Keep optional history off by default. [Acceptance criteria](research/phase_12/MATRIX.md) separate implementation from deferred desktop testing. No public release or production update channel is authorized.

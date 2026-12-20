@@ -76,3 +76,9 @@ F6 reveals the center of the image after a pan, or the pending keyboard mark’s
 Use GTK 3 controls with native labels and focus traversal, symbolic theme icons, Pango text and Cairo canvas drawing. Kirizen applies six-pixel corner radii, a two-pixel solid accent focus indicator on common controls, contrast-selected action text and a selected-tab underline. Defer to detected HighContrast themes. Follow the preferred dark variant where available. Application labels use English or Russian. Toolkit dialogs and icon availability depend on the host. Motion and output beep are independent preferences.
 
 Fit responds to canvas allocation. Manual zoom and actual size preserve their distinct scale rules. Resizing reuses the committed preview. F6 focuses the canvas. A separate visible clipboard window explains ownership. Recording controls remain visible and may enter the frame. See [Linux controls](../linux/USAGE.md). Native fractional scaling, high contrast, screen readers and final visual quality still require desktop review.
+
+## Recording interaction on Linux
+
+The GTK recorder separates source and format, sound, and timing and shortcuts. Apply persists a profile without starting a capture. Changing format swaps rate, duration, output height and cursor preferences. GIF disables audio. A remembered input is distinct from the unchecked session permission. Starting requires an explicit file and source. Escape cancels the optional countdown. The recording panel shows active time, skipped slots, source signal status and the scope of the shortcuts. Keep it outside the selected area when possible. Full-screen capture can include the panel. Controls remain visible during finalization.
+
+F6 exposes the editor canvas with a localized accessible name and keyboard instructions. Leaving the canvas cancels an unfinished gesture. Alt and system combinations remain available to the toolkit. Native scaling and assistive technology remain unqualified.

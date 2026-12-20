@@ -1,0 +1,8 @@
+running 1 test
+test synthetic_recording ... hardware Ok(["NVIDIA H.264 Encoder MFT"]) endpoints Ok(4) Ok(3)
+encoder_hardware_attribute=Some(true)
+encoder_negotiated="NVIDIA H.264 Encoder MFT" encoder_identity_source=registered_url
+vetoed silent fixture: System audio · No packets received. Check the incomplete file.
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 3.00s
