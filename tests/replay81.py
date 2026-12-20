@@ -2,6 +2,7 @@
 
 Response is the first external selection observation. Keep all trials, including
 first use and busy intervals, in each batch's descriptive nearest-rank results.
+Loaded stability is supplemental and cannot satisfy the ordinary idle gate.
 """
 import argparse
 import json
@@ -22,9 +23,26 @@ def read(path):
     return [json.loads(line) for line in path.read_text("utf-8-sig").splitlines()]
 
 
-def release(folder):
+def release(folder, names=EXES):
     return {r["exe"]: [r["sha256"], r["bytes"]] for r in read(folder / "imports.jsonl")
-            if r["folder"] == "release" and r["exe"] in EXES}
+            if r["folder"] == "release" and r["exe"] in names}
+
+
+def candidate_hashes(folder):
+    names = {*EXES, "kirizen-recorder.exe", "kirizen-settings.exe"}
+    imports = manifest = None
+    if (folder / "imports.jsonl").is_file():
+        imports = {name: pair[0] for name, pair in release(folder, names).items()}
+    if (folder / "manifest.json").is_file():
+        payload = json.loads((folder / "manifest.json").read_text("utf-8-sig"))["payload"]
+        manifest = {name: digest for name, digest in payload.items() if name.endswith(".exe")}
+    for hashes in (imports, manifest):
+        if hashes is not None:
+            require(hashes.keys() == names and all(re.fullmatch("[0-9a-f]{64}", digest)
+                                                    for digest in hashes.values()), "release hashes")
+    if imports is not None and manifest is not None:
+        require(imports == manifest, "manifest and release import hashes differ")
+    return imports or manifest
 
 
 def schedule(suite, reverse):
@@ -120,6 +138,65 @@ def activation(rows, trials, baseline):
     return out
 
 
+def idle_window(samples, owner, hz):
+    report = app.idle(samples, owner, hz)
+    require(all(b[key] >= a[key] for a, b in zip(samples, samples[1:])
+                for key in ("kernel_100ns", "user_100ns")), "decreasing idle CPU counter")
+    if any("compiler_visible" in s for s in samples):
+        checks = [s for s in samples if "compiler_visible" in s]
+        require([s["seq"] for s in checks] == list(range(0, 301, 30))
+                and all(isinstance(s["compiler_visible"], bool) for s in checks), "idle compiler checks")
+        report["compiler_checks"] = len(checks)
+        report["compiler_visible_seq"] = [s["seq"] for s in checks if s["compiler_visible"]]
+    return report
+
+
+def stability(rows, trials, hz):
+    # The loaded profile discards launch, response and exit timestamps. Only
+    # process snapshots, outcome and exit code survive for each worker.
+    require([r["kind"] for r in rows] == ["host", "registration"] + ["idle"] * 301
+            + ["trial"] * 100 + ["idle"] * 301 + ["resident", "end"], "stability sequence")
+    preflight, = rows[0]["preflight"]
+    require(preflight["functional_only"] is True and isinstance(preflight["compiler"], bool)
+            and isinstance(rows[-1]["compiler"], bool), "stability preflight or end")
+    initial, stop = rows[1]["initial"], rows[-2]
+    owner = app.identity(initial)
+    app.sample(initial, owner)
+    require(owner == app.identity(stop) and initial["freq"] == hz and stop["code"] == 0
+            and stop["request"] <= stop["ready"] <= initial["sample_start"]
+            and stop["shutdown"][0] <= stop["exit"] and stop["created"] <= stop["exit_filetime"],
+            "stability listener")
+    out = dict(compiler_preflight=preflight["compiler"], listener_exit_code=stop["code"])
+    before, after = ([s for s in rows if s["kind"] == "idle" and s["phase"] == phase]
+                     for phase in ("before", "after"))
+    out["before"] = idle_window(before, owner, hz)
+    out["after"] = idle_window(after, owner, hz)
+    for phase in ("before", "after"):
+        require("compiler_checks" in out[phase], "missing stability compiler checks")
+    require(initial["sample_end"] <= before[0]["start"]
+            and after[-1]["sample_end"] <= stop["shutdown"][0], "stability idle boundaries")
+
+    previous = before[-1]["sample_end"]
+    seen = set()
+    for n, t in enumerate(trials):
+        require(t["seq"] == n and t["case"] == ("save" if n % 10 == 9 else "fast")
+                and t["status"] == "ok" and t["code"] == 0
+                and isinstance(t["compiler_after"], bool), f"stability outcome {n}")
+        worker, listener = t["worker"], t["listener"]
+        key = app.identity(worker)
+        app.sample(worker, key)
+        app.sample(listener, owner)
+        require(key not in seen and key[0] != owner[0] and key[1] >= owner[1]
+                and worker["freq"] == listener["freq"] == hz
+                and previous <= worker["sample_start"]
+                and worker["sample_end"] <= listener["sample_start"], f"stability samples {n}")
+        seen.add(key)
+        previous = listener["sample_end"]
+    require(previous <= after[0]["start"], "stability worker overlap")
+    return out | dict(distinct_workers=len(seen), zero_exit_codes=len(trials),
+                      compiler_after_count=sum(t["compiler_after"] for t in trials))
+
+
 def lifetime(rows, trials, suite, hz):
     initial, = (r["initial"] for r in rows if r["kind"] == "registration")
     stop, = (r for r in rows if r["kind"] == "resident")
@@ -130,7 +207,7 @@ def lifetime(rows, trials, suite, hz):
         for phase, start, end in (("before", initial["sample_end"], trials[0]["request"]),
                                   ("after", trials[-1]["exit"], stop["shutdown"][0])):
             samples = [r for r in rows if r["kind"] == "idle" and r["phase"] == phase]
-            out[phase] = app.idle(samples, app.identity(initial), hz)
+            out[phase] = idle_window(samples, app.identity(initial), hz)
             require(start <= samples[0]["start"] and samples[-1]["sample_end"] <= end, "idle overlap")
         return out
 
@@ -156,7 +233,14 @@ def replay(path, suite, candidate):
     trials = [r for r in rows if r.get("kind") == "trial"]
     if not rows or rows[-1].get("kind") != "end":
         out = dict(complete=False, observations=len(rows), attempted=len(trials))
-        if trials:
+        if suite == "stability":
+            out["idle_samples"] = {p: sum(r.get("kind") == "idle" and r["phase"] == p for r in rows)
+                                   for p in ("before", "after")}
+            out["zero_exit_codes"] = sum(t.get("code") == 0 for t in trials)
+            out["failed_seq"] = [t["seq"] for t in trials if t["status"] != "ok"]
+            if rows and rows[0].get("kind") == "host" and candidate is not None:
+                require(rows[0]["hashes"] == {name: candidate[name] for name in EXES}, "candidate release")
+        elif trials:
             out["partial"] = {}
             for label in sorted({t.get("version", t["case"]) for t in trials}):
                 group = [t for t in trials if t.get("version", t["case"]) == label]
@@ -176,8 +260,11 @@ def replay(path, suite, candidate):
         out["hashes"] = {name: pair[0] for name, pair in build.items()}
     else:
         out["hashes"] = {name: host["hashes"][name] for name in EXES}
-    if candidate is not None and suite in ("direct", "resident", "idle", "lifecycle"):
-        require(out["hashes"] == {name: candidate[name][0] for name in EXES}, "candidate release")
+    if candidate is not None and suite in ("direct", "resident", "idle", "lifecycle", "stability"):
+        require(out["hashes"] == {name: candidate[name] for name in EXES}, "candidate release")
+    if suite == "stability":
+        require(candidate is not None, "missing stability hash reference")
+        return out | stability(rows, trials, host["freq"])
     if suite == "lifecycle":
         report = app.replay(path)
         require(not report["failed_sequences"], "lifecycle failures")
@@ -189,7 +276,11 @@ def replay(path, suite, candidate):
 
 
 def main(folder):
-    candidate = release(folder) if (folder / "imports.jsonl").is_file() else None
+    try:
+        candidate = candidate_hashes(folder)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        print(json.dumps(dict(invalid=str(error), source="candidate hashes")))
+        return 1
     completed = set()
     invalid = False
     for path in sorted(folder.rglob("*.jsonl")):
@@ -198,7 +289,7 @@ def main(folder):
             suite = "before"
         elif match := re.match(r"vs8-(direct|resident|timing)", name):
             suite = match[1]
-        elif match := re.match(r"(lifecycle|dispatch|idle|steady)", name):
+        elif match := re.match(r"(lifecycle|dispatch|idle|steady|stability)", name):
             suite = "idle" if match[1] == "steady" else match[1]
         else:
             continue
@@ -209,9 +300,13 @@ def main(folder):
         except (ValueError, KeyError, TypeError, IndexError) as error:
             result = dict(complete=False, invalid=str(error))
             invalid = True
+        if suite == "stability":
+            result.update(functional_only=True, scored=False)
         print(json.dumps(dict(source=path.relative_to(folder).as_posix(), suite=suite, **result)))
     missing = sorted(SUITES - completed)
-    print(json.dumps(dict(missing=missing, invalid=invalid, candidate_manifest=candidate is not None)))
+    print(json.dumps(dict(missing=missing, invalid=invalid,
+                          candidate_manifest=(folder / "manifest.json").is_file(),
+                          candidate_imports=(folder / "imports.jsonl").is_file())))
     return int(bool(missing) or invalid)
 
 

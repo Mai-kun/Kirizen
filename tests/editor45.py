@@ -232,7 +232,7 @@ def exercise(p, row, package, src):
     file.unlink()
 
 
-def run(write):
+def run(write, functional=False):
     a.ensure_idle()
     require(not r.find(EDITOR, None), "existing editor")
     with gate.install() as package:
@@ -253,7 +253,10 @@ def run(write):
                     encoding="utf-8")
                 row = dict(kind="editor", seq=seq, language=language, theme=theme, status="failed")
                 try:
-                    row["deferred_s"] = gate.quiet()
+                    if functional:
+                        row.update(functional_only=True, compiler_before=gate.compilers())
+                    else:
+                        row["deferred_s"] = gate.quiet()
                     with a.covered(37, row) as scene:
                         # The normal editor is not topmost. Demote only our synthetic backing.
                         check(position(scene.hwnd, -2, 0, 0, 0, 0, 0x13))
@@ -290,6 +293,10 @@ def replay(path):
                 <= row["exit"], "event order")
         for s in ("initial", "undo", "redo", "before_save", "saved"):
             require((row[s]["pid"], row[s]["created"]) == (row["pid"], row["created"]), "subject")
+    if any(row.get("functional_only") for row in rows):
+        require(all(row.get("functional_only") for row in rows), "mixed purposes")
+        return dict(functional_only=True, attempts=len(rows), failed=0,
+                    decoded=sum(bool(row["decoded"]) for row in rows))
     def timing(start, end):
         def tick(value):
             return value[0] if isinstance(value, list) else value
@@ -308,10 +315,11 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--control45", action="store_true")
+    parser.add_argument("--functional",action="store_true",help="verify native outputs without scoring latency")
     args = parser.parse_args()
     if args.control45:
         a.BIN = a.ROOT/"target/control45"
     if not args.replay:
         with args.log.open("x", encoding="utf-8", newline="\n") as out:
-            run(lambda row: print(json.dumps(row, separators=(",", ":")), file=out, flush=True))
+            run(lambda row: print(json.dumps(row, separators=(",", ":")), file=out, flush=True), functional=args.functional)
     print(json.dumps(replay(args.log), indent=2))
