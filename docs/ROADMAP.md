@@ -6,6 +6,8 @@ Windows-first delivery includes a Linux compatibility review for each significan
 
 **Combined phases 9 through 11 authorize Linux implementation and experimental private packages.** Windows remains the primary validation platform. Preserve the [Windows candidate and release gates](research/PHASE_8_1_REPORT.md). The owner has deferred comprehensive Linux desktop qualification until a distribution, desktop and compositor are chosen. Use portable tests and limited available smoke fixtures. No public release.
 
+The [combined implementation](research/PHASE_9_11_REPORT.md) delivers experimental functionality under the owner-approved reduced verification scope. The native session, distribution and release checks in the 9 through 11 rows remain future qualification work. The next decision is cross-platform hardening scope, including the unresolved Windows gates and a selected Linux host.
+
 ## Stage gates
 
 | Phase and objective | Depends on | Deliverable and exit gate | Performance and security evidence |

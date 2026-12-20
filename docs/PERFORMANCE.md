@@ -102,3 +102,9 @@ Use the preserved hashes of the Phase 7 ordinary release, disposable portable pr
 ## Qualified comparisons for 8.1
 
 Use the preserved Phase 8 binaries, current packaged hashes and identical foreground fixture. Report setup, first use, response and steady observations separately. Record the [paired comparison](research/PHASE_8_1_REPORT.md) including both slow and failed attempts. Account for the temporary menu process while visible, the listener after dismissal and after disabling tray, then the minimal profile before and after 100 real worker requests. Treat quiet audio, received packets and decoded signal as distinct measurements.
+
+## Combined Linux implementation evidence
+
+The [Xvfb smoke](research/phase_9_11/xvfb.txt) records one listener after two requests, its memory breakdown and two CPU tick readings. Other fixture processes can affect shared-page accounting. Neither this interval nor a requested video rate establishes native performance. Measure aggregate PSS, private clean and dirty pages, wakeups, graphics allocations and child lifetimes on the selected desktop. Keep the listener, tray, clipboard owner, editor and recorder costs visible separately. [ELF inspection](research/phase_9_11/linux.txt) distinguishes GTK linkage from recorder-only dependencies.
+
+The Windows 50 ms and 16.7 ms activation goals remain missed. The 1 MiB minimal Windows Private Working Set objective is unchanged. This port supplies no replacement latency measurement or Linux numeric memory limit.

@@ -1,0 +1,7 @@
+{"name": "black1.png", "chunks": ["IHDR", "IDAT", "IDAT", "IEND"], "exact": true, "identical": true}
+{"name": "black2.png", "chunks": ["IHDR", "IDAT", "IDAT", "IEND"], "exact": true, "identical": true}
+{"name": "gradient.png", "size": "1920x1080", "max_error": 0, "mae_rgb": [0.0, 0.0, 0.0]}
+{"name": "q60.jpg", "size": "1920x1080", "max_error": 5, "mae_rgb": [0.8891358024691358, 0.7300192901234568, 1.0475612461419752]}
+{"name": "q90.jpg", "size": "1920x1080", "max_error": 4, "mae_rgb": [0.5172907021604938, 0.32623408564814815, 0.5692259837962963]}
+{"name": "gradient.webp", "size": "1920x1080", "max_error": 0, "mae_rgb": [0.0, 0.0, 0.0]}
+{"name": "alpha.webp", "size": "1920x1080", "max_error": 0, "mae_rgb": []}

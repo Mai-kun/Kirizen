@@ -14,11 +14,13 @@
 
 - [0009 · Private Windows candidate](0009-private-windows-candidate.md) — **Proposed** for local packaging and trust limits.
 
+- [0010 - Linux desktop and media boundary](0010-linux-desktop.md) - **Proposed** for the experimental x86-64 port. Native qualification deferred by the owner.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog
 
-All rows have status **Proposed**. Candidates guide experiments. Review Linux constraints now using [platform capabilities](../research/LINUX_PLATFORM.md), [UI evidence](../research/CROSS_PLATFORM_UI.md) and [ownership and measurement](../research/CROSS_PLATFORM_ARCHITECTURE.md). Defer Linux backend selection and execution to the port unless explicitly authorized earlier. [Prototype IDs](../TESTING.md) identify the earliest useful evidence. They impose no deadline to choose.
+All rows have status **Proposed**. Candidates guide experiments. Review Linux constraints now using [platform capabilities](../research/LINUX_PLATFORM.md), [UI evidence](../research/CROSS_PLATFORM_UI.md) and [ownership and measurement](../research/CROSS_PLATFORM_ARCHITECTURE.md). The experimental port is authorized. Defer native qualification and distribution claims. [Prototype IDs](../TESTING.md) identify the earliest useful evidence. They impose no deadline to choose.
 
 | Decision | Candidates or question | Evidence needed |
 | --- | --- | --- |

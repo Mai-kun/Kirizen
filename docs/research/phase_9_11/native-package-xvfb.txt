@@ -1,0 +1,14 @@
+session=x11 x11_root=1 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr_eng=0 ocr_rus=0 clipboard_display=1 preferences=valid
+session=x11 x11_root=1 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+h264=libx264 gif=gif pulse=0 monitors=0 inputs=0 pipewire=requires-grant
+settings apply and reload OK
+history disabled, settings lifecycle OK
+capture 261 161 3 2468ac24
+editor open, resize, Fit, actual, rotate, undo, redo, close OK
+lasso alpha and collision OK 200 179
+Xvfb isolated live clipboard, enabled history count retention OK
+listener idle 2s ticks ('2', '1') ('2', '1') ['Rss:               11472 kB', 'Pss:                3801 kB', 'Private_Clean:         0 kB', 'Private_Dirty:      1448 kB']
+Russian settings, listener conflict, activation, recall and quit OK
+recorder panel and cancellation OK
+corrupt preference refusal OK

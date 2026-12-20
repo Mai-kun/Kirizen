@@ -1,0 +1,206 @@
+cargo fmt --all -- --check
+cargo clippy --release --frozen --all-targets -- -D warnings
+    Checking kirizen v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 12.85s
+cargo clippy --release --frozen --all-targets --features timing -- -D warnings
+    Checking kirizen v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 8.04s
+cargo test --frozen --release --all-targets --features timing -- --test-threads=1
+   Compiling kirizen v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 1m 17s
+     Running unittests src\lib.rs (target\release\build\kirizen/b371f6f489908da4\out\kirizen-b371f6f489908da4.exe)
+
+running 40 tests
+test clipboard::tests::combined_budget_and_allocation_failure ... ok
+test clipboard::tests::contention ... ignored, temporarily opens and closes the clipboard without reading or changing it
+test clipboard::tests::exact_bottom_up_bgr_and_zero_padding ... ok
+test clipboard::tests::isolated_failures ... ignored, requires a private KirizenFixture_ window station
+test clipboard::tests::marker_and_image_rejection_preserve_ownership ... ok
+test clipboard::tests::read_back_unpublished_global_memory ... ok
+test clipboard::tests::simulated_handoff_with_failed_cleanup_never_reclaims_image ... ok
+test config::storage::concurrent_save_crash_remnant_and_corruption ... ok
+test config::tests::defaults_migration_and_unicode_round_trip ... ok
+test config::tests::reject_invalid_settings_and_reserved_chords ... ok
+test config::tests::shortcuts_are_not_defaults ... ok
+test export::local::cleanup_preserves_both_errors_without_delete_access ... ok
+test export::tests::extension_must_match_known_encoder ... ok
+test export::tests::handles_short_writes_and_never_ignores_last_idat_failure ... ok
+test export::tests::includes_padding_and_encoder_rows_in_budget ... ok
+test export::tests::incomplete_encoder_input_fails_at_finish ... ok
+test export::tests::straight_alpha_excludes_hidden_color_and_padding ... ok
+test image::tests::alpha_is_explicit_and_survives_cropping ... ok
+test image::tests::budget_includes_source_padding_and_output_before_allocation ... ok
+test image::tests::invalid_geometry_never_clamps ... ok
+test image::tests::layout_is_more_than_byte_length ... ok
+test image::tests::reverse_seam_crop_outlives_padded_source ... ok
+test image::tests::single_pixel_preserves_bgr_and_reserved_byte ... ok
+test input::tests::packed_samples_and_straight_alpha ... ok
+test input::tests::reject_dimensions_before_reading_any_image_data ... ok
+test input::tests::requires_a_complete_frame_and_valid_end ... ok
+test integration::logon::tests::exact_command_only ... ok
+test integration::logon::tests::reject_unsafe_or_oversized_commands ... ok
+test locale::translations_are_complete ... ok
+test naming::bounded_component ... ok
+test smooth::tests::coverage_converts_colorref_and_preserves_partial_alpha ... ok
+test smooth::tests::curves_and_round_joins_over_synthetic_pixels ... ok
+test smooth::tests::reject_empty_overflowing_and_excessive_surfaces ... ok
+test smooth::tests::synthetic_dpi_edge_coverage ... ok
+test theme::tests::color_order ... ok
+test tray::popup::tests::arguments_are_only_bounded_display_values ... ok
+test tray::popup::tests::only_a_complete_known_exit_code_dispatches ... ok
+test windows::tests::disjoint_exact_cover_and_identity ... ok
+test windows::tests::native_failures ... ignored, requires the covered, authorized synthetic desktop
+test windows::tests::strict_active_color ... ok
+
+test result: ok. 37 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src\main.rs (target\release\build\kirizen/984ffc328690616c\out\kirizen-984ffc328690616c.exe)
+
+running 48 tests
+test codecs::tests::channels_padding_and_limits ... ok
+test codecs::tests::profile ... ignored, requires an explicit, fresh KIRIZEN_CODEC_FIXTURE directory for synthetic output
+test color::tests::hsv_endpoints_and_wrap ... ok
+test color::tests::original_rgb_at_edges_and_padded_rows ... ok
+test editor::document::tests::alpha_and_steps_survive_geometry_and_undo ... ok
+test editor::document::tests::bounded_without_evicting_commands ... ok
+test editor::document::tests::eraser_uses_unmarked_original_through_geometry ... ok
+test editor::document::tests::exact_transforms_and_replay ... ok
+test editor::document::tests::profile ... ignored, explicit synthetic long-history profile
+test editor::document::tests::rejected_edits_keep_redo_and_branch_invalidates_save ... ok
+test editor::paint::tests::checker_ignores_hidden_colors ... ok
+test editor::paint::tests::preview_projects_the_same_pixels_as_hit_testing ... ok
+test editor::raster::tests::arrow_adds_wings_and_preserves_line ... ok
+test editor::raster::tests::boxes_clip_and_preserve_alpha ... ok
+test editor::raster::tests::brush_crossing_words_clips_and_is_direction_independent ... ok
+test editor::raster::tests::crossing_highlighter_blends_once_and_erase_restores_source ... ok
+test editor::raster::tests::invalid_commands_leave_destination_untouched ... ok
+test editor::raster::tests::mask_clips_to_image_without_changing_row_pitch ... ok
+test editor::raster::tests::number_changes_disc_and_two_heads_are_symmetric ... ok
+test editor::raster::tests::shapes_follow_inclusive_endpoints_and_inward_stroke ... ok
+test editor::raster::tests::sliding_filter_matches_direct_neighbors ... ok
+test editor::raster::tests::straight_alpha_has_no_dark_halo ... ok
+test editor::text::tests::cyrillic_annotation_has_ink_and_background ... ok
+test editor::text::tests::reject_empty_multiline_and_excessive_text ... ok
+test editor::viewport::tests::pointer_round_trip ... ok
+test editor::viewport::tests::resize_modes ... ok
+test editor::viewport::tests::reveal_keyboard_cursor_after_pan ... ok
+test history::tests::private_history ... ok
+test lasso::tests::concave_shape_matches_preview_and_excludes_all_channels ... ok
+test lasso::tests::rejects_empty_and_limits_and_wrong_shape ... ok
+test modes::tests::signed_geometry_and_partial_windows ... ok
+test ocr::tests::gray_handles_stride_and_alpha ... ok
+test ocr::tests::installed_languages ... ignored, explicit local OCR language qualification using synthetic Segoe UI text
+test ocr::tests::selection_uses_full_unicode_edit_offsets ... ok
+test overlay::tests::drag_and_move ... ok
+test overlay::tests::explicit_output_only ... ok
+test overlay::tests::magnifier_samples_undimmed_pixels_and_restores_selection ... ok
+test overlay::tests::redraw_matches_fresh_composition_and_keeps_source_unchanged ... ok
+test overlay::tests::strip_moves_only_to_an_unobstructed_edge ... ok
+test redact::tests::profile ... ignored, requires synthetic profile directory
+test redact::tests::twins ... ok
+test session::tests::independent_outcomes_and_cancellation ... ok
+test session::tests::picker_requires_an_explicit_action ... ok
+test session::tests::timestamp_is_a_single_utc_basename ... ok
+test stitch::tests::ignore_padding_and_reserved_channel ... ok
+test stitch::tests::multiple_frames_fixed_edges_and_end ... ok
+test stitch::tests::profile ... ignored, lead-only synthetic stitch timing in release mode
+test stitch::tests::reject_unproven_seams_without_mutation ... ok
+
+test result: ok. 43 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src\bin\kirizen-listener.rs (target\release\build\kirizen/3ca110353c60a456\out\kirizen_listener-3ca110353c60a456.exe)
+
+running 2 tests
+test tests::reject_other_commands_and_mismatched_chords ... ok
+test timing::trace_keeps_first_events_and_one_overflow_marker ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\kirizen-recorder.rs (target\release\build\kirizen/ac9052d5915039a0\out\kirizen_recorder-ac9052d5915039a0.exe)
+
+running 39 tests
+test audio::tests::count_only_packets_that_contribute_to_the_timeline ... ok
+test audio::tests::counters_distinguish_silent_packets_pending_samples_and_mixed_output ... ok
+test audio::tests::fresh_audio_replaces_only_the_overlapping_estimate ... ok
+test audio::tests::missing_clock_at_start_and_discontinuity_respects_delay ... ok
+test audio::tests::missing_stamps_do_not_make_a_stuck_clock_fresh ... ok
+test audio::tests::no_source_never_opens_audio ... ok
+test audio::tests::progressing_late_packet_is_trimmed_without_shifting_following_audio ... ok
+test audio::tests::stereo_gain_and_saturation_survive_split_reads ... ok
+test audio::tests::stuck_clock_does_not_erase_a_stream_but_fresh_times_reanchor ... ok
+test audio::tests::sustained_stale_clock_fails_but_silent_packets_keep_time ... ok
+test audio::tests::system_and_mic_have_independent_gain_peaks_and_silence ... ok
+test audio::tests::timeline_trims_before_start_and_pads_discontinuities ... ok
+test desktop::tests::clipped_color_shape_ignores_hotspot_and_padding ... ok
+test desktop::tests::exclusion_requires_a_visible_update_from_the_cursor_output ... ok
+test desktop::tests::monochrome_and_masked_color_preserve_reserved_channel ... ok
+test desktop::tests::moving_pointer_uses_output_origin_and_ignores_stale_hides ... ok
+test desktop::tests::shape_only_updates_do_not_move_or_replace_another_outputs_pointer ... ok
+test desktop::tests::signed_crop_has_no_seam_overlap ... ok
+test engine::tests::clock ... ok
+test engine::tests::drain_after_full_queue ... ok
+test engine::tests::packet_and_signal_clocks_are_independent_across_pause ... ok
+test engine::tests::sample_centers ... ok
+test engine::tests::signed_geometry ... ok
+test engine::tests::valid_silence_quiet_audio_and_cancellation_warn_but_publish ... ok
+test file::tests::destination_race ... ok
+test file::tests::gif_remains_exclusive_through_publication ... ok
+test file::tests::reject_empty_oversized_and_hard_linked_stages ... ok
+test file::tests::reject_redirect_even_to_original_file ... ignored, requires permission to create a Windows file symlink
+test loop_fixture::limited_periodic_signal ... ok
+test mp4::diagnostics::only_disclose_known_names_and_reject_ambiguous_matches ... ok
+test mp4::tests::limited_range_chroma_order_orientation_and_unused_byte ... ok
+test mp4::tests::mf_stage_rejects_same_length_replacement_after_close ... ok
+test prefs::tests::preserve_foreign_writes_and_damaged_settings ... ok
+test prefs::tests::recorder_round_trip_and_rejection ... ok
+test select::tests::keyboard_stays_inside_and_respects_minimum ... ok
+test select::tests::reverse_drag_across_negative_seam_includes_both_endpoints ... ok
+test synthetic_recording ... ignored, explicit local synthetic source and fresh output path
+test ui::tests::exact_id_restore_never_arms_the_mic_or_substitutes_a_device ... ok
+test ui::tests::strip_distinguishes_packets_from_signal_and_hides_stale_data ... ok
+
+test result: ok. 37 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src\bin\kirizen-settings.rs (target\release\build\kirizen/d8074b2ffe301fda\out\kirizen_settings-d8074b2ffe301fda.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\export.rs (target\release\build\kirizen/85d184fcdde2780b\out\export-85d184fcdde2780b.exe)
+
+running 2 tests
+test existing_missing_unicode_and_racing_publications ... ok
+test rejects_aliases_devices_and_nonlocal_paths ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\native_sdr.rs (target\release\build\kirizen/816b271e0252ea54\out\native_sdr-816b271e0252ea54.exe)
+
+running 3 tests
+test baseline::tests::exact_seam_and_corner ... ok
+test baseline::tests::gap_overlap_and_excessive_extent_fail_closed ... ok
+test native_sdr ... ignored, requires a verified full-desktop synthetic layered fixture
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\outputs.rs (target\release\build\kirizen/b3738d8cc548ba16\out\outputs-b3738d8cc548ba16.exe)
+
+running 4 tests
+test clipboard_once ... ignored, requires an isolated clipboard station
+test clipboard_prepare ... ignored, preparation only, no clipboard access
+test clipboard_series ... ignored, requires an isolated clipboard station
+test png_series ... ignored, requires a private synthetic output directory
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\video7.rs (target\release\build\kirizen/4a84966b0a94aa09\out\video7-4a84966b0a94aa09.exe)
+
+running 1 test
+test decode_recording ... ignored, requires an explicit local synthetic MP4 and the matching KIRIZEN_SAMPLE
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+cargo build --frozen --release --bins
+   Compiling kirizen v0.1.1 (.)
+    Finished `release` profile [optimized] target(s) in 30.76s

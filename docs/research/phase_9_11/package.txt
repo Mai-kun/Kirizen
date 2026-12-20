@@ -1,0 +1,44 @@
+appimagetool, continuous build (git version 8c8c91f), build 296 built on 2025-12-04 17:55:56 UTC
+Using architecture x86_64
+/tmp/tmp.hR8vCcWptu/Kirizen.AppDir should be packaged as kirizen-0.1.1-experimental-linux-x86_64.AppImage
+Deleting pre-existing .DirIcon
+Creating .DirIcon symlink based on information from desktop file
+Generating squashfs...
+Parallel mksquashfs: Using 2 processors
+Creating 4.0 filesystem on kirizen-0.1.1-experimental-linux-x86_64.AppImage, block size 131072.
+
+[===============================================================-] 107/107 100%
+
+Exportable Squashfs 4.0 filesystem, zstd compressed, data block size 131072
+	compressed data, compressed metadata, compressed fragments,
+	compressed xattrs, compressed ids
+	duplicates are removed
+Filesystem size 3287.68 Kbytes (3.21 Mbytes)
+	25.88% of uncompressed filesystem size (12705.52 Kbytes)
+Inode table size 499 bytes (0.49 Kbytes)
+	54.42% of uncompressed inode table size (917 bytes)
+Directory table size 251 bytes (0.25 Kbytes)
+	71.92% of uncompressed directory table size (349 bytes)
+Number of duplicate files found 0
+Number of inodes 16
+Number of files 9
+Number of fragments 1
+Number of symbolic links 1
+Number of device nodes 0
+Number of fifo nodes 0
+Number of socket nodes 0
+Number of directories 6
+Number of hard-links 0
+Number of ids (unique uids + gids) 1
+Number of uids 1
+	root (0)
+Number of gids 1
+	root (0)
+Embedding ELF...
+Marking the AppImage as executable...
+Embedding MD5 digest
+Success
+
+Please consider submitting your AppImage to AppImageHub, the crowd-sourced
+central directory of available AppImages, by opening a pull request
+at https://github.com/AppImage/appimage.github.io

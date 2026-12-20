@@ -4,7 +4,7 @@
 
 ## Where platform differences matter
 
-Validate Windows functionality before the full Linux port. During Windows design, check whether a proposed dependency or data structure assumes a global desktop, an HWND, synchronous consent, permanent shortcut ownership or persistent clipboard data. Keep those assumptions local to their actual use.
+Windows remains primary during experimental Linux development. During Windows design, check whether a proposed dependency or data structure assumes a global desktop, an HWND, synchronous consent, permanent shortcut ownership or persistent clipboard data. Keep those assumptions local to their actual use.
 
 | Responsibility | Candidate for reuse | Keep close to the platform |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ Here `destination` is a borrowed absolute Windows path. Both modules accept the 
 
 [Publication](../src/clipboard.rs) writes a positive-height, bottom-up 24-bit BI_RGB CF_DIB. Each row has zero padding to a four-byte boundary. One movable block holds the header and converted pixels. Another holds the one-byte history and sync exclusion marker. Create the message-only owner on the calling thread, register the marker and acquire the clipboard before clearing. Try at most four opens with 5 ms sleeps between failures. Report contention as unavailable. Windows owns each block only after its successful immediate transfer. Close and destroy the temporary owner without delayed rendering or a helper.
 
-`ClipboardError::BeforeTransfer` describes failure before **image** transfer and carries any separate cleanup failure. Preparation errors leave the old data alone. Once emptied, marker or image rejection can leave an empty or marker-only clipboard. No automatic rollback. `AfterTransfer` reports a cleanup problem after Windows accepted the image. Never retry automatically. Neither a return value nor the marker proves successful paste. Linux lifetime and persistence remain unresolved. Wayland offers and X11 selections can depend on a live owner or independent manager. Never leave a hidden helper in non-resident mode.
+`ClipboardError::BeforeTransfer` describes failure before **image** transfer and carries any separate cleanup failure. Preparation errors leave the old data alone. Once emptied, marker or image rejection can leave an empty or marker-only clipboard. No automatic rollback. `AfterTransfer` reports a cleanup problem after Windows accepted the image. Never retry automatically. Neither a return value nor the marker proves successful paste. Linux offers use a visible owner. Persistence after exit remains manager-dependent. Wayland offers and X11 selections can depend on a live owner or independent manager. Never leave a hidden helper in non-resident mode.
 
 ### Local PNG
 
@@ -133,3 +133,11 @@ Track memory in bytes across all copies and in-flight frames. Check arithmetic b
 The optional tray menu is a short invocation of the same listener executable. A one-process job ties it to the original listener. Only the original dispatches the returned action, observes worker exits and owns shortcuts. Treat both processes as application memory while the menu is open. No periodic monitor or listener restart is needed.
 
 For exclusion, a separate cursor indication on one output cannot authorize exclusion on another. First acquisition can use the remainder of its existing two-second budget for DXGI pointer metadata. Ambiguity fails the request. This does not authorize isolated-window recording or new color configurations.
+
+## Experimental Linux execution model
+
+[ADR 0010](adr/0010-linux-desktop.md) describes the platform boundary. The build links a private Rust static library into two x86-64 programs. The Linux GTK 3 host owns toolkit events and native callbacks. The Rust library owns the selected pixels, transformations, replay, codecs, masks, stitching and no-replace image publication. A C view borrows the current pixels until mutation or destruction. Cairo previews have their own premultiplied surface. A saved image derives from the document, never from that surface.
+
+The default kirizen process handles a single request. X11 validates a local visible root and checks its layout around GetImage. Wayland uses an interactive Screenshot grant and image-local coordinates. Selection releases the full frame before editing. The same executable can own an optional GLib listener. On X11 an anonymous file descriptor carries only a previous rectangle and topology between workers. A visible GTK clipboard owner serves requested content. There is no background clipboard service.
+
+The sibling kirizen-recorder alone links the media stack. Its worker uses XCB or a single portal ScreenCast grant with PipeWire, a latest CPU frame, a monotonic active-time clock and bounded Pulse-compatible source queues. Host libav writes through the open stage descriptor. The UI holds its job until join. See the [matrix](research/phase_9_11/MATRIX.md) for missing routes and qualification levels.

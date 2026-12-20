@@ -70,3 +70,9 @@ Expose History and files directly in navigation and History on the tray. OCR pre
 ## Candidate interaction corrections
 
 F6 reveals the center of the image after a pan, or the pending keyboard mark’s endpoint. Keep the current scale and avoid changing the document on focus alone. The recording strip shows explicit off states for both audio sources. Live text distinguishes recent packets with signal, silence and missing data over a half-second interval. Pause hides stale levels. List order disambiguates duplicate endpoint names only for the current enumeration. Remember devices by exact identity and require a fresh microphone choice for each start. Preserve text and explicit error messages in both languages. Continue testing focus, clipping, reading order and scale with the [accessibility review](research/phase_8/ACCESSIBILITY.md).
+
+## Experimental GTK desktop
+
+Use GTK 3 controls with native labels and focus traversal, symbolic theme icons, Pango text and Cairo canvas drawing. Kirizen applies six-pixel corner radii, a two-pixel solid accent focus indicator on common controls, contrast-selected action text and a selected-tab underline. Defer to detected HighContrast themes. Follow the preferred dark variant where available. Application labels use English or Russian. Toolkit dialogs and icon availability depend on the host. Motion and output beep are independent preferences.
+
+Fit responds to canvas allocation. Manual zoom and actual size preserve their distinct scale rules. Resizing reuses the committed preview. F6 focuses the canvas. A separate visible clipboard window explains ownership. Recording controls remain visible and may enter the frame. See [Linux controls](../linux/USAGE.md). Native fractional scaling, high contrast, screen readers and final visual quality still require desktop review.

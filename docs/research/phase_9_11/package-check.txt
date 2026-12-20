@@ -1,0 +1,13 @@
+kirizen-0.1.1-experimental-linux-x86_64.tar.xz: OK
+kirizen-0.1.1-experimental-linux-x86_64.AppImage: OK
+73af622212b15b3db4c54adeeb1eafed34bac82442f1346fce27d4dab5d7c156  ~/kirizen-9/target/release/kirizen
+b4f1a37c16e169e741d9c503b1e1f09fa4cf5cc8b0aaa8b1362ef81b492a7e7e  ~/kirizen-9/target/release/kirizen-recorder
+Both binary pairs, documents, licenses and AppDir entry assets match
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr_eng=0 ocr_rus=0 clipboard_display=0 preferences=valid
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+h264=libx264 gif=gif pulse=0 monitors=0 inputs=0 pipewire=requires-grant
+session=headless x11_root=0 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr_eng=0 ocr_rus=0 clipboard_display=0 preferences=valid
+No local graphical session
+headless capture refused

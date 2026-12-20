@@ -4,6 +4,12 @@ Kirizen is a free, open-source native desktop project for capturing, annotating 
 
 **Windows candidate under qualification.** See the [package guide](docs/DISTRIBUTION.md), [verification matrix](docs/research/phase_8_1/MATRIX.md) and [Phase 8.1 report](docs/research/PHASE_8_1_REPORT.md) for limitations. Packages are private and unsigned. Update checks are disabled.
 
+## Experimental Linux x86-64
+
+Run `bash linux/build.sh gate` from the repository root with the [native prerequisites](linux/DEPENDENCIES.md) and a Rust 2024 toolchain. This builds `target/release/kirizen` and `target/release/kirizen-recorder` unless CARGO_TARGET_DIR is set. Use `./kirizen --diagnose`, `./kirizen --settings` or `./kirizen` from that directory. The private native archive and AppImage both use host libraries.
+
+Read the [Linux guide](linux/USAGE.md), [capability matrix](docs/research/phase_9_11/MATRIX.md) and [implementation report](docs/research/PHASE_9_11_REPORT.md). Linux is native-unqualified. X11 captures visible root pixels. Wayland requests authorization and a portal-created file may persist independently of history. Use Ctrl+Shift+F8 and Ctrl+Shift+F9 with the Linux listener where granted. Paste while the visible clipboard owner remains open.
+
 ## Capture on Windows 11
 
 Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it authorizes capture of **all displays**. Only the region you confirm can be copied or saved. The [capture limits](docs/ARCHITECTURE.md#visible-sdr-library) apply.
@@ -70,7 +76,7 @@ See [building and verification](docs/TESTING.md#production-application), [Phase 
 
 Earlier work includes the [integrated results](docs/research/PHASE_1_3_REPORT.md), [component comparison](docs/research/PHASE_1_2_REPORT.md), [startup and listener baseline](docs/research/PHASE_1_1_REPORT.md), [platform revision](docs/research/PHASE_0_1_REPORT.md) and [original foundation](docs/research/PHASE_0_REPORT.md).
 
-Windows development and validation come first. We plan a portable executable and installer for Windows 11, and an AppImage and native executable for Linux. Linux support will document differences by desktop and compositor. ARM64 and Flatpak are deferred.
+Windows development and validation come first. Windows and Linux packages remain private and unsigned. Linux support will document differences by desktop and compositor. ARM64 and Flatpak are deferred.
 
 ## What should it feel like?
 

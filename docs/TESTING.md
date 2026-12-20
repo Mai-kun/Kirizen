@@ -112,7 +112,7 @@ Use one external observer and small disposable experiments. First establish A. B
 
 **Eliminate in stages.** Check API availability, privacy, licensing and obvious deployment blockers first. Run a small correctness and resource trial next. Escalate only viable candidates to the full protocol. Do not run a Cartesian product of capture, UI and topology options.
 
-**Linux review, without Linux implementation.** For each survivor record assumptions about process and dependency isolation (A/B), authorized sources and pixel ownership (C), placement, scaling and accessibility (D), cancellation, presentation and clipboard lifetime (E/F). Check the [Linux capability matrix](research/LINUX_PLATFORM.md) and both package formats. Document what can be reused and what needs platform work. No Linux experiment is required. If a consequential choice becomes impossible to resolve from contracts and Windows results, state the single disputed assumption and seek separate authorization before testing it on Linux.
+**Historical Windows experiment review.** For each survivor record assumptions about process and dependency isolation (A/B), authorized sources and pixel ownership (C), placement, scaling and accessibility (D), cancellation, presentation and clipboard lifetime (E/F). Check the [Linux capability matrix](research/LINUX_PLATFORM.md) and both package formats. Document what can be reused and what needs platform work. No Linux experiment is required. If a consequential choice becomes impossible to resolve from contracts and Windows results, state the single disputed assumption and seek separate authorization before testing it on Linux.
 
 ### P1-A · Minimal process startup · low complexity
 
@@ -185,10 +185,21 @@ Use [Windows Snipping Tool](https://support.microsoft.com/en-us/windows/apps/use
 | Adversarial | Fuzz bounded parsers and IPC if used. Test denied captures, history off, redaction twins, blocked egress and attempted network calls. Use isolated synthetic fixtures for update integrity and rollback. |
 | Release | Test clean portable and installed paths, ordinary-user operation, offline resources, upgrade, interrupted install and removal. Repeat performance baselines on equivalent hardware. Document missing cases. |
 
-At Linux implementation time, repeat the applicable layers on native Wayland and X11 with AppImage and native executable. Record missing portals, changed grants, absent tray or clipboard manager, stream loss, post-exit paste, fractional scaling and screen reader access. Track compositor and service costs separately. Xwayland alone cannot establish coverage of either native session.
+At native Linux qualification time, repeat the applicable layers on native Wayland and X11 with AppImage and native executable. Record missing portals, changed grants, absent tray or clipboard manager, stream loss, post-exit paste, fractional scaling and screen reader access. Track compositor and service costs separately. Xwayland alone cannot establish coverage of either native session.
 
 For defects first preserve a failing reproduction where feasible. Record expected and observed behavior, versions and a minimal safe fixture. Verify the fix against the original failure and neighboring cases. Keep raw traces private and provide a sanitized summary.
 
 ## Autonomous candidate verification
 
 The lead runs the [Windows gate](research/phase_8_1/REPRODUCE.md) and records each material outcome in the [matrix](research/phase_8_1/MATRIX.md). Cover release and diagnostic builds, independent decoding, moving desktop IDs, endpoint loopback when isolated, publication vetoes, staged package inspection and execution under disposable settings. Test startup, installation, upgrade and removal in disposable systems only. No routine functional checks are assigned to the owner. Never execute all ignored tests together. Permission to capture generated media does not authorize the personal clipboard, microphone or other applications' audio.
+
+## Experimental Linux gate
+
+Run from the root as an ordinary user with the [native prerequisites](../linux/DEPENDENCIES.md). On the managed Windows host use the sole BuildMgr slot for each WSL build or package, separately from Windows. The host-specific linux/env.sh selects a private SDK and output tree. Other hosts can set CARGO_TARGET_DIR and use their own Rust 2024 toolchain.
+
+1. Run `bash linux/build.sh gate`. This checks Rust formatting, strict release library Clippy, locked tests, static linking, C warnings as errors, mixer and codec fixtures. Windows binaries are separate Cargo targets. The Linux build uses the library only.
+2. With KIRIZEN_CODEC_FIXTURE pointing to a fresh, absent child under a private temporary directory, run `cargo test --locked --release --lib -- --ignored --test-threads=1` through the manager. Remove only the synthetic fixtures. Inspect both ELF files with file, readelf and ldd.
+3. Run `bash linux/smoke.sh /absolute/path/to/release` on these prebuilt files. This needs Xvfb, xauth, xdotool, dbus-run-session, Python 3 and Xlib. Use the wrapper to isolate the display, clipboard, home, session bus and audio. Never aim smoke.py at a personal desktop.
+4. Provide absolute APPIMAGETOOL and APPIMAGE_RUNTIME paths for local reviewed tools. Run `bash linux/package.sh /absolute/path/to/release /fresh/output` through the manager, then `bash linux/check-package.sh /absolute/path/to/release /fresh/output` for the locally built packages. Check against a separately retained manifest. The test extracts and runs unprivileged. FUSE and desktop integration remain unqualified.
+
+[Gate evidence](research/PHASE_9_11_REPORT.md) records Windows frozen builds and applicable profiles. Desktop testing deferred in the current authorization includes the native Wayland and X11 checks described above.

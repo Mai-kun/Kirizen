@@ -65,3 +65,7 @@ UI-07 requires antialiased artwork at the final scale, visible keyboard focus, b
 ## Windows candidate gates
 
 A request with an enabled audio source must expose its state and surface endpoint, acquisition and signal state independently. Delivering silent packets is valid. Warn for quiet audio, block publication on missing requested streams and require fresh microphone consent for each start. Silent GIF and explicitly video-only MP4 are allowed. A failed requested track must never silently become a successful video-only save. Engineering owns independent verification of encoded content, source selection, installation boundaries and cleanup. Record native, synthetic, review-only and unavailable coverage individually in the [capability matrix](research/phase_8_1/MATRIX.md). Do not advertise a rate, Windows build or device from discovery alone. Public release and online updates require separate authorization.
+
+## Owner-approved Linux qualification scope
+
+Windows 11 x64 remains primary. Implement maximum practical Linux parity now. Defer native qualification across distributions, compositors and desktops until the owner selects an environment. This changes the evidence required for the combined implementation milestone only. PL-02 to PL-04 remain product goals. Label builds experimental and report compilation, automated fixtures, runtime prerequisites and actual native coverage separately in the [matrix](research/phase_9_11/MATRIX.md). Do not assign routine QA to the owner. Flatpak and ARM64 remain deferred.
