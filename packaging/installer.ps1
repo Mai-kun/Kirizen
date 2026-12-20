@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Output,
     [ValidatePattern('^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$')]
-    [string]$Version = '0.1.0'
+    [string]$Version = '0.1.1'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

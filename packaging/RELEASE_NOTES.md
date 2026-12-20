@@ -1,9 +1,9 @@
-# Kirizen 0.1.0 · Phase 8 local build
+# Kirizen 0.1.1 · Private Windows candidate
 
-For private Windows 11 x64 evaluation only. Unsigned. No update service or automatic installation. Use a fresh folder and read [usage](USAGE.md) before launching.
+Unsigned engineering build for Windows 11 x64. No update service or automatic installation. Use a fresh private folder. Read the [usage guide](USAGE.md) and [qualification report](../docs/research/PHASE_8_1_REPORT.md) first.
 
-- The recorder distinguishes absent packets and a silent signal, checks each selected source and the mix, and signals when it detects sound. A failed signal check withholds publication and can leave an incomplete file. A transient sound can satisfy the check. Continuous audibility and device-specific behavior still require verification.
-- Cursor exclusion allows time for separate DXGI pointer metadata at startup. It can still refuse a source. The visible desktop is the recording source, including occluders.
-- F6 reveals the editor's keyboard target after panning. A color picker session now checks for changed display topology.
-- Existing history remains opt-in. Screenshots and recordings stay local. Keep sensitive outputs out of synchronized directories.
-- This build adds release integrity checks and portable packaging. See [current qualification](../docs/research/PHASE_8_REPORT.md) for limitations before relying on the package. Keep incomplete media private.
+- Review playback before starting. The recorder now remembers the playback device, preferred microphone, gains and recording options. A microphone still requires explicit selection for every request. Device identity takes precedence over list position.
+- Packet loss and quiet audio have separate outcomes. Check the live source status and final warning. An endpoint can stop sending data when playback is idle. Leave room for sensitive incomplete files. No universal device, frame-rate or synchronization guarantee.
+- MP4 publication compares the final file with the reserved file. GIF retains one handle through publication. Use only a trusted local folder.
+- The tray menu uses a temporary instance of the same listener binary. The original process keeps the hotkeys.
+- Compare both packages against the independently retained manifest. An unsigned digest cannot identify the publisher. Keep the MSI in a disposable lab until installation, upgrade and removal are qualified.

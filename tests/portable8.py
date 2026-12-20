@@ -56,6 +56,32 @@ def extract(archive, root, row):
     row["payload"] = hashes
 
 
+def endpoint_counts(p):
+    """Owner-PID table snapshots only. Retain neither addresses nor other PIDs."""
+    helper = c.WinDLL("iphlpapi")
+    observed = {}
+    require(p.poll() is None, "lost process")
+    # AF_INET and AF_INET6 OWNER_PID records contain only DWORDs and
+    # address bytes. PID is the last DWORD of each row on both ABIs.
+    for name, kind, sizes in [("Tcp", 5, (24, 56)), ("Udp", 1, (12, 28))]:
+        read = api(helper, "GetExtended" + name + "Table", U, P, P, I, U, U, U)
+        for family, width in zip((2, 23), sizes):
+            size = U()
+            for _ in range(4):
+                require(size.value <= 16 << 20, "unexpected IP table extent")
+                data = c.create_string_buffer(size.value) if size.value else None
+                code = read(data, c.byref(size), False, family, kind, 0)
+                if code != 122:
+                    break
+            require(code == 0 and data and len(data) >= 4, "IP table unavailable")
+            count = U.from_buffer(data).value
+            require(4 + count*width <= len(data), "short IP table")
+            observed[name + ("4" if family == 2 else "6")] = sum(
+                U.from_buffer(data, i*width).value == p.pid for i in range(1, count+1))
+    require(p.poll() is None, "lost process")
+    return observed
+
+
 def token_status():
     # A filtered administrator token alone does not qualify a standard account.
     advapi = c.WinDLL("advapi32", use_last_error=True)
@@ -158,6 +184,7 @@ def desktop(root, write):
                             require(dpi(h) == 96, "unsupported DPI")
                             inspect(p, h, row, scene, image)
                             owned(p, h)
+                        row["endpoints"] = endpoint_counts(p)
                         guard()
                         a.dismiss(p, h)
                         require(p.wait(timeout=5) == 0 and not r.find(klass, None), "exit")

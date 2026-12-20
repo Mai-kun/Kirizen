@@ -1,0 +1,6 @@
+# Release digests cover exact bytes, including line endings.
+LICENSE text eol=lf
+THIRD_PARTY_NOTICES.txt text eol=lf
+packaging/USAGE.md text eol=lf
+docs/research/phase_8_1/manifest.json text eol=lf
+docs/research/phase_8_1/SHA256SUMS.txt text eol=lf
