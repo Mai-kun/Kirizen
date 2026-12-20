@@ -6,11 +6,84 @@ use std::{
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
-use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::*};
 
 pub fn failed() -> String {
     tr(("Check free space and choose a new local filename. An incomplete file may remain.","Проверьте свободное место и выберите новое локальное имя. Может остаться незавершённый файл.")).into()
 }
+
+pub enum Finalized {
+    Gif(File),
+    Mp4(Witness),
+}
+
+const NO_FOLLOW: u32 = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL;
+
+/// Media Foundation owns the writer handle. Keep the original file alive
+/// across its close so a recycled file ID cannot authenticate a replacement.
+pub struct Witness(File);
+
+impl Witness {
+    /// Reserve the path first. DELETE access participates in sharing even
+    /// before data is written. Deny rename until the encoder drops its pin.
+    pub fn reserve(path: &Path) -> Result<File, String> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(NO_FOLLOW)
+            .open(path)
+            .map_err(|_| failed())
+    }
+
+    /// Take a second, metadata-only reference under the creation pin.
+    /// This reference survives the encoder and permits exclusive reopen.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(NO_FOLLOW)
+            .open(path)
+            .map_err(|_| failed())?;
+        // Refuse an unsupported filesystem before recording starts.
+        identity(&file)?;
+        Ok(Self(file))
+    }
+
+    fn reopen(self, path: &Path) -> Result<File, String> {
+        let file = OpenOptions::new()
+            .access_mode(GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .custom_flags(NO_FOLLOW)
+            .open(path)
+            .map_err(|_| failed())?;
+        // Compare both live handles and pass this very handle on to rename.
+        if identity(&file)? != identity(&self.0)? {
+            return Err(failed());
+        }
+        Ok(file)
+    }
+}
+
+fn identity(file: &File) -> Result<(u64, [u8; 16]), String> {
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: File owns the handle through the synchronous query. The aligned
+    // output has exactly the size and layout requested by FileIdInfo.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 || info.FileId.Identifier == [0; 16] || info.FileId.Identifier == [0xff; 16] {
+        return Err(failed());
+    }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
 pub struct Stage {
     _pins: Vec<File>,
     temp: PathBuf,
@@ -70,14 +143,12 @@ impl Stage {
         }
         Ok(())
     }
-    pub fn publish(&self) -> Result<(), String> {
+    pub fn publish(&self, finalized: Finalized) -> Result<(), String> {
         self.check()?;
-        let f = OpenOptions::new()
-            .access_mode(windows_sys::Win32::Foundation::GENERIC_WRITE | DELETE)
-            .share_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL)
-            .open(&self.temp)
-            .map_err(|_| failed())?;
+        let f = match finalized {
+            Finalized::Gif(file) => file,
+            Finalized::Mp4(witness) => witness.reopen(&self.temp)?,
+        };
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         let forbidden = FILE_ATTRIBUTE_REPARSE_POINT
             | FILE_ATTRIBUTE_OFFLINE
@@ -100,35 +171,95 @@ impl Stage {
 }
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn reject_short_or_aliased_staging() {
-        let path = std::env::temp_dir().join(format!("kirizen-link-{}.gif", std::process::id()));
-        let mut stage = super::Stage::new(&path, true).unwrap();
-        drop(std::fs::File::create_new(stage.path()).unwrap());
-        assert!(stage.publish().is_err());
-        std::fs::write(stage.path(), b"one").unwrap();
-        stage.limit = 2;
-        assert!(stage.publish().is_err());
-        stage.limit = 1024;
-        let alias = stage.path().with_extension("alias");
-        std::fs::hard_link(stage.path(), &alias).unwrap();
-        assert!(stage.publish().is_err());
-        assert!(!path.exists());
-        std::fs::remove_file(alias).unwrap();
-        std::fs::remove_file(stage.path()).unwrap();
+    use super::*;
+    use std::{fs, io::Write};
+
+    fn fixture(name: &str, test: impl FnOnce(Stage)) {
+        let dir = std::env::temp_dir().join(format!("kirizen-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let stage = Stage::new(&dir.join(name), name.ends_with(".gif")).unwrap();
+        test(stage);
+        fs::remove_dir(dir).unwrap();
     }
+
+    fn staged(stage: &Stage, bytes: &[u8]) -> Finalized {
+        let mut writer = File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(stage.path())
+            .unwrap();
+        let witness = Witness::open(stage.path()).unwrap();
+        writer.write_all(bytes).unwrap();
+        Finalized::Mp4(witness)
+    }
+
+    #[test]
+    fn reject_empty_oversized_and_hard_linked_stages() {
+        fixture("limits.mp4", |mut stage| {
+            for bytes in [b"".as_slice(), b"one"] {
+                stage.limit = 2;
+                let finalized = staged(&stage, bytes);
+                assert!(stage.publish(finalized).is_err());
+                assert!(!stage.destination.exists());
+                assert_eq!(fs::read(stage.path()).unwrap(), bytes);
+                fs::remove_file(stage.path()).unwrap();
+            }
+            stage.limit = 1024;
+            let finalized = staged(&stage, b"one");
+            let alias = stage.path().with_extension("alias");
+            fs::hard_link(stage.path(), &alias).unwrap();
+            assert!(stage.publish(finalized).is_err());
+            assert!(!stage.destination.exists());
+            assert_eq!(fs::read(&alias).unwrap(), b"one");
+            assert_eq!(fs::read(stage.path()).unwrap(), b"one");
+            fs::remove_file(alias).unwrap();
+            fs::remove_file(stage.path()).unwrap();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires permission to create a Windows file symlink"]
+    fn reject_redirect_even_to_original_file() {
+        fixture("redirect.mp4", |stage| {
+            let finalized = staged(&stage, b"one");
+            let moved = stage.path().with_extension("moved");
+            fs::rename(stage.path(), &moved).unwrap();
+            std::os::windows::fs::symlink_file(&moved, stage.path()).unwrap();
+            assert!(stage.publish(finalized).is_err());
+            assert!(!stage.destination.exists());
+            assert!(stage.path().is_symlink());
+            assert_eq!(fs::read(&moved).unwrap(), b"one");
+            fs::remove_file(stage.path()).unwrap();
+            fs::remove_file(moved).unwrap();
+        });
+    }
+
     #[test]
     fn destination_race() {
-        let path = std::env::temp_dir().join(format!("kirizen-race-{}.gif", std::process::id()));
-        let stage = super::Stage::new(&path, true).unwrap();
-        std::fs::write(stage.path(), b"new").unwrap();
-        let file = std::fs::File::create_new(&path).unwrap();
-        assert!(stage.publish().is_err());
-        assert_eq!(file.metadata().unwrap().len(), 0);
-        drop(file);
-        std::fs::remove_file(&path).unwrap();
-        stage.publish().unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
-        std::fs::remove_file(&path).unwrap();
+        fixture("race.mp4", |stage| {
+            let finalized = staged(&stage, b"new");
+            fs::write(&stage.destination, b"existing").unwrap();
+            assert!(stage.publish(finalized).is_err());
+            assert_eq!(fs::read(&stage.destination).unwrap(), b"existing");
+            assert_eq!(fs::read(stage.path()).unwrap(), b"new");
+            fs::remove_file(&stage.destination).unwrap();
+            fs::remove_file(stage.path()).unwrap();
+        });
+    }
+
+    #[test]
+    fn gif_remains_exclusive_through_publication() {
+        fixture("exclusive.gif", |stage| {
+            let mut gif = crate::animation::Animation::open(stage.path(), 2, 2, false).unwrap();
+            gif.frame(&[0; 16], 0, 1_000_000).unwrap();
+            let finalized = gif.finish().unwrap();
+            assert!(fs::rename(stage.path(), stage.path().with_extension("moved")).is_err());
+            stage.publish(finalized).unwrap();
+            assert!(!stage.path().exists());
+            let bytes = fs::read(&stage.destination).unwrap();
+            assert!(bytes.starts_with(b"GIF89a") && bytes.ends_with(b";"));
+            fs::remove_file(&stage.destination).unwrap();
+        });
     }
 }

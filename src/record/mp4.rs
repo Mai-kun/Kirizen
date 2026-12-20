@@ -1,5 +1,6 @@
 //! Recorder-thread Media Foundation writer. COM must remain initialized on
 //! this MTA thread until the last writer has been finalized or dropped.
+use crate::file::{Finalized, Witness};
 use kirizen::locale::{Message, tr};
 use std::{mem::MaybeUninit, os::windows::ffi::OsStrExt, path::Path};
 use windows::{
@@ -158,9 +159,33 @@ fn audio_type(aac: bool) -> Native<IMFMediaType> {
     }
 }
 
-fn create_writer(url: PCWSTR, hardware: bool) -> Native<IMFSinkWriter> {
-    // SAFETY: open() owns the terminated stage path. MF opens it exclusively
-    // with fail-if-exists. The sink keeps the byte stream alive by COM reference.
+fn create_stream(path: &Path) -> Result<(IMFByteStream, Witness, std::fs::File), String> {
+    let mut url: Vec<_> = path.as_os_str().encode_wide().collect();
+    if url.is_empty() || url.contains(&0) {
+        return Err(crate::file::failed());
+    }
+    url.push(0);
+    let pin = Witness::reserve(path)?;
+    let witness = Witness::open(path)?;
+    // SAFETY: The terminated path lives through this synchronous create.
+    // The returned COM owner drops on this MTA before MF shutdown.
+    let stream = unsafe {
+        MFCreateFile(
+            MF_ACCESSMODE_WRITE,
+            MF_OPENMODE_FAIL_IF_NOT_EXIST,
+            MF_FILEFLAGS_NONE,
+            PCWSTR(url.as_ptr()),
+        )
+    }
+    .map_err(failure((
+        "Cannot create MP4 staging file",
+        "Не удалось создать временный файл MP4",
+    )))?;
+    Ok((stream, witness, pin))
+}
+
+fn create_writer(stream: &IMFByteStream, hardware: bool) -> Native<IMFSinkWriter> {
+    // SAFETY: The sink retains the live byte stream by COM reference.
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 2)?;
@@ -170,13 +195,7 @@ fn create_writer(url: PCWSTR, hardware: bool) -> Native<IMFSinkWriter> {
             &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
             u32::from(hardware),
         )?;
-        let stream = MFCreateFile(
-            MF_ACCESSMODE_WRITE,
-            MF_OPENMODE_FAIL_IF_EXIST,
-            MF_FILEFLAGS_NONE,
-            url,
-        )?;
-        MFCreateSinkWriterFromURL(PCWSTR::null(), &stream, &attrs)
+        MFCreateSinkWriterFromURL(PCWSTR::null(), stream, &attrs)
     }
 }
 
@@ -245,6 +264,8 @@ fn make_sample(
 
 pub struct Mp4 {
     writer: IMFSinkWriter,
+    witness: Witness,
+    _pin: std::fs::File,
     video: Track,
     audio: Option<Track>,
     width: usize,
@@ -264,7 +285,6 @@ impl Mp4 {
         audio: bool,
         hardware: bool,
     ) -> Result<Self, String> {
-        let mut url: Vec<_> = path.as_os_str().encode_wide().collect();
         if w == 0
             || h == 0
             || w > 8192
@@ -272,14 +292,12 @@ impl Mp4 {
             || (w | h) & 1 != 0
             || !matches!(fps, 30 | 60)
             || bitrate == 0
-            || url.is_empty()
-            || url.contains(&0)
         {
             return Err(tr(("Invalid MP4 configuration", "Неверные параметры MP4")).into());
         }
-        url.push(0);
         let runtime = Runtime::start()?;
-        let writer = create_writer(PCWSTR(url.as_ptr()), hardware).map_err(failure((
+        let (stream, witness, pin) = create_stream(path)?;
+        let writer = create_writer(&stream, hardware).map_err(failure((
             "Cannot create MP4 staging file",
             "Не удалось создать временный файл MP4",
         )))?;
@@ -316,6 +334,8 @@ impl Mp4 {
         };
         Ok(Self {
             writer,
+            witness,
+            _pin: pin,
             video,
             audio,
             width: w as usize,
@@ -371,7 +391,7 @@ impl Mp4 {
     }
 
     /// Only successful synchronous finalization permits subsequent publication.
-    pub fn finish(self) -> Result<(), String> {
+    pub fn finish(self) -> Result<Finalized, String> {
         if self.video.previous.is_none()
             || self.audio.as_ref().is_some_and(|a| a.previous.is_none())
         {
@@ -379,7 +399,8 @@ impl Mp4 {
         }
         // SAFETY: No callback was configured and ownership precludes later writes.
         unsafe { self.writer.Finalize() }
-            .map_err(failure(("Cannot finalize MP4", "Не удалось завершить MP4")))
+            .map_err(failure(("Cannot finalize MP4", "Не удалось завершить MP4")))?;
+        Ok(Finalized::Mp4(self.witness))
     }
 }
 
@@ -528,6 +549,46 @@ fn nv12(src: &[u8], width: usize, dst: &mut [MaybeUninit<u8>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn mf_stage_rejects_same_length_replacement_after_close() {
+        let _apt = crate::engine::Apartment::start().unwrap();
+        let _runtime = Runtime::start().unwrap();
+        let dir = std::env::temp_dir().join(format!("kirizen-stream-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let destination = dir.join("sample.mp4");
+        let original = dir.join("original.mp4");
+        for replace in [true, false] {
+            let stage = crate::file::Stage::new(&destination, false).unwrap();
+            let (stream, witness, pin) = create_stream(stage.path()).unwrap();
+            assert!(fs::rename(stage.path(), &original).is_err());
+            // SAFETY: MF and COM remain initialized on this thread. The byte
+            // slice lives through the synchronous write before stream close.
+            unsafe {
+                assert_eq!(stream.Write(b"original").unwrap(), 8);
+                stream.Close().unwrap();
+            }
+            drop(stream);
+            drop(pin);
+            if replace {
+                fs::rename(stage.path(), &original).unwrap();
+                fs::write(stage.path(), b"impostor").unwrap();
+                assert!(stage.publish(Finalized::Mp4(witness)).is_err());
+                assert!(!destination.exists());
+                assert_eq!(fs::read(&original).unwrap(), b"original");
+                assert_eq!(fs::read(stage.path()).unwrap(), b"impostor");
+                fs::remove_file(&original).unwrap();
+                fs::remove_file(stage.path()).unwrap();
+            } else {
+                stage.publish(Finalized::Mp4(witness)).unwrap();
+                assert!(!stage.path().exists());
+                assert_eq!(fs::read(&destination).unwrap(), b"original");
+                fs::remove_file(&destination).unwrap();
+            }
+        }
+        fs::remove_dir(dir).unwrap();
+    }
 
     fn block(pixels: [u8; 16]) -> [u8; 6] {
         let mut out = [MaybeUninit::new(0); 6];

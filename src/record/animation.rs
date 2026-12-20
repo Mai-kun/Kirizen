@@ -1,12 +1,9 @@
 //! Opaque frames with a local adaptive palette, streamed directly to disk.
-use crate::file::failed;
+use crate::file::{Finalized, failed};
 use gif::{Encoder, Frame, Repeat};
-use std::{
-    fs::File,
-    io::{BufWriter, Write},
-    os::windows::fs::OpenOptionsExt,
-    path::Path,
-};
+use std::{fs::File, io::BufWriter, os::windows::fs::OpenOptionsExt, path::Path};
+use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::DELETE};
+
 pub struct Animation {
     stream: Encoder<BufWriter<File>>,
     w: u16,
@@ -17,6 +14,7 @@ impl Animation {
     pub fn open(path: &Path, w: u32, h: u32, quality: bool) -> Result<Self, String> {
         let (w, h) = (w as u16, h as u16);
         let file = File::options()
+            .access_mode(GENERIC_WRITE | DELETE)
             .create_new(true)
             .write(true)
             .share_mode(0)
@@ -46,10 +44,12 @@ impl Animation {
         frame.delay = (cs(end) - cs(start)).try_into().map_err(|_| failed())?;
         self.stream.write_frame(&frame).map_err(|_| failed())
     }
-    pub fn finish(self) -> Result<(), String> {
-        self.stream
+    pub fn finish(self) -> Result<Finalized, String> {
+        // Write the trailer and flush BufWriter without closing the stage.
+        let writer = self.stream.into_inner().map_err(|_| failed())?;
+        writer
             .into_inner()
-            .and_then(|mut file| Ok(file.flush()?))
+            .map(Finalized::Gif)
             .map_err(|_| failed())
     }
 }
