@@ -1,13 +1,9 @@
-//! The listener owns the tray icon. Each popup owns a short-lived UI thread.
+//! The listener owns the tray icon. Each popup owns a short-lived process.
 //! The minimal listener never creates a Tray or loads the Shell on its behalf.
+use crate::config::Hotkey;
 use crate::locale::key;
 use crate::locale::tr;
-use std::{
-    os::windows::io::{AsRawHandle, RawHandle},
-    ptr::{null, null_mut},
-    sync::{Arc, Mutex},
-    thread::{Builder, JoinHandle},
-};
+use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
         Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, WPARAM},
@@ -23,12 +19,17 @@ const CALLBACK: u32 = WM_APP + 30;
 const ICON_ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 
+#[path = "tray_menu.rs"]
+mod popup;
+pub use popup::{Menu, menu_mode};
+
 pub enum Command {
     Capture,
     Recorder,
     History,
     Settings,
     Exit,
+    MenuUnavailable,
 }
 
 type Notify = unsafe extern "system" fn(u32, *const NOTIFYICONDATAW) -> i32;
@@ -105,8 +106,7 @@ fn capture_icon() -> HICON {
 pub struct Tray {
     data: NOTIFYICONDATAW,
     restart: u32,
-    enabled: bool,
-    binding: String,
+    binding: Option<Hotkey>,
 }
 
 impl Tray {
@@ -129,8 +129,7 @@ impl Tray {
                 ..Default::default()
             },
             restart,
-            enabled: false,
-            binding: String::new(),
+            binding: None,
         }
     }
 
@@ -156,14 +155,8 @@ impl Tray {
             && self.notify(&shell, NIM_SETVERSION)
     }
 
-    pub fn update(&mut self, enabled: bool, binding: &str) -> bool {
-        if !enabled {
-            let removed = !self.enabled || self.remove();
-            self.enabled = !removed;
-            return removed;
-        }
-        self.enabled = true;
-        self.binding = binding.to_owned();
+    pub fn update(&mut self, binding: Hotkey) -> bool {
+        self.binding = Some(binding);
         let status = tr(key::LISTENING);
         let tip = format!("Kirizen · {status} · {binding}");
         let mut units = [0; 128];
@@ -181,9 +174,7 @@ impl Tray {
         lp: LPARAM,
         active: &mut Option<Menu>,
     ) -> Option<Command> {
-        if !self.enabled {
-            return None;
-        }
+        let binding = self.binding?;
         if self.restart != 0 && message == self.restart {
             self.install();
         }
@@ -195,8 +186,11 @@ impl Tray {
         match lp as u32 & 0xffff {
             NIN_SELECT => Some(Command::Capture),
             KEY_SELECT | WM_CONTEXTMENU if active.is_none() => {
-                *active = self.menu(wp as i16 as i32, (wp >> 16) as i16 as i32);
-                // SAFETY: wake the listener to include the new thread in its
+                *active = Menu::launch(wp as i16, (wp >> 16) as i16, binding);
+                if active.is_none() {
+                    return Some(Command::MenuUnavailable);
+                }
+                // SAFETY: wake the listener to include the new process in its
                 // wait even if Explorer delivered a synchronous callback.
                 unsafe { PostMessageW(self.data.hWnd, WM_NULL, 0, 0) };
                 None
@@ -204,191 +198,16 @@ impl Tray {
             _ => None,
         }
     }
-
-    fn menu(&self, x: i32, y: i32) -> Option<Menu> {
-        let entries = [
-            (0, MF_GRAYED, tr(key::KIRIZEN_LISTENING).to_owned()),
-            (
-                1,
-                MF_STRING,
-                format!("{}\t{}", tr(key::CAPTURE_REGION), self.binding),
-            ),
-            (
-                4,
-                MF_STRING,
-                tr(("Screen &recording…", "&Запись экрана…")).to_owned(),
-            ),
-            (5, MF_STRING, tr(("&History…", "&История…")).to_owned()),
-            (2, MF_STRING, tr(key::SETTINGS).to_owned()),
-            (0, MF_SEPARATOR, String::new()),
-            (3, MF_STRING, tr(key::E_XIT_TCTRL_ALT_F9).to_owned()),
-        ];
-        let popup = Arc::new(Mutex::new(Popup::default()));
-        let state = popup.clone();
-        let thread = Builder::new()
-            .spawn(move || Menu::show(x, y, entries, &state))
-            .ok()?;
-        Some(Menu {
-            thread,
-            popup,
-            after: None,
-        })
-    }
-}
-
-#[derive(Default)]
-struct Popup {
-    owner: usize,
-    cancelled: bool,
-}
-
-/// Keep the tracked thread independent of icon removal on settings reload.
-/// Only its return value can supply a menu command.
-pub struct Menu {
-    thread: JoinHandle<Option<Command>>,
-    popup: Arc<Mutex<Popup>>,
-    after: Option<Command>,
-}
-
-impl AsRawHandle for Menu {
-    fn as_raw_handle(&self) -> RawHandle {
-        self.thread.as_raw_handle()
-    }
-}
-
-impl Menu {
-    /// Cancel even if the thread is still creating its window. Defer a
-    /// capture until the popup has disappeared from the desktop.
-    pub fn cancel(&mut self, after: Option<Command>) {
-        if after.is_some() {
-            self.after = after;
-        }
-        let mut popup = self.popup.lock().unwrap_or_else(|e| e.into_inner());
-        popup.cancelled = true;
-        if popup.owner != 0 {
-            // SAFETY: the UI thread clears the handle under this lock before
-            // destruction. Post only a pointer-free, asynchronous dismissal.
-            unsafe { PostMessageW(popup.owner as HWND, WM_CANCELMODE, 0, 0) };
-        }
-    }
-
-    /// Called only when the listener's wait observes the thread has exited.
-    pub fn finish(self) -> Option<Command> {
-        let selected = self.thread.join().ok().flatten();
-        if self.popup.lock().ok()?.cancelled {
-            self.after
-        } else {
-            selected
-        }
-    }
-
-    fn show(
-        x: i32,
-        y: i32,
-        entries: [(usize, u32, String); 7],
-        state: &Mutex<Popup>,
-    ) -> Option<Command> {
-        // SAFETY: this thread alone creates, tracks and destroys both the
-        // popup and its temporary system-class owner. Append copies each
-        // terminated label. No Rust pointers are passed to window callbacks.
-        unsafe {
-            let menu = CreatePopupMenu();
-            if menu.is_null() {
-                return None;
-            }
-            for (id, flags, text) in entries {
-                let label: Vec<_> = text.encode_utf16().chain([0]).collect();
-                if AppendMenuW(menu, flags, id, label.as_ptr()) == 0 {
-                    DestroyMenu(menu);
-                    return None;
-                }
-            }
-            SetMenuDefaultItem(menu, 1, 0);
-            let owner = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                w!("STATIC"),
-                w!("Kirizen"),
-                WS_POPUP,
-                x,
-                y,
-                0,
-                0,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null(),
-            );
-            if owner.is_null() {
-                DestroyMenu(menu);
-                return None;
-            }
-            let show = {
-                let mut popup = state.lock().unwrap_or_else(|e| e.into_inner());
-                popup.owner = owner as usize;
-                !popup.cancelled
-            };
-            let id = if show {
-                SetForegroundWindow(owner);
-                TrackPopupMenu(
-                    menu,
-                    TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                    x,
-                    y,
-                    0,
-                    owner,
-                    null(),
-                )
-            } else {
-                0
-            };
-            state.lock().unwrap_or_else(|e| e.into_inner()).owner = 0;
-            DestroyWindow(owner);
-            DestroyMenu(menu);
-            match id {
-                1 => Some(Command::Capture),
-                2 => Some(Command::Settings),
-                3 => Some(Command::Exit),
-                4 => Some(Command::Recorder),
-                5 => Some(Command::History),
-                _ => None,
-            }
-        }
-    }
 }
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if self.enabled {
+        if self.binding.is_some() {
             self.remove();
         }
         if !self.data.hIcon.is_null() {
             // SAFETY: this is the unique nonshared icon from CreateIcon.
             unsafe { DestroyIcon(self.data.hIcon) };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pending_exit() -> Menu {
-        Menu {
-            thread: std::thread::spawn(|| Some(Command::Exit)),
-            popup: Arc::default(),
-            after: None,
-        }
-    }
-
-    #[test]
-    fn dismissal_or_hotkey_supersedes_an_unprocessed_menu_result() {
-        assert!(matches!(pending_exit().finish(), Some(Command::Exit)));
-        let mut menu = pending_exit();
-        menu.cancel(None);
-        assert!(menu.finish().is_none());
-        let mut menu = pending_exit();
-        menu.cancel(Some(Command::Capture));
-        menu.cancel(None);
-        assert!(matches!(menu.finish(), Some(Command::Capture)));
     }
 }

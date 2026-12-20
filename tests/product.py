@@ -219,10 +219,25 @@ def settings(package, write):
             for _ in range(3):
                 check(r.send(listen, 0x801e, 300*65537, 0x10401))
                 menu = until(lambda:r.find("#32768", None), "tray menu")
-                require(pid(menu) == child.pid, "foreign menu")
-                row["menu_open"].append(snapshot(child))
-                check(r.send(listen, 0x1f, 0, 0))
-                until(lambda:not r.find("#32768", None), "dismiss tray menu")
+                require(pid(menu) != child.pid, "expected on-demand menu")
+                with a.closing(r.Child(pid(menu))) as presenter:
+                    name = c.create_unicode_buffer(32768)
+                    length = U(len(name))
+                    check(api(r.kernel, "QueryFullProcessImageNameW", I, P, U, P, P)(
+                        presenter._handle, 0, name, c.byref(length)))
+                    require(Path(name.value).samefile(a.LISTENER) and
+                            presenter.poll() is None and pid(menu) == presenter.pid, "foreign menu")
+                    listener = snapshot(child)
+                    popup = snapshot(presenter)
+                    settings = snapshot(p)
+                    row["menu_open"].append(listener)
+                    row.setdefault("presentation", []).append(dict(
+                        popup=popup, settings=settings,
+                        totals={key: listener[key]+popup[key]+settings[key]
+                                for key in ("private_ws","private_commit","ws","threads","handles")}))
+                    check(r.send(listen, 0x1f, 0, 0))
+                    until(lambda:not r.find("#32768", None), "dismiss tray menu")
+                    until(lambda:presenter.poll() is not None, "menu process exit")
                 time.sleep(.2)
                 row["menu_cycles"].append(snapshot(child))
             row["menu_modules"] = r.modules(child)

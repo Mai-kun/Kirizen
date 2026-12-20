@@ -7,7 +7,7 @@ use kirizen::{
     config::{self, Hotkey, Language, Settings},
     integration,
     locale::{listener_error as error, set_language, tr},
-    tray::{Command as Action, Menu, Tray},
+    tray::{Command as Action, Menu, Tray, menu_mode},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -135,7 +135,7 @@ impl Runtime {
             return;
         }
         let tray = self.tray.get_or_insert_with(|| Tray::new(hwnd));
-        if !tray.update(true, &self.capture.to_string()) {
+        if !tray.update(self.capture) {
             // Explorer may be starting up. Keep listening for TaskbarCreated.
             TRAY_WARNING.set(true);
             wake(hwnd);
@@ -315,6 +315,13 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
         }
         match PENDING.take() {
             Some(Action::Exit) => return Ok(()),
+            Some(Action::MenuUnavailable) => {
+                error(tr((
+                    "Cannot open the tray menu. Shortcuts still work. Press Ctrl+Alt+F9 to quit.",
+                    "Не удалось открыть меню в трее. Сочетания клавиш работают. Для выхода нажмите Ctrl+Alt+F9.",
+                )));
+                continue;
+            }
             // These windows own their work independently of the capture slot.
             Some(Action::Recorder) => {
                 if integration::open_recorder().is_err() {
@@ -487,6 +494,9 @@ fn cancel_selection(child: &Child) {
 }
 
 fn main() -> ExitCode {
+    if let Some(result) = menu_mode() {
+        return result;
+    }
     let Ok(Settings {
         language,
         hotkey,
@@ -531,11 +541,9 @@ fn main() -> ExitCode {
     let unbound = unbind(QUIT_ID) && capture_unbound;
     if let Some(mut menu) = live.as_mut().and_then(|live| live.menu.take()) {
         menu.cancel(None);
-        // SAFETY: owned thread handle. Bound cleanup on process exit even if
-        // the OS is unresponsive. The menu borrows no listener resources.
-        if unsafe { WaitForSingleObject(menu.as_raw_handle(), 500) } == WAIT_OBJECT_0 {
-            let _ = menu.finish();
-        }
+        // SAFETY: owned process handle. Job closure already requested
+        // termination. Bound cleanup if the OS is unresponsive.
+        unsafe { WaitForSingleObject(menu.as_raw_handle(), 500) };
     }
     drop(live);
     // SAFETY: tray and callbacks' state are gone. Destroy on the owner thread.
