@@ -100,8 +100,12 @@ static const char *run(Job *j,int fd) {
             opened=1;
         }
         if(sound && audio_start(j->system_id,j->gain_system,j->mic_id,j->gain_mic,&j->stop)) {
-            if(g_atomic_int_get(&j->stop)) break;
-            return audio_error;
+            // A concurrent Stop cannot turn a failed resume into a
+            // successful save of the pre-pause segment.
+            return g_atomic_int_get(&j->stop)
+                ?T("Stopped during audio setup or source failure. Recording not published.",
+                   "Остановка при настройке или сбое звука. Запись не опубликована.")
+                :audio_error;
         }
         gint64 start=g_get_monotonic_time();
         g_atomic_int_set(&j->status,1);

@@ -40,5 +40,5 @@ if [[ ${1:-} == gate ]]; then
        "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}") -lpthread -lm -ldl -o "$out/prefs-test"
     "$out/prefs-test"
     cc "${flags[@]}" -DKZ_RECORDER linux/{worker_test,settings,common,portal,x11,engine,encode,pipe,audio,listener}.c \
-       "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}" "${media[@]}") -lpthread -lm -ldl -o "$out/worker-test"
+       "$out/libkirizen.a" $(pkg-config --cflags --libs "${base[@]}" "${media[@]}") -lpthread -lm -ldl -Wl,--wrap=audio_start,--wrap=audio_pull -o "$out/worker-test"
 fi

@@ -8,6 +8,25 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include <sys/stat.h>
+
+// Link wrappers only in this test executable. No Pulse connection. Simulate
+// silent samples, then a failed reopen and concurrent Stop during resume.
+static Job *injected;
+static int starts;
+int __wrap_audio_start(const char *source,int gain,const char *mic,int level,const int *stop) {
+    (void)gain; (void)level;
+    assert(injected && !strcmp(source,"fixture.monitor") && !mic && stop==&injected->stop);
+    if(++starts==1) return 0;
+    g_atomic_int_set(&injected->stop,1);
+    return -1;
+}
+int __wrap_audio_pull(int16_t *stereo,int frames) {
+    assert(injected && frames>0 && frames<=4800);
+    memset(stereo,0,(size_t)frames*2*sizeof *stereo);
+    g_atomic_int_set(&injected->paused,1);
+    return 0;
+}
 
 static void until(Job *j,int state) {
     gint64 end=g_get_monotonic_time()+8000000;
@@ -89,6 +108,20 @@ int main(void) {
     assert(!symlink(g_get_home_dir(),alias));
     assert(stage_directory(link_path,0)<0 && stage_directory(path,1)<0);
     assert(!unlink(alias));
+    g_autofree char *dir=g_build_filename(g_get_home_dir(),"resume",NULL);
+    assert(!mkdir(dir,0700));
+    g_autofree char *output=g_build_filename(dir,"failed.mp4",NULL);
+    Job fault={.source=job.source,.region=job.region,.kbps=8000,.fps=30,.seconds=4,
+               .system_id="fixture.monitor",.gain_system=100,.path=output};
+    injected=&fault;
+    thread=g_thread_new("audio-resume",record_worker,&fault);
+    until(&fault,2);
+    g_atomic_int_set(&fault.paused,0);
+    signal_worker();
+    g_thread_join(thread);
+    assert(starts==2 && fault.error && fault.done && fault.stop && access(output,F_OK));
+    injected=NULL;
+    g_print("Injected resume setup failure plus Stop withheld destination OK\n");
     job.source.topology^=1;
     record_worker(&job);
     assert(job.error && job.done && access(path,F_OK));
