@@ -61,3 +61,7 @@ EX-01 excludes cloud processing, accounts, telemetry, analytics, automatic crash
 REC-01 requires explicit initiation, visible ongoing status, cancellation before acquisition, pause, resume, stop and local no-overwrite publication. Support a visible SDR rectangle, monitor and eligible desktop. Preserve OS restrictions. Select system and microphone separately, initially off. Request H.264 MP4 at 30/60 FPS and optional AAC, plus bounded silent GIF. Report overload and actual timing limits. Do not advertise isolated content, vendor-specific acceleration or sustained rates without evidence.
 
 UI-07 requires antialiased artwork at the final scale, visible keyboard focus, both languages, consistent OCR presentation, discoverable optional history and an accessible path to the recorder. Check actual controls and close-ups under both themes. Track physical DPI separately from synthetic fixtures.
+
+## Windows candidate gates
+
+A request with an enabled audio source must expose its state and surface endpoint, acquisition and no-signal failures. Silent GIF and explicitly video-only MP4 are allowed. A failed requested track must never silently become a successful video-only save. Engineering owns independent verification of encoded content, source selection, installation boundaries and cleanup. Record native, synthetic, review-only and unavailable coverage individually in the [capability matrix](research/phase_8/MATRIX.md). Do not advertise a rate, Windows build or device from discovery alone. Public release and online updates require separate authorization.

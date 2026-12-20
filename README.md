@@ -2,6 +2,8 @@
 
 Kirizen is a free, open-source native desktop project for capturing, annotating and sharing screenshots through local files and the clipboard. The x86-64 targets are Windows 11 and Linux on Wayland and X11. Windows OCR works offline with installed recognition languages. A separate Windows recorder saves MP4 and GIF locally.
 
+**Windows candidate under qualification.** See the [package guide](docs/DISTRIBUTION.md), [verification matrix](docs/research/phase_8/MATRIX.md) and [Phase 8 report](docs/research/PHASE_8_REPORT.md) for limitations. Packages are private and unsigned. Update checks are disabled.
+
 ## Capture on Windows 11
 
 Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it authorizes capture of **all displays**. Only the region you confirm can be copied or saved. The [capture limits](docs/ARCHITECTURE.md#visible-sdr-library) apply.
@@ -16,7 +18,7 @@ Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it
 | Freeform | F, then trace a closed shape by dragging. The saved PNG is transparent outside the contour. F returns to rectangles. |
 | Recognize text | Select a region and press O. Choose English or Russian. Copy text only if desired. |
 | Sample a color | Point at a pixel and press P in rectangular mode. Inspect the lens and choose HEX, RGB or HSV to copy. |
-| Scrolling screenshot | Select a rectangle inside one scrollable window, press S and confirm. Scroll down a little, let the view settle and press Ctrl+Alt+F6. Repeat with overlap. Ctrl+Alt+F7 ends and opens the editor. Ctrl+Alt+F5 cancels. Check the joins before saving. |
+| Scrolling screenshot | Select a rectangle inside one scrollable window, press S to capture the first frame. Scroll down a little, let the view settle and press Ctrl+Alt+F6. Repeat with overlap. Ctrl+Alt+F7 ends and opens the editor. Ctrl+Alt+F5 cancels. Check the joins before saving. |
 | Edit | Ctrl+E opens the selected pixels in the editor |
 | Confirm | Enter uses your chosen action, initially Copy. Ask opens a menu. |
 | Copy | Ctrl+C replaces the clipboard. The owner confirmed Enter and paste into Paint after exit. |
@@ -29,7 +31,8 @@ Run `target/release/kirizen.exe` to freeze the visible SDR desktop. Launching it
 2. Select a region, one monitor or the desktop. Choose MP4 at 30 or 60 requested FPS or a short silent GIF. The size setting is a ceiling. For MP4 you can choose Auto or Software, bitrate, playback device and microphone. Both audio inputs start off. Review them before each recording. The same window retains choices until closed.
 3. Choose pointer behavior and countdown. Click **Choose destination and start**. For a region, drag in either direction and release, or use arrows and Shift to adjust before Enter. Escape cancels. Select a new file in a private local folder. Keep other apps and sensitive information out of view. Everything visible in the rectangle can be recorded.
 4. Use the compact panel or **Ctrl+Alt+F10** to pause or resume and **Ctrl+Alt+F11** to stop. Change either key in the recorder before starting. Stop during countdown cancels. Keep the process open through finalization. Check the saved status and dropped count. A failed operation can leave a `Kirizen-*.incomplete.mp4` or `.gif` beside the requested file. Treat it as sensitive and potentially unplayable.
-5. Close the recorder separately. See [recording limits and verification](docs/research/PHASE_7_REPORT.md). Isolated windows remain out of scope.
+5. On the compact panel S− and M− mean playback and microphone are off respectively. A check beside S or M means the source passed the signal threshold since start or resume. It does not certify continuous sound. If any requested source never registers a signal or the mix stays silent, Kirizen reports failure and withholds the destination. Check the selected playback output and device gain. A finalized but incomplete recording may remain beside the chosen name.
+6. Close the recorder separately. See [recording limits and verification](docs/research/PHASE_8_REPORT.md). Isolated windows remain out of scope.
 
 ## Settings and shortcuts
 

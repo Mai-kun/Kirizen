@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-20 00:24:15.733488+00:00",
+  "source": "https://codeload.github.com/RustSec/advisory-db/zip/refs/heads/main",
+  "sha": "c5d0516f42507460e57f18636b3dccc07e4344cb",
+  "locked": {
+    "adler2": "2.0.1",
+    "bitflags": "2.13.2",
+    "byteorder-lite": "0.1.0",
+    "cfg-if": "1.0.5",
+    "color_quant": "1.1.0",
+    "crc32fast": "1.5.6",
+    "fdeflate": "0.3.7",
+    "flate2": "1.1.11",
+    "gif": "0.14.2",
+    "image-webp": "0.2.5",
+    "itoa": "1.0.19",
+    "jpeg-encoder": "0.7.1",
+    "memchr": "2.8.4",
+    "miniz_oxide": "0.9.1",
+    "png": "0.18.1",
+    "proc-macro2": "1.0.107",
+    "quick-error": "2.0.1",
+    "quote": "1.0.47",
+    "serde": "1.0.230",
+    "serde_core": "1.0.230",
+    "serde_derive": "1.0.230",
+    "serde_json": "1.0.157",
+    "simd-adler32": "0.3.10",
+    "syn": "3.0.10",
+    "unicode-ident": "1.0.27",
+    "weezl": "0.1.12",
+    "windows": "0.62.2",
+    "windows-collections": "0.3.2",
+    "windows-core": "0.62.2",
+    "windows-future": "0.3.2",
+    "windows-implement": "0.60.2",
+    "windows-interface": "0.59.3",
+    "windows-link": "0.2.1",
+    "windows-numerics": "0.3.1",
+    "windows-result": "0.4.1",
+    "windows-strings": "0.5.1",
+    "windows-sys": "0.61.2",
+    "windows-threading": "0.2.1",
+    "zlib-rs": "0.6.9",
+    "zmij": "1.0.23"
+  },
+  "matches": [
+    [
+      "serde_json",
+      "1.0.157",
+      "RUSTSEC-2026-0649",
+      null,
+      {
+        "patched": [
+          ">= 1.0.157"
+        ],
+        "unaffected": [
+          "< 1.0.131"
+        ]
+      }
+    ],
+    [
+      "serde_json",
+      "1.0.157",
+      "RUSTSEC-2026-0650",
+      null,
+      {
+        "patched": [
+          ">= 1.0.157"
+        ],
+        "unaffected": [
+          "< 1.0.29"
+        ]
+      }
+    ],
+    [
+      "serde_json",
+      "1.0.157",
+      "RUSTSEC-2026-0659",
+      null,
+      {
+        "patched": [
+          ">= 1.0.156"
+        ],
+        "unaffected": [
+          "< 1.0.105"
+        ]
+      }
+    ],
+    [
+      "windows",
+      "0.62.2",
+      "RUSTSEC-2022-0008",
+      "unsound",
+      {
+        "patched": [
+          ">= 0.32.0"
+        ],
+        "unaffected": [
+          "< 0.1.2"
+        ]
+      }
+    ],
+    [
+      "zlib-rs",
+      "0.6.9",
+      "RUSTSEC-2024-0401",
+      null,
+      {
+        "patched": [
+          ">= 0.4.0"
+        ]
+      }
+    ]
+  ]
+}

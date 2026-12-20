@@ -125,3 +125,9 @@ Track memory in bytes across all copies and in-flight frames. Check arithmetic b
 ## Recording boundary
 
 [ADR 0008](adr/0008-recorder.md) places the console and media work in kirizen-recorder.exe. Settings and optional tray actions launch it independently of the screenshot busy slot. A single named session marker blocks another console. MP4 and GIF share controller, bounded pacing, acquisition, scaling and staged publication. Native capture and encoder interfaces stay in separate worker apartments. Controls never receive borrowed frame storage. Preferences for the recorder last for that window only. No listener configuration migration or media preloading.
+
+## Windows candidate boundary
+
+[ADR 0009](adr/0009-private-windows-candidate.md) stages the four existing executables. No runtime is added to the screenshot path. The recorder takes explicit active endpoint identities, requests shared 48 kHz stereo PCM16 and leaves conversion to WASAPI. It aligns packets to active video time, allows 30 ms delivery lag and trims stale data. Missing or stuck timestamps use continuity or a bounded restart anchor. The audio check counts packets and measures absolute sample peaks on consumed, gain-adjusted data before mixing and again after saturated summation. Publication needs packets and a peak of at least 32 PCM units for every requested input and the mix. It applies across the entire session. A transient can satisfy it. A quiet intentional recording can be withheld. The live signal indication resets on pause.
+
+For exclusion, a separate cursor indication on one output cannot authorize exclusion on another. First acquisition can use the remainder of its existing two-second budget for DXGI pointer metadata. Ambiguity fails the request. This does not authorize isolated-window recording or new color configurations.

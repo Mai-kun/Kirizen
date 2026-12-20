@@ -188,3 +188,7 @@ Use [Windows Snipping Tool](https://support.microsoft.com/en-us/windows/apps/use
 At Linux implementation time, repeat the applicable layers on native Wayland and X11 with AppImage and native executable. Record missing portals, changed grants, absent tray or clipboard manager, stream loss, post-exit paste, fractional scaling and screen reader access. Track compositor and service costs separately. Xwayland alone cannot establish coverage of either native session.
 
 For defects first preserve a failing reproduction where feasible. Record expected and observed behavior, versions and a minimal safe fixture. Verify the fix against the original failure and neighboring cases. Keep raw traces private and provide a sanitized summary.
+
+## Autonomous candidate verification
+
+The lead runs the [Windows gate](research/phase_8/REPRODUCE.md) and records each material outcome in the [matrix](research/phase_8/MATRIX.md). Cover release and diagnostic builds, independent decoding, moving desktop IDs, endpoint loopback when isolated, publication vetoes, staged package inspection and execution under disposable settings. Test startup, installation, upgrade and removal in disposable systems only. No routine functional checks are assigned to the owner. Never execute all ignored tests together. Permission to capture generated media does not authorize the personal clipboard, microphone or other applications' audio.

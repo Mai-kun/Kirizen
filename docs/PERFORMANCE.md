@@ -94,3 +94,7 @@ Use the [Phase 6 evidence](research/PHASE_6_REPORT.md) for the editor and option
 ## Phase 7 qualification
 
 Pair the unchanged desktop observer with verified Phase 6 executable hashes. Report direct and resident activation separately, plus tray and minimal costs. Preserve the 50 ms and 16.7 ms misses. For media distinguish acquired changes, reused frames, skipped slots, encoded sample rate, container duration and active wall time. Report queue saturation, output bytes, finalization and process resource observations. Decode independent flashes and audio pulses against the same sample clock. A synthetic mux test cannot establish endpoint synchronization. See [evidence](research/PHASE_7_REPORT.md).
+
+## Phase 8 comparisons
+
+Use the preserved hashes of the Phase 7 ordinary release, disposable portable profiles, the same desktop and the same external input and RGB observer. Report first executions and outliers. Keep timing-feature QPC diagnostics separate from ordinary measurements. Include busy time, load, queue occupancy and uncertainty. Compare recorder samples, acquisition duplicates, missed timeline slots and distinct decoded fixture IDs separately. Count actual workload across all owned processes, including transient menu presentation. Repeat 30 seconds settling and 301 one-second observations on each side of real work in minimal mode. The [candidate report](research/PHASE_8_REPORT.md) carries the results. Both activation objectives remain open.

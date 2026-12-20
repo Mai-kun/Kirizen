@@ -1,6 +1,6 @@
 # Contributing to Kirizen
 
-Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 7 covers [recording and UI rendering](research/PHASE_7_REPORT.md). Follow the [synthetic fixture procedure](research/phase_7/REPRODUCE.md). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before Phase 8.
+Start with the [requirements](REQUIREMENTS.md) and [phase gates](ROADMAP.md). Phase 8 covers [Windows candidate hardening](research/PHASE_8_REPORT.md). Follow the [synthetic fixture procedure](research/phase_8/REPRODUCE.md). Preserve the experimental controls. Never replace a personal clipboard during testing. Leave persistent integration off during verification. Apply the [central execution policy](../SKILL.md) and stop before public distribution or Linux implementation.
 
 ## Change workflow
 

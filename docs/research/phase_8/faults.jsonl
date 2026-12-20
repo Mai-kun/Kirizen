@@ -1,0 +1,3 @@
+{"kind": "fault", "pid": 2001515, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 0}
+{"kind": "fault", "pid": 2001515, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 1}
+{"kind": "fault", "pid": 2001515, "after_gdi": 0, "after_handles": 64, "before_gdi": 0, "before_handles": 64, "round": 2}

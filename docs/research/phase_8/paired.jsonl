@@ -1,0 +1,4 @@
+{"paired": false, "before": [], "initialized": [], "start": ["test"], "later": ["test"], "stop": []}
+{"paired": true, "before": [], "render_only": [], "initialized": [], "start": ["interactive-session", "test"], "later": ["interactive-session", "test"], "stop": ["interactive-session"]}
+{"paired": false, "before": [], "initialized": [], "start": ["test"], "later": ["test"], "stop": []}
+{"paired": true, "before": [], "render_only": [], "initialized": ["interactive-session"], "start": ["interactive-session", "test"], "later": ["interactive-session", "test"], "stop": ["interactive-session"]}
