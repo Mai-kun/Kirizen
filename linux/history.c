@@ -93,12 +93,24 @@ static int acquire(Store *s,int create) {
         close(s->fd);
         s->fd=next;
         struct stat st;
-        if(fstat(next,&st)) return -1;
+        // Even a mode 0755 ancestor can be replaced by its owner. Accept
+        // private user directories and operating-system-owned parents.
+        if(fstat(next,&st) || (st.st_uid!=geteuid() && st.st_uid!=0)) return -1;
         if(!parts[i+1] && (st.st_uid!=geteuid() || (st.st_mode&0077))) return -1;
         if((st.st_mode&0022) && !(st.st_mode&S_ISVTX)) return -1;
     }
     if(flock(s->fd,LOCK_EX|LOCK_NB)) return -1;
     return identify(s,fresh);
+}
+
+/* A document import/export enters Rust by absolute path. Reject a moved
+ * store rather than accepting a successful operation on a different folder.
+ * The account still must trust concurrent writers and mount points. */
+static int current_store(const Store *s) {
+    struct stat pinned, named;
+    return !fstat(s->fd,&pinned) && !lstat(s->dir,&named) &&
+           pinned.st_dev==named.st_dev && pinned.st_ino==named.st_ino &&
+           named.st_uid==geteuid() && !(named.st_mode&0077);
 }
 
 static int matches(const Store *s,const Entry *e) {
@@ -178,20 +190,30 @@ static int store_image(Doc *doc) {
     if(now<1000000000000000LL || now>=10000000000000000LL ||
        (s.count && s.items[0].time>=now)) return -1;
     g_autofree char *path=g_strdup_printf("%s/%s%" G_GINT64_FORMAT ".png",s.dir,s.prefix,now);
-    if(doc_save(doc,path,prefs.quality,0)) return -1;
+    if(!current_store(&s) || doc_save(doc,path,prefs.quality,0) || !current_store(&s)) return -1;
     return scan(&s,1);
 }
 
 void remember(Doc *doc) {
-    if(prefs.history && store_image(doc)) warning();
+    // A selector may remain open across a privacy change. Require opt-in
+    // both when the request began and again just before writing. Retain
+    // the original output destination and language for this invocation.
+    if(!prefs.history) return;
+    Settings initial=prefs;
+    int lang=russian;
+    int invalid=load_settings();
+    int failed=invalid || (prefs.history && store_image(doc));
+    prefs=initial;
+    russian=lang;
+    if(failed) warning();
 }
 
 static Doc *load_entry(const Entry *e) {
     g_auto(Store) s={.fd=-1};
-    if(acquire(&s,0) || !matches(&s,e)) return NULL;
+    if(acquire(&s,0) || !current_store(&s) || !matches(&s,e)) return NULL;
     g_autofree char *path=g_build_filename(s.dir,e->name,NULL);
     Doc *doc=doc_open(path);
-    if(!matches(&s,e)) {doc_drop(doc);return NULL;}
+    if(!current_store(&s) || !matches(&s,e)) {doc_drop(doc);return NULL;}
     return doc;
 }
 
@@ -359,5 +381,7 @@ void history_window(void) {
         if(rc<0 || (!rc && scan(&s,prefs.history))) {warning();return;}
         if(s.fd>=0) {close(s.fd);s.fd=-1;}
         if(!browse(&s)) return;
+        // Refresh also observes disabled storage and new retention policy.
+        if(load_settings()) {warning();return;}
     }
 }

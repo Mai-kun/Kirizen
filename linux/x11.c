@@ -239,6 +239,7 @@ int x11_grab(Frame *out, int cursor) {
     }
     // Reuse XCB's malloc-owned reply as the BGRX buffer. Elide a second full
     // allocation. The spare X byte has no alpha semantics.
+    before.bytes = bytes;
     before.data = memmove(img, xcb_get_image_data(img), bytes);
     if ((cursor && !add_pointer(c, &before)) || !topology(c, s, &after) ||
         before.w != after.w || before.h != after.h || before.topology != after.topology ||

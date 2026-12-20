@@ -86,12 +86,12 @@ pub fn open(path: &Path) -> Result<OwnedImage, InputError> {
 #[cfg(target_os = "linux")]
 pub fn open(path: &Path) -> Result<OwnedImage, InputError> {
     use std::os::unix::fs::OpenOptionsExt;
-    let _parent = crate::export::local::validate(path).map_err(|_| Inaccessible)?;
+    let parent = crate::export::local::validate(path).map_err(|_| Inaccessible)?;
     const NOFOLLOW_NONBLOCK: i32 = 0o400000 | 0o4000;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(NOFOLLOW_NONBLOCK)
-        .open(path)
+        .open(crate::export::local::child(&parent, path).map_err(|_| Inaccessible)?)
         .map_err(|_| Inaccessible)?;
     let meta = file.metadata().map_err(|_| Inaccessible)?;
     if !meta.is_file() {

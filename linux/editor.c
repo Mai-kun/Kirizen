@@ -273,6 +273,7 @@ static unsigned char *glyphs(Editor *e, int *width, int *height) {
 }
 
 static void redact(Editor *e) {
+    Box selection=area(e);
     if (doc_history(e->doc)&4) {
         fail(T("Undo blur and pixelation before redacting. They may spread private pixels.",
                "Отмените размытие и мозаику перед скрытием данных. Они могут переносить пиксели."));
@@ -281,7 +282,11 @@ static void redact(Editor *e) {
     if (!confirm(T("Export a new PNG with this area permanently black and transparency on white? Check the whole secret is covered. The original, history and earlier copies remain unchanged.",
                    "Сохранить новый PNG с необратимым чёрным блоком и прозрачностью на белом? Проверьте границы. Оригинал, история и прошлые копии не изменятся."))) return;
     char *path=choose_path("png",1);
-    if (path && doc_redact(e->doc,path,area(e)))
+    int result=path ? doc_redact(e->doc,path,selection) : 0;
+    if (result==2)
+        fail(T("Redacted PNG saved. Check the folder for a leftover temporary file.",
+               "PNG со скрытой областью сохранён. Проверьте папку на наличие временного файла."));
+    else if (result)
         fail(T("Redaction failed. Choose a new PNG filename.","Не удалось скрыть данные. Выберите новое имя PNG."));
     g_free(path);
 }
@@ -293,10 +298,14 @@ static void commit(Editor *e) {
     else if (e->tool==SAMPLE) {
         Pixels view=doc_view(e->doc);
         Point p=e->points[0];
-        const unsigned char *pixel=view.pixels+4*(p.y*view.w+p.x);
-        GdkRGBA c={pixel[2]/255.,pixel[1]/255.,pixel[0]/255.,1};
-        gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(e->color),&c);
-        color_info((pixel[2]<<16)|(pixel[1]<<8)|pixel[0]);
+        if (view.pixels && p.x>=0 && p.y>=0 && p.x<view.w && p.y<view.h) {
+            const unsigned char *pixel=view.pixels+4*((size_t)p.y*view.w+p.x);
+            // Snapshot the color before GTK can dispatch another callback.
+            unsigned rgb=(pixel[2]<<16)|(pixel[1]<<8)|pixel[0];
+            GdkRGBA c={pixel[2]/255.,pixel[1]/255.,pixel[0]/255.,1};
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(e->color),&c);
+            color_info(rgb);
+        }
     } else {
         GdkRGBA c;
         gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(e->color),&c);
@@ -362,7 +371,7 @@ static gboolean motion(GtkWidget *w, GdkEventMotion *m, Editor *e) {
 
 static gboolean lost(GtkWidget *w, GdkEvent *event, Editor *e) {
     (void)w; (void)event;
-    if (!e->busy && e->button) abandon(e);
+    if (!e->busy && (e->button || e->keyboard)) abandon(e);
     return FALSE;
 }
 
@@ -444,6 +453,8 @@ static gboolean key(GtkWidget *w, GdkEventKey *k, Editor *e) {
         reveal(e);
         return TRUE;
     }
+    // Let GTK and the desktop handle Alt mnemonics, AltGr and system chords.
+    if (k->state & (GDK_MOD1_MASK|GDK_SUPER_MASK|GDK_META_MASK)) return FALSE;
     GtkWidget *focus=gtk_window_get_focus(GTK_WINDOW(w));
     if (focus && GTK_IS_EDITABLE(focus)) return FALSE;
     if (k->state&GDK_CONTROL_MASK) {
@@ -691,7 +702,11 @@ void edit_window(Doc *doc) {
     e.canvas=gtk_drawing_area_new();
     gtk_widget_set_can_focus(e.canvas,TRUE);
     gtk_widget_set_size_request(e.canvas,240,180);
-    atk_object_set_name(gtk_widget_get_accessible(e.canvas),T("Canvas","Холст"));
+    AtkObject *canvas=gtk_widget_get_accessible(e.canvas);
+    atk_object_set_name(canvas,T("Canvas","Холст"));
+    atk_object_set_description(canvas,T(
+        "Arrow keys move, Shift moves ten pixels. Enter starts or finishes a mark. Escape cancels.",
+        "Стрелки для перемещения, с Shift на десять пикселей. Enter начинает или завершает штрих. Esc отменяет."));
     gtk_style_context_add_class(gtk_widget_get_style_context(e.canvas),"view");
     gtk_widget_add_events(e.canvas,GDK_BUTTON_PRESS_MASK|GDK_BUTTON_RELEASE_MASK|
         GDK_POINTER_MOTION_MASK|GDK_SCROLL_MASK|GDK_SMOOTH_SCROLL_MASK|GDK_FOCUS_CHANGE_MASK);

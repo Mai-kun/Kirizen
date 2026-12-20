@@ -133,22 +133,28 @@ static char *execute(Doc *doc,const char *lang,GtkWindow *parent,int *cancelled)
     return g_steal_pointer(&data);
 }
 
-int ocr_available(const char *lang) {
-    /* The UI and --capabilities each use one probe on their main thread. */
-    static int models=-1;
-    if(models<0) {
-        models=0;
-        int cancelled=0;
-        g_autofree char *list=execute(NULL,NULL,NULL,&cancelled);
-        if(list) {
-            g_auto(GStrv) names=g_strsplit(list,"\n",-1);
-            for(int i=0;names[i];i++) {
-                char *name=g_strstrip(names[i]);
-                if(!strcmp(name,"eng")) models|=ENGLISH;
-                if(!strcmp(name,"rus")) models|=RUSSIAN;
-            }
-        }
+/* The UI and --diagnose share a single main-thread probe. A listed model
+ * still needs to load successfully when recognition actually runs. */
+static int models;
+const char *ocr_status(void) {
+    static const char *status;
+    if(status) return status;
+    if(access(ENGINE,X_OK)) return status="engine-missing";
+    status="probe-failed";
+    int cancelled=0;
+    g_autofree char *list=execute(NULL,NULL,NULL,&cancelled);
+    if(!list) return status;
+    g_auto(GStrv) names=g_strsplit(list,"\n",-1);
+    for(int i=0;names[i];i++) {
+        char *name=g_strstrip(names[i]);
+        if(!strcmp(name,"eng")) models|=ENGLISH;
+        if(!strcmp(name,"rus")) models|=RUSSIAN;
     }
+    return status=models ? "available" : "models-missing";
+}
+
+int ocr_available(const char *lang) {
+    ocr_status();
     return lang && ((!strcmp(lang,"eng") && (models&ENGLISH)) ||
                     (!strcmp(lang,"rus") && (models&RUSSIAN)));
 }
@@ -163,11 +169,24 @@ static void read_clicked(GtkButton *button,GtkDialog *dialog) {
     gtk_dialog_response(dialog,GTK_RESPONSE_APPLY);
 }
 
+static void copy_selection(GtkTextView *view,GtkDialog *dialog) {
+    // Keep keyboard and menu copies on the same visible ownership path.
+    g_signal_stop_emission_by_name(view,"copy-clipboard");
+    gtk_dialog_response(dialog,SELECTION);
+}
+
 void recognize(Doc *doc) {
+    const char *status=ocr_status();
     int eng=ocr_available("eng"),rus=ocr_available("rus");
     if(!eng && !rus) {
-        fail(T("Local OCR needs /usr/bin/tesseract and the English (eng) or Russian (rus) language data.",
-               "Для локального распознавания нужны /usr/bin/tesseract и языковые данные eng или rus."));
+        if(!strcmp(status,"engine-missing"))
+            fail(T("Local OCR requires an executable /usr/bin/tesseract.",
+                   "Для локального распознавания нужен доступный для запуска /usr/bin/tesseract."));
+        else if(!strcmp(status,"probe-failed"))
+            fail(T("Could not query local languages. Check /usr/bin/tesseract --list-langs.",
+                   "Не удалось получить список языков. Проверьте /usr/bin/tesseract --list-langs."));
+        else fail(T("Tesseract needs English (eng) or Russian (rus) data in its system model directory.",
+                    "В системном каталоге Tesseract нужны модели английского (eng) или русского (rus) языка."));
         return;
     }
     GtkWidget *dialog=gtk_dialog_new_with_buttons("Kirizen · OCR",NULL,GTK_DIALOG_MODAL,
@@ -198,6 +217,7 @@ void recognize(Doc *doc) {
     gtk_box_pack_start(GTK_BOX(box),hint,FALSE,FALSE,0);
     GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
     GtkWidget *view=gtk_text_view_new();
+    g_signal_connect_object(view,"copy-clipboard",G_CALLBACK(copy_selection),d,0);
     gtk_text_view_set_editable(GTK_TEXT_VIEW(view),FALSE);
     gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(view),FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view),GTK_WRAP_WORD_CHAR);

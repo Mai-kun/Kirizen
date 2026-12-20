@@ -6,7 +6,45 @@
 static void feedback(void) {
     if(prefs.sound) gdk_display_beep(gdk_display_get_default());
 }
-static int handoff(GtkClipboard *cb) {
+// A provider can be asked for data after a dialog closes or its document
+// changes. GTK holds a detached payload until it calls release_offer.
+typedef struct {
+    char *text;
+    GdkPixbuf *image;
+} Offer;
+
+static void provide(GtkClipboard *cb,GtkSelectionData *selection,guint info,gpointer data) {
+    (void)cb; (void)info;
+    Offer *o=data;
+    if(o->image) gtk_selection_data_set_pixbuf(selection,o->image);
+    else gtk_selection_data_set_text(selection,o->text,-1);
+}
+
+static void release_offer(GtkClipboard *cb,gpointer data) {
+    (void)cb;
+    Offer *o=data;
+    g_clear_object(&o->image);
+    g_free(o->text);
+    g_free(o);
+}
+
+static int handoff(Offer *offer) {
+    GtkClipboard *cb=gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    GtkTargetList *list=gtk_target_list_new(NULL,0);
+    if(offer->image) gtk_target_list_add_image_targets(list,0,TRUE);
+    else gtk_target_list_add_text_targets(list,0);
+    gint count=0;
+    GtkTargetEntry *targets=gtk_target_table_new_from_list(list,&count);
+    gtk_target_list_unref(list);
+    gboolean registered=cb && count>0 && gtk_clipboard_set_with_data(
+        cb,targets,count,provide,release_offer,offer);
+    if(targets) gtk_target_table_free(targets,count);
+    if(!registered) {
+        release_offer(NULL,offer);
+        fail(T("Cannot offer data to the clipboard. Try again or save the image.",
+               "Не удалось передать данные в буфер обмена. Повторите попытку или сохраните изображение."));
+        return -1;
+    }
     // X11 SAVE_TARGETS may let an external manager keep a copy. Wayland has
     // no portable promise. Keep the owner available in a visible, dismissible
     // window so a user can paste without a manager or background service.
@@ -22,13 +60,20 @@ static int handoff(GtkClipboard *cb) {
     return 0;
 }
 int copy_text(const char *text) {
-    if(!text || !g_utf8_validate(text,-1,NULL)) return -1;
-    GtkClipboard *cb=gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-    gtk_clipboard_set_text(cb,text,-1);
-    return handoff(cb);
+    if(!text || !*text || !g_utf8_validate(text,-1,NULL)) {
+        fail(T("No valid text to copy.","Нет текста для копирования."));
+        return -1;
+    }
+    Offer *offer=g_new0(Offer,1);
+    offer->text=g_strdup(text);
+    return handoff(offer);
 }
 int copy_image(Doc *doc) {
     Pixels p=doc_view(doc);
+    if(!p.pixels || p.w<1 || p.h<1 || (size_t)p.w*p.h>32*1024*1024) {
+        fail(T("Invalid or oversized clipboard image.","Изображение повреждено или слишком велико."));
+        return -1;
+    }
     GdkPixbuf *pix=gdk_pixbuf_new(GDK_COLORSPACE_RGB,TRUE,8,p.w,p.h);
     if(!pix) {
         fail(T("Cannot allocate clipboard image","Не хватает памяти для буфера обмена"));
@@ -42,10 +87,9 @@ int copy_image(Doc *doc) {
             for(int i=0;i<3;i++) dst[i]=dst[3]?src[2-i]:0;
         }
     }
-    GtkClipboard *cb=gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-    gtk_clipboard_set_image(cb,pix);
-    g_object_unref(pix);
-    return handoff(cb);
+    Offer *offer=g_new0(Offer,1);
+    offer->image=pix;
+    return handoff(offer);
 }
 
 int save_image(Doc *doc,const char *ext,int automatic,const char *mode) {
