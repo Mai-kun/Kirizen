@@ -1,10 +1,13 @@
-# Kirizen 0.1.0 for Linux x86-64
+# Kirizen 0.1.1 for Linux x86-64
 
-**Experimental.** The public Linux archive includes screenshot capture, editing and related tools. It omits the screen recorder, so FFmpeg and audio services are unnecessary. Native desktop qualification is pending. Keep sensitive content out of view during capture.
+**Experimental.** Both public Linux packages include screenshot capture, editing and related tools. They omit the screen recorder, so FFmpeg and audio services are unnecessary. Native desktop qualification is pending. Keep sensitive content out of view during capture.
 
 ## Launch
 
-Verify the download, then extract `kirizen-0.1.0-experimental-linux-x86_64.tar.xz` into a fresh local folder you own. Keep the files together. From the extracted directory, run `./check-runtime.sh` and then `./kirizen --settings` as an ordinary user. See [dependencies](DEPENDENCIES.md) if a library is missing. The message about recording being unavailable is expected in the public archive.
+[Verify the download](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/docs/DISTRIBUTION.md#trust) and run it as an ordinary user. Both formats need [host libraries](DEPENDENCIES.md). The message about recording being unavailable is expected.
+
+- **AppImage** · Run `chmod +x kirizen-0.1.1-experimental-linux-x86_64.AppImage`, then `./kirizen-0.1.1-experimental-linux-x86_64.AppImage --settings`. For the commands below, use that executable path in place of `./kirizen`. Pass `--check-runtime` to check libraries. If your system cannot mount the image, try the native archive.
+- **Native archive** · Extract `kirizen-0.1.1-experimental-linux-x86_64.tar.xz` into a fresh local folder you own. Keep the files together. From the extracted directory, run `./check-runtime.sh` and then `./kirizen --settings`.
 
 Open Settings to review, skip or revisit first setup. Command-line capture works without completing setup.
 
@@ -29,7 +32,9 @@ Kirizen history is independent and off by default. It can retain originals befor
 
 ## Updates
 
-Settings offers manual checks, automatic checks with confirmation, and optional unattended installation. Automatic checks run when Settings opens. Unattended mode allows downloading and installing verified updates without further confirmation. Change the policy in Settings at any time. There is no update daemon.
+**Moving from public v0.1.0 requires one manual download.** Its updater skips 0.1.1 because the number was previously reserved for private builds. Close Kirizen and stop the listener. Keep your old folder and extract the verified archive into a new location. Leave your XDG preferences and history in place. Keep private development builds separate.
+
+Manual checking is the default. Automatic checks run when Settings opens. For the native archive you can confirm each installation or opt in to unattended updates without further prompts. Change the policy in Settings at any time. AppImage updates require manual replacement. Close Kirizen and stop its listener before switching to a verified new AppImage. There is no update daemon.
 
 GitHub release checks use `/usr/bin/curl`. Native archive updates also need `/usr/bin/xz` and a private writable installation. Finish any work, exit the listener and close Settings to let a pending installation proceed. If interrupted, extract a fresh verified archive into a new folder. Keep the previous folder until you have recovered any files stored there. A SHA-256 list checks integrity against a trusted reference. Kirizen authenticates update metadata with a separate publisher key.
 

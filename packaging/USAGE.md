@@ -1,8 +1,11 @@
-# Kirizen for Windows 11 x64 · 0.1.0 early access
+# Kirizen for Windows 11 x64 · 0.1.1 early access
 
-Use [GitHub Releases](https://github.com/Mai-kun/Kirizen/releases) to find available packages and instructions for verifying your download. Windows executables have no Authenticode signature. Respect Windows security warnings. Use a trusted source for the initial download.
+Choose a package from [GitHub Releases](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.1) and [verify it](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/docs/DISTRIBUTION.md#trust). Windows executables have no Authenticode signature. Respect Windows security warnings.
 
-Extract the portable ZIP into a new, private local folder where you can write files. Keep the four programs and the empty kirizen.portable marker together. Keep earlier private builds separate. Run kirizen-settings.exe for optional first setup. Portable preferences live alongside the programs. Keep recorder.ini private because it can identify audio devices.
+- **Installer (recommended)** · Run `kirizen-0.1.1-windows-x64-setup.exe` and choose installation for the current user. Open **Kirizen Settings** from Start. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Use Windows Installed apps for removal. Keep your preferences when prompted if you plan to reinstall.
+- **Portable** · Extract the ZIP into a new, private local folder where you can write files. Keep the four programs and the empty `kirizen.portable` marker together. Run `kirizen-settings.exe` for optional setup. Preferences live alongside the programs. Keep `recorder.ini` private because it can identify audio devices.
+
+**Moving from public v0.1.0 requires one manual download.** Its updater skips version 0.1.1 because the number was previously reserved for private builds. To keep using Portable, save your work, disable startup for the old location if enabled, quit the listener and close Kirizen. Extract the new ZIP separately. Before starting it, copy only your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` folder into the new folder. Keep the original until you have recovered your data. Re-enable startup from the new location if desired. Setup uses a separate profile and does not import portable data. Keep historical private 0.1.1 and 0.1.2 copies separate from public builds.
 
 ## What to run
 
@@ -17,6 +20,6 @@ Requires Windows components including the x64 Visual C++ runtime, Media Foundati
 
 Open **About** in Kirizen Settings. Manual checking is the default. Automatic checks run when you reopen Settings and ask for approval before downloading and installing. Unattended updates require explicit opt-in and allow Kirizen to download and install without further prompts. To disable automatic updates, select manual mode and save. Checks and downloads use the system curl client.
 
-In-app installation requires a compatible, writable portable installation. Kirizen verifies the release manifest's Ed25519 signature with the embedded public key and checks the package's SHA-256. A checksum alone cannot verify the publisher. Installer-based copies require manual upgrades. Do not add a portable marker to an installed copy.
+In-app installation requires a compatible, writable portable installation. Kirizen verifies the release manifest's Ed25519 signature with the embedded public key and checks the package's SHA-256. A checksum alone cannot verify the publisher. For an installed copy, close Kirizen, then run the verified new installer with the same scope and directory. Do not add a portable marker to an installed copy.
 
 Finish captures, edits, exports and recordings, close other Kirizen windows and stop the listener before closing Settings to apply an update. If installation fails, check folder permissions and retry when Kirizen is idle. After an interruption check the installed version. If files may be incomplete, keep the old directory, extract a fresh verified ZIP to a new private folder and transfer only your settings, history and personal files. Retain the previous copy until you have recovered your data.

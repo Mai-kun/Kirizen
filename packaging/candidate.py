@@ -84,6 +84,13 @@ def source(name):
     return base/name
 
 
+def payload_digest(name):
+    if name == 'THIRD_PARTY_NOTICES.txt':
+        from notices import assemble
+        return hashlib.sha256(assemble()).hexdigest()
+    return sha(source(name))
+
+
 def package(out):
     from binary_privacy import check
     for name in EXE:
@@ -93,7 +100,11 @@ def package(out):
     check_directory(out, [])
     stage.mkdir()
     for name in FILES:
-        shutil.copyfile(source(name), stage/name)
+        if name == 'THIRD_PARTY_NOTICES.txt':
+            from notices import assemble
+            (stage/name).write_bytes(assemble())
+        else:
+            shutil.copyfile(source(name), stage/name)
     with zipfile.ZipFile(out/ZIP,'x',zipfile.ZIP_DEFLATED) as z:
         for name in FILES:
             z.write(stage/name, name)
@@ -141,7 +152,7 @@ def check_payload(out, hashes, *, distributed=False):
     if not distributed:
         check_directory(out/'payload', FILES)
         for name in FILES:
-            if sha(out/'payload'/name) != hashes[name] or sha(source(name)) != hashes[name]:
+            if sha(out/'payload'/name) != hashes[name] or payload_digest(name) != hashes[name]:
                 raise ValueError(f'Stage or source mismatch for {name}')
     with zipfile.ZipFile(out/ZIP) as archive:
         members = archive.infolist()
@@ -167,7 +178,7 @@ def checksums(artifacts, manifest):
 
 def create_metadata(out):
     check_directory(out, ARTIFACTS, staged=True)
-    payload = {name: sha(source(name)) for name in FILES}
+    payload = {name: payload_digest(name) for name in FILES}
     check_payload(out, payload)
     artifacts = {name: sha(out/name) for name in ARTIFACTS}
     data = dict(version=VERSION, platform="Windows x64", signed=False, public=False,

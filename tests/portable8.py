@@ -40,6 +40,10 @@ def extract(archive, root, row):
         for name, base in FILES.items():
             path = root / name
             expected = (base / name).read_bytes() if base else b""
+            if name == "THIRD_PARTY_NOTICES.txt":
+                sys.path.insert(0, str(a.ROOT / "packaging"))
+                from notices import assemble
+                expected = assemble()
             require(z.getinfo(name).file_size == len(expected), "ZIP member size")
             # Only create regular files by known names. Never honor ZIP attributes.
             with path.open("xb") as out:
