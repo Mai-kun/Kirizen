@@ -3,6 +3,17 @@
 # native programs, leaving multimedia entirely out of the screenshot binary.
 set -euo pipefail
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+# Keep local paths out of Rust panic locations in distributed binaries.
+flags=()
+if [[ -n ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
+    IFS=$'\x1f' read -r -a flags <<< "$CARGO_ENCODED_RUSTFLAGS"
+elif [[ -n ${RUSTFLAGS:-} ]]; then
+    read -r -a flags <<< "$RUSTFLAGS"
+fi
+flags+=("--remap-path-prefix=$HOME=/build/profile" "--remap-path-prefix=$PWD=/build/kirizen"
+        "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo")
+export CARGO_ENCODED_RUSTFLAGS
+CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")
 out=${CARGO_TARGET_DIR:-target}/release
 mkdir -p "$out"
 if [[ ${1:-} == gate ]]; then

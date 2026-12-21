@@ -49,6 +49,15 @@ def inventory():
 
 
 def gate():
+    # Restrict path rewriting to this build, preserving existing toolchain flags.
+    flags = os.environ.get('CARGO_ENCODED_RUSTFLAGS')
+    args = flags.split('\x1f') if flags else os.environ.get('RUSTFLAGS', '').split()
+    home = Path.home()
+    for path, label in [(home, 'profile'), (ROOT, 'kirizen'),
+                        (Path(os.environ.get('CARGO_HOME', home/'.cargo')), 'cargo')]:
+        for prefix in sorted({str(path.resolve()), path.resolve().as_posix()}):
+            args.append(f'--remap-path-prefix={prefix}=/build/{label}')
+    os.environ['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(args)
     run('cargo','fmt','--check')
     failures = []
     for phase in [
@@ -76,6 +85,9 @@ def source(name):
 
 
 def package(out):
+    from binary_privacy import check
+    for name in EXE:
+        check(source(name))
     stage = out/'payload'
     out.mkdir(parents=True, exist_ok=True)
     check_directory(out, [])
@@ -90,9 +102,12 @@ def package(out):
 
 
 def installer(out):
+    from binary_privacy import check
     stage = out/'payload'
     check_directory(out, [ZIP], staged=True)
     check_directory(stage, FILES)
+    for name in EXE:
+        check(stage/name)
     configured = os.environ.get("KIRIZEN_ISCC")
     compiler = Path(configured) if configured else ROOT/"target/tools13/inno/ISCC.exe"
     if not compiler.is_absolute() or not compiler.is_file():

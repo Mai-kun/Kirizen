@@ -43,6 +43,8 @@ jobs:
             libpipewire-0.3-dev libpulse-dev libavcodec-dev libavformat-dev \
             libavutil-dev libswscale-dev openssl xz-utils \
             dbus-daemon xvfb xauth xdotool fonts-dejavu-core
+      - name: Check release image path rejection
+        run: python3 -B packaging/test_privacy.py
       - name: Rehearse offline updates with synthetic packages and disposable keys
         run: python3 -B packaging/test_update.py
       - name: Check Rust and native builds, unit tests and media fixtures

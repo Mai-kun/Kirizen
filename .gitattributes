@@ -13,3 +13,5 @@ docs/research/phase_12/SHA256SUMS text eol=lf
 docs/research/phase_13/*.json text eol=lf
 docs/research/phase_13/SHA256SUMS* text eol=lf
 packaging/*.iss text eol=lf
+docs/research/phase_13_1/*.json text eol=lf
+docs/research/phase_13_1/SHA256SUMS* text eol=lf

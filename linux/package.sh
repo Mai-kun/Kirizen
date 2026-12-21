@@ -20,6 +20,7 @@ trap 'rm -rf -- "$work"' EXIT
 native=$work/$base
 mkdir -m 755 "$native"
 install -m 755 "$bin/kirizen" "$bin/kirizen-recorder" linux/check-runtime.sh "$native/"
+python3 -B packaging/binary_privacy.py "$native/kirizen" "$native/kirizen-recorder"
 install -m 644 LICENSE THIRD_PARTY_NOTICES.txt linux/USAGE.md linux/DEPENDENCIES.md "$native/"
 XZ_OPT=-T1 tar --sort=name --owner=0 --group=0 --numeric-owner \
     -C "$work" -cJf "$out/$base.tar.xz" "$base"

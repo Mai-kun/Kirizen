@@ -14,7 +14,7 @@ ROOT_FILES = {
     "README.md", "README.ru.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
     "experiments/region/src/image.rs", "docs/WINDOWS_SHORTCUTS.md",
     "packaging/kirizen.iss", "packaging/kirizen.ico", "packaging/USAGE.md",
-    "packaging/candidate.py", "packaging/test_integrity.py",
+    "packaging/binary_privacy.py", "packaging/test_privacy.py", "packaging/candidate.py", "packaging/test_integrity.py",
     "packaging/test_update.py", "packaging/rehearse_update.py",
 }
 def selected(name):
@@ -66,7 +66,7 @@ def review(out):
             raw=z.read(name)
             if hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest().encode()!=oid:
                 raise ValueError(name)
-    print(head,len(files),'candidate blobs. Review all user links, CI and media before creating any public root.')
+    print(head,len(files),'candidate blobs. Review links, CI and media. Use the audited development branch for publication.')
 
 
 if __name__=='__main__':
