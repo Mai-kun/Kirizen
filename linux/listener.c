@@ -338,8 +338,16 @@ static GObject *tray_open(void) {
     if (!icon) return NULL;
     GtkWidget *popup = gtk_menu_new();
     const char *labels[] = { T("Capture", "Снимок"), T("Settings", "Настройки"),
-        T("History", "История"), T("Record", "Запись"), T("Exit", "Выход") };
-    const char *actions[] = {"--capture", "--settings", "--history", "--record", NULL};
+        T("History", "История"),
+#ifndef KZ_STILLS_ONLY
+        T("Record", "Запись"),
+#endif
+        T("Exit", "Выход") };
+    const char *actions[] = {"--capture", "--settings", "--history",
+#ifndef KZ_STILLS_ONLY
+        "--record",
+#endif
+        NULL};
     for (size_t i = 0; i < G_N_ELEMENTS(labels); ++i) {
         GtkWidget *item = gtk_menu_item_new_with_label(labels[i]);
         g_signal_connect(item, "activate", G_CALLBACK(menu_action), (gpointer)actions[i]);

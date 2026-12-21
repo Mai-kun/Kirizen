@@ -11,21 +11,30 @@ bin=$1
 out=$2
 base=kirizen-0.1.0-experimental-linux-x86_64
 [[ $(uname -m) == x86_64 && $(uname -s) == Linux ]]
-for exe in kirizen kirizen-recorder; do
-    [[ -f $bin/$exe && ! -L $bin/$exe && -x $bin/$exe ]]
+programs=("$bin/kirizen")
+if [[ ${KIRIZEN_STILLS:-} != 1 ]]; then programs+=("$bin/kirizen-recorder"); fi
+for exe in "${programs[@]}"; do
+    [[ -f $exe && ! -L $exe && -x $exe ]]
 done
 mkdir -- "$out"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 native=$work/$base
 mkdir -m 755 "$native"
-install -m 755 "$bin/kirizen" "$bin/kirizen-recorder" linux/check-runtime.sh "$native/"
-python3 -B packaging/binary_privacy.py "$native/kirizen" "$native/kirizen-recorder"
+install -m 755 "${programs[@]}" linux/check-runtime.sh "$native/"
+python3 -B packaging/binary_privacy.py "${programs[@]}"
 install -m 644 LICENSE THIRD_PARTY_NOTICES.txt linux/USAGE.md linux/DEPENDENCIES.md "$native/"
+if [[ ${KIRIZEN_STILLS:-} == 1 ]]; then
+    # Carry the host library license texts and retain dynamic replacement.
+    for license in LGPL-2.1 LGPL-3 GPL-3; do
+        cat "/usr/share/common-licenses/$license" >> "$native/THIRD_PARTY_NOTICES.txt"
+    done
+fi
 XZ_OPT=-T1 tar --sort=name --owner=0 --group=0 --numeric-owner \
     -C "$work" -cJf "$out/$base.tar.xz" "$base"
 (cd "$out" && sha256sum "$base.tar.xz" > SHA256SUMS)
 
+if [[ ${KIRIZEN_STILLS:-} == 1 ]]; then exit 0; fi
 # The tools and runtime must be pre-provisioned, offline and reviewed.
 # Only the runtime is embedded. Keep native packaging useful if absent.
 if [[ ${APPIMAGETOOL:-} != /* || ${APPIMAGE_RUNTIME:-} != /* ||

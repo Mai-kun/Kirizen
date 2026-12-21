@@ -300,7 +300,7 @@ int rec_save(const RecPrefs *p) {
 #endif
 
 #ifndef KZ_RECORDER
-void updates_show(GtkWindow *owner, int automatic);
+void updates_show(GtkWindow *owner, int mode);
 void updates_drain(void);
 
 /* Keep startup separate from preferences and refuse ambiguous desktop-entry
@@ -472,15 +472,15 @@ static void check_updates(GtkButton *button, gpointer unused) {
 
 static GtkWidget *update_policy(GtkWidget *g,int i,int value) {
     GtkWidget *field = choice(g,i,T("Updates","Обновления"),value,policies);
-    note(g,i+1,T("Automatic checks run when you open Settings. Unattended updates also allow installation without asking again. Installation is unavailable until a trusted release source is configured.",
-                 "Автопроверка запускается при открытии настроек. Автоустановка также разрешает установку без повторного запроса. Для установки нужен доверенный источник выпусков. Пока он не настроен."));
+    note(g,i+1,T("Automatic checks run when Settings opens. Unattended mode downloads verified updates without asking. Installation runs when Settings closes, only if no other Kirizen tools are active. AppImage and unsupported packages require manual installation.",
+                 "Автопроверка запускается при открытии настроек. Автоустановка загружает проверенные обновления без запроса. Установка выполняется при закрытии настроек, если другие компоненты Kirizen не запущены. Для AppImage и неподдерживаемых пакетов нужна ручная установка."));
     return field;
 }
 
 static int commit_settings(const Settings *next) {
     if (next->updates == 2 && prefs.updates != 2 &&
-        !confirm(T("Allow automatic installation of verified releases without further confirmation when available?",
-                   "Разрешить автоматическую установку проверенных выпусков без дополнительных запросов, когда она станет доступна?")))
+        !confirm(T("Allow automatic downloads and installation of verified updates without further confirmation? On compatible systems, Kirizen installs them when Settings closes.",
+                   "Разрешить Kirizen загружать проверенные обновления и устанавливать их при закрытии настроек без повторного запроса, если это поддерживается?")))
         return 0;
     if (!save_settings(next)) return 1;
     fail(T("Settings changed elsewhere or could not be saved. Reopen Settings.",
@@ -579,8 +579,13 @@ static int setup(GtkWindow *owner, Settings draft) {
                        "1. Нажмите «Снимок» в настройках или запустите kirizen. X11 снимает видимый рабочий стол. В Wayland портал запрашивает доступ и может сохранить файл."));
             note(g,1,T("2. Drag to select. Move with the arrow keys. Hold Shift to resize. Escape cancels.",
                        "2. Выделите область мышью. Стрелки перемещают её, Shift со стрелками меняет размер. Escape отменяет снимок."));
+#ifdef KZ_STILLS_ONLY
+            note(g,2,T("3. Press Ctrl+E to edit, Ctrl+S to save or Ctrl+C to copy.",
+                       "3. Ctrl+E открывает редактор, Ctrl+S сохраняет, Ctrl+C копирует."));
+#else
             note(g,2,T("3. Press Ctrl+E to edit, Ctrl+S to save or Ctrl+C to copy. Open Screen recording in Settings for video or GIF.",
                        "3. Ctrl+E открывает редактор, Ctrl+S сохраняет, Ctrl+C копирует. Для видео или GIF выберите «Запись экрана» в настройках."));
+#endif
             break;
         case MODE:
             a = choice(g,0,T("This session","Этот сеанс"),start,modes);
@@ -716,8 +721,12 @@ void settings_window(void) {
     GtkWidget *language = choice(g,0,T("Language","Язык"),prefs.language,languages);
     command(g,1,0,T("Capture","Снимок"),"--capture");
     command(g,1,1,T("Open PNG","Открыть PNG"),"--open");
+#ifdef KZ_STILLS_ONLY
+    command(g,2,0,T("History","История"),"--history");
+#else
     command(g,2,0,T("Screen recording","Запись экрана"),"--record");
     command(g,2,1,T("History","История"),"--history");
+#endif
     note(g,3,T("Apply saves changes and closes Settings. New windows use the saved preferences.",
                "Кнопка «Применить» сохраняет изменения и закрывает настройки. Они действуют для новых окон."));
     if (!writable)
@@ -725,6 +734,7 @@ void settings_window(void) {
                    "Файл настроек недоступен, повреждён или имеет новую версию. Включены исходные настройки. Файл сохранён."));
     GtkWidget *updates = update_policy(g,5,prefs.updates);
     GtkWidget *check = gtk_button_new_with_mnemonic(T("Check for _updates","Проверить _обновления"));
+    gtk_widget_set_sensitive(check,writable);
     gtk_grid_attach(GTK_GRID(g),check,0,7,2,1);
     g_signal_connect(check,"clicked",G_CALLBACK(check_updates),NULL);
 
@@ -776,7 +786,7 @@ void settings_window(void) {
                "Изменения автозапуска действуют сразу после подтверждения. Используйте обычный исполняемый файл в постоянной надёжной папке."));
 
     gtk_widget_show_all(w);
-    if (existing && prefs.updates > 0) updates_show(GTK_WINDOW(w),1);
+    if (existing && prefs.updates > 0) updates_show(GTK_WINDOW(w),prefs.updates);
     for (;;) {
         int response = gtk_dialog_run(GTK_DIALOG(w));
         if (response != GTK_RESPONSE_APPLY && response != GTK_RESPONSE_HELP) break;

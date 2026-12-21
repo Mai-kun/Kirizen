@@ -16,6 +16,7 @@ if not (__debug__ and os.environ.get("KZ_XVFB")=="1" and "WAYLAND_DISPLAY" not i
 parser=argparse.ArgumentParser()
 parser.add_argument("bin",type=Path)
 parser.add_argument("--setup-scale",action="store_true")
+parser.add_argument("--stills",action="store_true")
 parser.add_argument("--record-only",action="store_true")
 parser.add_argument("--screens",type=Path,help="new directory for synthetic UI screenshots")
 args=parser.parse_args()
@@ -270,7 +271,11 @@ def settings():
 
 def smoke():
     print(run(binary,"--diagnose").stdout.strip())
-    print(run(binary.parent/"kirizen-recorder","--diagnose").stdout.strip())
+    if args.stills:
+        assert not (binary.parent/"kirizen-recorder").exists()
+        assert run(binary,"--record",check=False).returncode==2
+        print("Recording unavailable as expected")
+    else: print(run(binary.parent/"kirizen-recorder","--diagnose").stdout.strip())
     if (binary.parent/"worker-test").exists():
         print(run(binary.parent/"worker-test").stdout.strip())
         assert not list(home.glob("Kirizen.incomplete.*")), "pre-frame refusal left a stage"
@@ -374,7 +379,7 @@ def smoke():
     key("Escape")
     finished(anchor)
     print("Russian settings, listener conflict, activation, recall and quit OK")
-    recording()
+    if not args.stills: recording()
     for fields in ("version=90","version=1\nupdates=1x","version=1\nupdates=3",
                    "version=1\nupdates=0\nupdates=1","version=1\nonboarded=2"):
         invalid=f"[Kirizen]\n{fields}\n".encode()

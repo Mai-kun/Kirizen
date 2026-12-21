@@ -109,39 +109,58 @@ void style_init(void) {
 
 #ifdef KZ_LISTENER
 // Rust writes at most 2048 bytes including NUL and holds no GTK pointers.
-extern void kz_update_check(int ru,int automatic,char *out);
+// 0 manual check, 1 notify, 2 unattended, 3 accept an offered release.
+extern void kz_update_check(int ru,int mode,char *out);
+extern size_t kz_transfer(int cancel);
+void updates_show(GtkWindow *owner,int mode);
 static void check_worker(GTask *task,gpointer object,gpointer data,GCancellable *cancel) {
     (void)object; (void)cancel;
     char *result=g_malloc0(2048);
     int flags=GPOINTER_TO_INT(data);
-    kz_update_check(flags&1,flags&2,result);
+    kz_update_check(flags&1,flags>>1,result);
     g_task_return_pointer(task,result,g_free);
 }
 static gboolean checking;
 void updates_drain(void) {
-    // Let the bounded check reap its curl process before Settings exits.
+    // Let the bounded check or download finish before re-reading policy.
     while(checking) g_main_context_iteration(NULL,TRUE);
 }
 static void check_done(GObject *owner,GAsyncResult *res,gpointer data) {
     (void)data;
-    checking=FALSE;
-    char *text=g_task_propagate_pointer(G_TASK(res),NULL);
-    if(text && *text && gtk_widget_get_visible(GTK_WIDGET(owner))) {
-        GtkWidget *dialog=gtk_message_dialog_new(GTK_WINDOW(owner),GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,
-            GTK_MESSAGE_INFO,GTK_BUTTONS_CLOSE,"%s",text);
-        gtk_dialog_run(GTK_DIALOG(dialog));
+    int mode=GPOINTER_TO_INT(g_task_get_task_data(G_TASK(res)))>>1;
+    g_autofree char *text=g_task_propagate_pointer(G_TASK(res),NULL);
+    gboolean visible=gtk_widget_get_visible(GTK_WIDGET(owner));
+    gboolean offer=text && *text=='+';
+    gboolean accepted=FALSE;
+    // Closing Settings dismisses a pending offer. Still report a download
+    // result when the user has already authorized it.
+    if(text && *text && (visible || (!offer && mode>=2))) {
+        g_autoptr(GtkWidget) dialog=g_object_ref_sink(gtk_message_dialog_new(visible?GTK_WINDOW(owner):NULL,
+            GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,
+            offer?GTK_MESSAGE_QUESTION:GTK_MESSAGE_INFO,offer?GTK_BUTTONS_YES_NO:GTK_BUTTONS_CLOSE,
+            "%s",offer?text+1:text));
+        gtk_window_set_title(GTK_WINDOW(dialog),T("Kirizen · Updates","Kirizen · Обновления"));
+        if(offer) gtk_dialog_set_default_response(GTK_DIALOG(dialog),GTK_RESPONSE_NO);
+        accepted=gtk_dialog_run(GTK_DIALOG(dialog))==GTK_RESPONSE_YES;
         gtk_widget_destroy(dialog);
     }
-    g_free(text);
+    checking=FALSE;
+    if(offer && accepted && gtk_widget_get_visible(GTK_WIDGET(owner)))
+        updates_show(GTK_WINDOW(owner),3);
 }
-void updates_show(GtkWindow *owner,int automatic) {
+void updates_show(GtkWindow *owner,int mode) {
     if(checking) {
-        if(!automatic) prompt(T("Already checking GitHub.","Проверка уже выполняется."),0);
+        if(!mode) {
+            g_autofree char *msg=g_strdup_printf(T("Received %zu KiB. Cancel this update?",
+                "Получено %zu КиБ. Отменить обновление?"),kz_transfer(0)/1024);
+            if(confirm(msg)) kz_transfer(1);
+        }
         return;
     }
+    kz_transfer(-1);
     checking=TRUE;
     GTask *task=g_task_new(owner,NULL,check_done,NULL);
-    g_task_set_task_data(task,GINT_TO_POINTER((!!russian)|(automatic?2:0)),NULL);
+    g_task_set_task_data(task,GINT_TO_POINTER((!!russian)|(mode<<1)),NULL);
     g_task_run_in_thread(task,check_worker);
     g_object_unref(task);
 }

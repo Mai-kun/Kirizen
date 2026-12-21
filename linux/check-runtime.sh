@@ -1,6 +1,6 @@
 #!/bin/sh
-# For a trusted local Kirizen distribution only. Check both targets even
-# when one cannot start. No application, library installer or probe daemon.
+# For a trusted local Kirizen distribution only. The public tarball omits
+# the recorder. Check it in full builds when present, including broken links.
 set -eu
 case "$0" in
     */*) here=${0%/*} ;;
@@ -9,8 +9,12 @@ esac
 cd -P -- "$here"
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
     ru*) missing="Файл отсутствует или недоступен для запуска"
+         stills="Запись экрана недоступна. В публичный архив входят только инструменты для снимков экрана. Для записи нужна полная сборка из исходного кода."
+         update="Установка обновлений через настройки недоступна"
          advice="Проверьте системные библиотеки в DEPENDENCIES.md. Для снимков экрана видеокодеки не нужны." ;;
     *)   missing="Missing or not executable"
+         stills="Recording unavailable. The public archive includes screenshot tools only. Recording requires a full source build."
+         update="Installing updates through Settings unavailable"
          advice="Check host libraries in DEPENDENCIES.md. Screenshots do not require recording codecs." ;;
 esac
 loader=/lib64/ld-linux-x86-64.so.2
@@ -20,6 +24,10 @@ if [ ! -x "$loader" ]; then
 fi
 failed=0
 for target in kirizen kirizen-recorder; do
+    if [ "$target" = kirizen-recorder ] && [ ! -e "./$target" ] && [ ! -L "./$target" ]; then
+        printf '%s\n' "$stills"
+        continue
+    fi
     if [ ! -f "./$target" ] || [ ! -x "./$target" ] || [ -L "./$target" ]; then
         printf '%s: %s\n' "$missing" "$target" >&2
         failed=1
@@ -29,6 +37,11 @@ for target in kirizen kirizen-recorder; do
         # Preserve the loader's actual SONAME or version error on stderr.
         printf '%s ELF ERROR\n' "$target" >&2
         failed=1
+    fi
+done
+for tool in /usr/bin/curl /usr/bin/xz; do
+    if [ ! -f "$tool" ] || [ ! -x "$tool" ]; then
+        printf '%s: %s (%s)\n' "$missing" "$tool" "$update" >&2
     fi
 done
 if [ "$failed" -ne 0 ]; then

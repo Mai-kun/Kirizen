@@ -23,11 +23,15 @@ if [[ ${1:-} == gate ]]; then
 fi
 cargo rustc --release --locked --lib --crate-type staticlib
 common=(linux/{main,common,settings,x11,portal,select}.c)
-flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now -fPIE -pie)
+flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,--strip-debug -fPIE -pie)
 base=(gtk+-3.0 gio-unix-2.0 xcb)
 media=(libpipewire-0.3 libpulse libavformat libavcodec libavutil libswscale)
 for mode in KZ_LISTENER KZ_RECORDER; do
+    defines=(-D"$mode")
     if [[ $mode == KZ_LISTENER ]]; then
+        if [[ ${KIRIZEN_STILLS:-0} == 1 ]]; then
+            defines+=(-DKZ_STILLS_ONLY)
+        fi
         files=(linux/{actions,editor,history,listener,ocr}.c)
         name=kirizen
         deps=("${base[@]}")
@@ -37,7 +41,7 @@ for mode in KZ_LISTENER KZ_RECORDER; do
         deps=("${base[@]}" "${media[@]}")
     fi
     echo "Linking $name"
-    cc "${flags[@]}" -D"$mode" "${common[@]}" "${files[@]}" "$out/libkirizen.a" \
+    cc "${flags[@]}" "${defines[@]}" "${common[@]}" "${files[@]}" "$out/libkirizen.a" \
        $(pkg-config --cflags --libs "${deps[@]}") -lpthread -lm -ldl -o "$out/$name"
 done
 if [[ ${1:-} == gate ]]; then

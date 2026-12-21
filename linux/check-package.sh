@@ -40,7 +40,7 @@ env=(env -i HOME="$tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR="$tmp" P
 mkdir "$tmp/partial"
 cp "$native/check-runtime.sh" "$tmp/partial/"
 if "${env[@]}" "$tmp/partial/check-runtime.sh" >"$tmp/missing" 2>&1; then exit 1; fi
-grep -Fq 'Missing or not executable: kirizen-recorder' "$tmp/missing"
+grep -Fq 'Missing or not executable: kirizen' "$tmp/missing"
 echo "Missing component reported"
 rc=0
 "${env[@]}" timeout 20 "$image/AppRun" --history || rc=$?

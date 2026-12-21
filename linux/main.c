@@ -8,6 +8,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Shared by all running tools. Only Settings can request an exclusive
+// installation after its last update worker has completed.
+extern int kz_lease(void);
+#ifndef KZ_RECORDER
+extern int kz_update_commit(int policy);
+#endif
+
 // AppRun keeps its mount live until all launched Kirizen processes have
 // closed this inherited writer. Only propagate it to known sibling programs.
 static int lease;
@@ -193,14 +200,29 @@ int main(int argc,char **argv) {
     const char *arg=argc>1?argv[1]:"--capture";
     inherit_lease();
     g_set_prgname("kirizen");
+    if(kz_lease()) {
+        load_settings();
+        const char *reason=T("Cannot lock this installation. Wait for any update to finish and check file permissions.",
+                             "Не удалось заблокировать файлы программы. Дождитесь завершения обновления и проверьте права доступа.");
+        if(gtk_init_check(NULL,NULL)) fail(reason);
+        else g_printerr("%s\n",reason);
+        return 1;
+    }
     if(!strcmp(arg,"--diagnose"))return diagnostics();
 #ifndef KZ_RECORDER
     if(!strcmp(arg,"--quit"))return listener_quit()!=0;
     if(!strcmp(arg,"--record")) {
+#ifdef KZ_STILLS_ONLY
+        load_settings();
+        g_printerr("%s\n",T("This edition does not include screen recording.",
+                           "В этой версии нет записи экрана."));
+        return 2;
+#else
         g_autofree char *file=sibling("kirizen-recorder");
         if(file && (!lease || fcntl(4,F_SETFD,0)==0)) execl(file,file,(char*)NULL);
         g_printerr("kirizen-recorder unavailable\n");
         return 1;
+#endif
     }
     if(!strcmp(arg,"--session-capture")) {
         int seals=fcntl(3,F_GET_SEALS);
@@ -235,7 +257,21 @@ int main(int argc,char **argv) {
     return code;
 #else
     if(!strcmp(arg,"--capture") || !strcmp(arg,"--session-capture"))return capture();
-    if(!strcmp(arg,"--settings"))settings_window();
+    if(!strcmp(arg,"--settings")) {
+        settings_window();
+        // Never install with stale consent or a fallback policy after a
+        // concurrent change, including one made while downloading.
+        if(load_settings()) {
+            fail(T("Could not read the saved update policy. No update was installed.",
+                   "Не удалось прочитать сохранённые настройки обновлений. Обновление не установлено."));
+            return 1;
+        }
+        if(kz_update_commit(prefs.updates)) {
+            fail(T("Could not install the update. Close other Kirizen windows, stop the listener, check folder permissions and try again.",
+                   "Не удалось установить обновление. Закройте другие окна Kirizen, остановите слушатель, проверьте права доступа к папке и повторите попытку."));
+            return 1;
+        }
+    }
     else if(!strcmp(arg,"--history"))history_window();
     else if(!strcmp(arg,"--open")) {
         g_autofree char *file=argc==3?g_canonicalize_filename(argv[2],NULL):choose_path("png",0);
@@ -256,7 +292,11 @@ listen:
         if(memory>=0)close(memory);
         return code;
     } else {
-        g_printerr("kirizen [--capture | --listen | --quit | --settings | --record | --history | --open [PNG] | --diagnose]\n");
+        g_printerr("kirizen [--capture | --listen | --quit | --settings | "
+#ifndef KZ_STILLS_ONLY
+                   "--record | "
+#endif
+                   "--history | --open [PNG] | --diagnose]\n");
         return 2;
     }
     return 0;
