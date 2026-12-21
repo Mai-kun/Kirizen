@@ -2,6 +2,8 @@
 
 ## v0.1.0 release checks
 
+The [publication record](research/PHASE_13_2_PUBLICATION.md) supersedes previous asset selections. Run Python 3.11+ and OpenSSL 3 with the native Rust gate. The portable replacement test calls python on Windows or python3 on Linux to generate a synthetic v0.2.0 without using production credentials. Run python -B packaging/test_manifest132.py and the existing privacy, update and integrity suites. Never substitute a live profile for the disposable installation or clipboard gate.
+
 Use the [reproduction procedure](research/phase_13/REPRODUCE.md) and [coverage matrix](research/phase_13/MATRIX.md). Test installer state changes only in a dedicated guest. Never substitute host installation or an interactive clipboard for isolated checks. Authenticated synthetic fixtures cannot authorize production updates.
 
 Run the [focused Windows gate](research/phase_8_1/REPRODUCE.md) with the verified [Phase 8 control](research/PHASE_8_REPORT.md). Preserve earlier controls. Use only disposable portable preferences, synthetic windows and a vacant foreground. Use only generated audio and approved synthetic pixels for media checks. Never open a live microphone, sample private audio or publish the personal clipboard. Inspect decoded timing and media content. Use only isolated, non-default playback for real loopback. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.

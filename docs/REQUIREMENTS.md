@@ -2,7 +2,7 @@
 
 ## Current release boundary
 
-[ADR 0012](adr/0012-early-access.md) governs the authorized v0.1.0 early-access effort. Earlier restrictions refer to historical private builds. Publish only after privacy, integrity, licensing and release gates clear. Inno Setup replaces MSI. Support skippable setup, separate Windows history and cloud permissions, and a distinct opt-in for local history. Production installation by the updater remains gated. The owner continues to defer broad Linux qualification.
+[ADR 0012](adr/0012-early-access.md) governs the authorized v0.1.0 early-access effort. Earlier restrictions refer to historical private builds. Publish only after privacy, integrity, licensing and release gates clear. Inno Setup replaces MSI. Support skippable setup, separate Windows history and cloud permissions, and a distinct opt-in for local history. Require a signed package, a qualified format and an idle application before update installation. See [ADR 0013](adr/0013-signed-delivery.md). The owner continues to defer broad Linux qualification.
 
 This is the product baseline. IDs remain stable when wording changes. Proposed and future scope in the [roadmap](ROADMAP.md) requires separate implementation authorization. Research cannot change this baseline.
 

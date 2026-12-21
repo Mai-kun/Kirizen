@@ -1,0 +1,71 @@
+[
+  {
+    "kind": "archive",
+    "status": "ok"
+  },
+  {
+    "kind": "KirizenListener",
+    "status": "ok",
+    "shortcuts_registered": true,
+    "endpoints": {
+      "Tcp4": 0,
+      "Tcp6": 0,
+      "Udp4": 0,
+      "Udp6": 0
+    },
+    "code": 0,
+    "shortcuts_released": true
+  },
+  {
+    "kind": "KirizenOverlay",
+    "status": "ok",
+    "endpoints": {
+      "Tcp4": 0,
+      "Tcp6": 0,
+      "Udp4": 0,
+      "Udp6": 0
+    },
+    "code": 0
+  },
+  {
+    "kind": "KirizenSettings",
+    "status": "ok",
+    "endpoints": {
+      "Tcp4": 0,
+      "Tcp6": 0,
+      "Udp4": 0,
+      "Udp6": 0
+    },
+    "code": 0
+  },
+  {
+    "kind": "KirizenEditor",
+    "status": "ok",
+    "exact_png_pixels": 130560,
+    "endpoints": {
+      "Tcp4": 0,
+      "Tcp6": 0,
+      "Udp4": 0,
+      "Udp6": 0
+    },
+    "code": 0
+  },
+  {
+    "kind": "KirizenRecorder",
+    "status": "ok",
+    "idle": true,
+    "audio_off": true,
+    "endpoints": {
+      "Tcp4": 0,
+      "Tcp6": 0,
+      "Udp4": 0,
+      "Udp6": 0
+    },
+    "code": 0
+  },
+  {
+    "kind": "end",
+    "status": "ok",
+    "temporary_directory_removed": true
+  }
+]

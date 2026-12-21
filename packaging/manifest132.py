@@ -3,10 +3,10 @@
 Use an exclusive local staging directory containing ONLY the approved packages.
 Example for two independently cleared formats (Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.1.0 --approve portable native --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.1.0 --approve portable stills --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.1.0 --approve portable native
+  python -B packaging/manifest132.py verify DIR --version 0.1.0 --approve portable stills
 
 Use "stills" instead of "native" for a Linux archive omitting kirizen-recorder.
 The two payloads share a filename and cannot both be approved.

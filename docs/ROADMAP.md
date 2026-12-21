@@ -1,6 +1,6 @@
 # Development roadmap
 
-**Current · Phase 13** prepares v0.1.0 for conditional publication. The owner selected Inno Setup and approved three policy choices and independent clipboard privacy controls. [Report](research/PHASE_13_RELEASE_REPORT.md) and [release matrix](research/phase_13/MATRIX.md). The [history amendment](research/PHASE_13_1_HISTORY.md) keeps the sanitized development branch as the sole publication source. Old backups and packaging evidence stay private. Do not start a subsequent milestone.
+**Current · Phase 13.2** publishes the sanitized branch and independently qualified early-access assets. See the [publication record](research/PHASE_13_2_PUBLICATION.md). Installer and AppImage decisions remain independent. Stop at this milestone.
 
 This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Implementation requires separate authorization. Each exit requires reviewed deliverables, actual test evidence, stated gaps and a decision to proceed. Preserve [performance objectives](PERFORMANCE.md) throughout. A missed objective requires analysis and owner review before any weakening.
 

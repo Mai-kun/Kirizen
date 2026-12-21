@@ -1,21 +1,22 @@
 # Kirizen
 
+**v0.1.0 downloads** · [Windows portable](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.0/kirizen-0.1.0-windows-x64-portable.zip) · [Experimental Linux screenshots and editor, no recorder](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.0/kirizen-0.1.0-experimental-linux-x86_64.tar.xz) · [Verify authenticity](docs/DISTRIBUTION.md#trust). Setup and AppImage are withheld.
+
 **English** · [Русский](README.ru.md)
 
 Kirizen is a free, open-source desktop app for screenshots and screen recording. Select part of the screen, mark it up, copy it or save it to a file. You can also recognize text, pick a color or record an MP4 or a short silent GIF. These tools work offline, without an account or telemetry.
 
-**v0.1.0 · Early access.** This candidate has no public release. The packages are unsigned and intended for private evaluation. Use only a build whose origin you trust. A SHA-256 match against an independent reference checks the file contents. It cannot identify the publisher.
+**v0.1.0 · Early access.** [Browse GitHub Releases](https://github.com/Mai-kun/Kirizen/releases) for downloads, release notes and verification files. Check the **Assets** list for each prerelease. A source archive contains code to build yourself. Only the application packages listed for that release are available to run.
 
-## Choose a package
+## Get started
 
-| Platform | File | How to start |
-| --- | --- | --- |
-| Windows 11 x64 | `kirizen-0.1.0-windows-x64-setup.exe` | Run the English or Russian Inno Setup installer. It defaults to your Windows account. Open **Kirizen Settings** from Start. |
-| Windows 11 x64 | `kirizen-0.1.0-windows-x64-portable.zip` | Extract to a new private, writable folder. Keep all four programs and `kirizen.portable` together. Run `kirizen-settings.exe`. |
-| Experimental Linux x86-64 | `kirizen-0.1.0-experimental-linux-x86_64.tar.xz` | Extract the archive, open its folder and run `./kirizen --settings`. |
-| Experimental Linux x86-64 | `kirizen-0.1.0-experimental-linux-x86_64.AppImage` | Make the file executable and run it with `--settings`. |
+**Windows 11 x64** is the primary platform. For the portable edition, look for `kirizen-0.1.0-windows-x64-portable.zip`. Verify the download using the release instructions. Extract into a fresh, writable local folder under your control. Keep the four programs and `kirizen.portable` together. Run `kirizen-settings.exe` for setup or `kirizen.exe` for an immediate capture.
 
-Windows needs the x64 Visual C++ runtime. Windows OCR requires local languages and can be unavailable without packaged app identity. The recorder also needs Media Foundation, even for GIF. Earlier private MSI packages are separate from v0.1.0. See the [Windows installation and removal guide](docs/DISTRIBUTION.md) before switching packages. Both Linux formats use [host libraries](linux/DEPENDENCIES.md).
+The Windows programs have **no Authenticode signature**. Follow Windows security warnings. Use a trusted source for the first download. A SHA-256 checksum alone cannot establish who published it.
+
+Windows needs the x64 Visual C++ runtime. Windows OCR requires local languages and can be unavailable without packaged app identity. The recorder also needs Media Foundation, even for GIF. Keep private 0.1.1 and 0.1.2 installations separate. See the [Windows installation and removal guide](docs/DISTRIBUTION.md) before switching packages.
+
+Installer and experimental Linux downloads may be absent from a prerelease. Linux x86-64 builds depend on [host libraries](linux/DEPENDENCIES.md). From a native build or extracted Linux archive, run `./kirizen --settings`. For an AppImage, make the verified file executable and pass `--settings`.
 
 ## First steps on Windows
 
@@ -66,11 +67,22 @@ X11 captures visible desktop pixels. On Wayland the desktop controls permissions
 
 - **Screenshot history is off by default.** If enabled, it can keep the unedited selection even after redaction or a canceled save. Turning it off leaves past images. Clear them separately in **History and files** on Windows. The `Kirizen-History-v1` folder sits beside `settings.ini` in `%LOCALAPPDATA%\Kirizen` or in the portable folder. Choose private, unsynced storage.
 - **Windows clipboard history and device sync** have separate controls under **Privacy**. Both are off by default. Kirizen asks Windows to exclude copied images unless you allow them. It requests exclusion for copied text regardless. Windows controls retention and sync. Other apps can read the clipboard.
-- **Update checks are manual by default.** Choose **Check for updates** under **About** on Windows or **General** on Linux. Both automatic options only check GitHub Releases when you reopen Settings. Checks use system `curl`. Kirizen cannot verify the publisher or download and install updates in this build.
+
+### Choose how to update
+
+In Kirizen Settings, open **About** on Windows or **General** on Linux. Updates use the system `curl` to contact GitHub Releases. Capture and recording work offline.
+
+- **Manual** is the default. Choose **Check for updates** when ready.
+- **Automatic checks** look for updates when you reopen Settings. You decide whether to download and install.
+- **Unattended updates** require explicit opt-in. When you reopen Settings, Kirizen can download a verified update and install it on close without asking again. Select manual mode and save to turn automation off.
+
+In-app installation is limited to qualified portable packages. The updater checks the release manifest's Ed25519 signature against the built-in public key and verifies the package's SHA-256 before installation. Installer-based Windows copies, AppImages and unsupported layouts require manual installation.
+
+**Before closing Settings to apply an update**, finish work, close all other Kirizen windows and stop the listener. If Kirizen is busy or lacks write access, correct the problem and retry. After an interruption, check the installed version. If the files may be incomplete, keep the old directory and extract a verified package to a new private folder. Transfer only your own settings, history and documents.
 
 ## Limits and development
 
-Windows 11 x64 is the primary target. Capture requires a [supported SDR display layout](docs/ARCHITECTURE.md#visible-sdr-library). HDR and isolated window capture are unsupported. Previous Windows measurements missed the [activation targets](docs/PERFORMANCE.md). Recording frame rates are requests and can drop under load. See the [capability matrix](docs/research/phase_13/MATRIX.md) for what has been tested.
+Capture requires a [supported SDR display layout](docs/ARCHITECTURE.md#visible-sdr-library). HDR and isolated window capture are unsupported. Previous Windows measurements missed the [activation targets](docs/PERFORMANCE.md). Recording rates can drop under load. Auto encoding has occasionally stalled. Cursor exclusion can fail on multiple monitors. Microphone and combined-source recording still need device qualification. See the [capability matrix](docs/research/phase_13/MATRIX.md) for what has been tested.
 
 [Build and test](docs/TESTING.md#production-application) · [Contribute](docs/CONTRIBUTING.md) · [Requirements](docs/REQUIREMENTS.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/adr/README.md) · [Design](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Project instructions](AGENTS.md)
 

@@ -1,0 +1,15 @@
+test codecs::tests::profile ... ignored, requires an explicit, fresh KIRIZEN_CODEC_FIXTURE directory for synthetic output
+test editor::document::tests::profile ... ignored, explicit synthetic long-history profile
+test redact::tests::profile ... ignored, requires synthetic profile directory
+test stitch::tests::profile ... ignored, lead-only synthetic stitch timing in release mode
+test updates::delivery::qualification::signed_upgrade ... ok
+test result: ok. 53 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 1.72s
+Linking kirizen
+Linking kirizen-recorder
+PipeWire injected static refresh, stale timeout, revoke, pause and failure OK
+recording preferences: defaults, formats, limits, hint IDs, stale writes and unsafe files OK
+test codecs::tests::profile ... ok
+test editor::document::tests::profile ... ok
+test redact::tests::profile ... ok
+test stitch::tests::profile ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 2.63s

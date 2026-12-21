@@ -1,0 +1,33 @@
+Notices cover 61 locked packages. Review licenses and current advisories separately.
+> cargo fmt --check
+> cargo clippy --frozen --release --all-targets --keep-going -- -D warnings
+> cargo clippy --frozen --release --all-targets --keep-going --features timing -- -D warnings
+> cargo test --frozen --release --all-targets --features timing --no-fail-fast -- --test-threads=1
+test clipboard::tests::contention ... ignored, temporarily opens and closes the clipboard without reading or changing it
+test clipboard::tests::isolated_failures ... ignored, requires a private KirizenFixture_ window station
+test windows::tests::native_failures ... ignored, requires the covered, authorized synthetic desktop
+test result: ok. 51 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test codecs::tests::profile ... ignored, requires an explicit, fresh KIRIZEN_CODEC_FIXTURE directory for synthetic output
+test editor::document::tests::profile ... ignored, explicit synthetic long-history profile
+test ocr::tests::installed_languages ... ignored, explicit local OCR language qualification using synthetic Segoe UI text
+test redact::tests::profile ... ignored, requires synthetic profile directory
+test stitch::tests::profile ... ignored, lead-only synthetic stitch timing in release mode
+test result: ok. 44 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test file::tests::reject_redirect_even_to_original_file ... ignored, requires permission to create a Windows file symlink
+test synthetic_recording ... ignored, explicit local synthetic source and fresh output path
+test result: ok. 38 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test native_sdr ... ignored, requires a verified full-desktop synthetic layered fixture
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test clipboard_once ... ignored, requires an isolated clipboard station
+test clipboard_policy_readback ... ignored, requires an isolated clipboard station
+test clipboard_prepare ... ignored, preparation only, no clipboard access
+test clipboard_series ... ignored, requires an isolated clipboard station
+test png_series ... ignored, requires a private synthetic output directory
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test decode_recording ... ignored, requires an explicit local synthetic MP4 and the matching KIRIZEN_SAMPLE
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+> cargo build --frozen --release --features timing --bin kirizen --bin kirizen-listener
+> cargo build --frozen --release --bins

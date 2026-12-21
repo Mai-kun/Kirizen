@@ -19,19 +19,9 @@ of real sessions.
 
 ## Release status and updates
 
-The v0.1.0 early-access candidate is private and unsigned. There is no
-publicly supported release yet. Treat any purported public download as
-unverified. Do not execute a package whose origin you cannot establish.
-An attacker could replace a file and its adjacent checksum together.
-Compare SHA-256 against a reference obtained independently from a trusted
-build. A match alone cannot identify the publisher.
+Use the [release verification procedure](docs/DISTRIBUTION.md#trust). Windows executables lack Authenticode. The Ed25519 signature covers the update manifest including package hashes. Establish trust in the public key independently. Never ignore an OS warning, mismatched digest or verification error.
 
-Settings uses the system curl client to query GitHub for release information
-when you request a check or open Settings with automatic checks enabled.
-Keep the default manual policy and skip checks to stay offline. Treat release
-notes as untrusted text. **Discovery never downloads or installs a package**,
-even with the automatic installation preference selected. Publisher
-authentication and installation safeguards still need qualification.
+Manual checking is the default. Settings can check GitHub on launch, with a separate opt-in for unattended installation. Keep manual mode and skip checks for offline operation. See [trust and recovery](docs/adr/0013-signed-delivery.md).
 
 ## Protecting captures
 

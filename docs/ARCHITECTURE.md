@@ -1,6 +1,8 @@
 # Architecture boundaries
 
-## Phase 13 delivery boundary
+## Phase 13.2 delivery boundary
+
+[ADR 0013](adr/0013-signed-delivery.md) governs authenticated portable updates and process leases. The public Linux archive uses a still-image build without direct multimedia dependencies. The full Linux recorder remains in source.
 
 [ADR 0012](adr/0012-early-access.md) governs setup, release checks, clipboard requests and Inno Setup. The listener never starts an update thread. Only Settings can request the fixed GitHub API using the absolute system curl executable. Windows posts completion to the Settings message loop. GTK uses a worker with a referenced window and an exclusive bounded Rust output buffer. No remote field becomes a command or download destination. The historical Windows MSI design remains evidence for private versions.
 

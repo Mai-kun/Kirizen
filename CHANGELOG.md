@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0 · Early access (unreleased draft)
+## v0.1.0 · Early access
 
 Kirizen captures and annotates screenshots, recognizes text with local language
 resources and records MP4 or silent GIF files. These workflows work offline.
@@ -17,26 +17,11 @@ Windows 11 x64 is the primary target. Linux x86-64 is experimental.
   even after redaction or a canceled save. Turning it off leaves prior entries
   in place.
 - Settings can check GitHub for early-access releases. Checks default to manual.
-  Both automatic options check when Settings opens. **Update installation is
-  disabled** for every package.
+  Choose notification or explicitly opt in to unattended signed portable updates.
 
-### Planned packages
+### Packages
 
-| Platform | Filename | Format |
-| --- | --- | --- |
-| Windows 11 x64 | `kirizen-0.1.0-windows-x64-portable.zip` | Portable folder with local preferences |
-| Windows 11 x64 | `kirizen-0.1.0-windows-x64-setup.exe` | Inno Setup, per user by default |
-| Linux x86-64 | `kirizen-0.1.0-experimental-linux-x86_64.tar.xz` | Native archive |
-| Linux x86-64 | `kirizen-0.1.0-experimental-linux-x86_64.AppImage` | AppImage |
-
-Inno Setup replaces the private MSI. Keep earlier private builds separate.
-There is no in-place MSI upgrade. Both Linux formats need host libraries.
-Native desktop qualification is pending. Wayland permissions and available
-shortcuts vary by desktop and compositor.
-
-**No public release has been published.** The candidates are unsigned.
-Publication awaits privacy, licensing, publisher authenticity and integrity
-review. See the [security policy](SECURITY.md) before handling a candidate.
+Windows 11 x64 portable includes recording. Experimental Linux x86-64 tar.xz includes screenshot and editing tools only. The Linux recorder remains in source. Setup and AppImage are withheld. Keep private 0.1.1 and 0.1.2 copies separate. See [release verification](docs/DISTRIBUTION.md#trust).
 
 ### Known limits
 

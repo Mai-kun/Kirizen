@@ -1,0 +1,173 @@
+[
+  {
+    "case": "escape",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "skip",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "reopen-finish",
+    "status": "ok",
+    "images": {
+      "welcome-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "631d610bf496866f1ecff5bd9f2821ba8f02643e4edfc889d9ec286f686c11d2"
+      },
+      "appearance-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "be5843336afd08265a91102598eedbf997ee775fe8f638bed1b69c1db37271c2"
+      },
+      "launch-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "a52100f351f7bb4ab5746f3863eba177c3f22e38607200187cf4d3665ba37638"
+      },
+      "hotkeys-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "c5118a395ba24ee0140f822360048e6e245d4fac503dddf9bc0937bfe40b8eb6"
+      },
+      "capture-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "1aa956861b06e79566fa4fd57e46e272048197aa4fe92fc6584e04b86599e8f1"
+      },
+      "privacy-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "2418fbbdbbe209218f5be297de2685dcdff888ec6a65fdaa0f87132327d22c11"
+      },
+      "review-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "5dfbdee67cccb98c56b62ecf93b796b684664125e8cac266bee2e8686ec28eb5"
+      }
+    },
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "restart-en",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "first-finish",
+    "status": "ok",
+    "images": {
+      "welcome-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "cfcbdad19f56dc10e28c2816d1df8934c766d28aca6218baffeb6ad594806f1c"
+      },
+      "appearance-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "c3cf03ffb42ad675a2e6d08b227dfd88e6851eec76d56bf189869d1b00e5e49b"
+      },
+      "launch-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "d3ec738ceebe83dbdb9006ab28e557366eaa8fde760e9b2ee9396e72c6fc0b83"
+      },
+      "hotkeys-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "afed2a5c7c98058b153ecf74cafef1ac7ae0d89dd325f26129b8f37c5fa99662"
+      },
+      "capture-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "087d3a012229c336289532a057d7b955f5931726c747e89ce481c139097a7864"
+      },
+      "privacy-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "669c85d2e4dfbe31e5726f756f171f44ec41030d3f9f61f0acdad4bbf915815d"
+      },
+      "review-ru.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "fe0386ebbb048fff66886e9dfea21d3cd8878f4e122f160319ff72121a769eb0"
+      }
+    },
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "restart-ru",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "update-consent",
+    "status": "ok",
+    "images": {
+      "updates-en.png": {
+        "size": [
+          746,
+          504
+        ],
+        "sha256": "53e5382a398ef409c89f6ae9d1b609db129467644262fee5abe8cf05b4188630"
+      }
+    },
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "migrate-v0",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  },
+  {
+    "case": "migrate-v1",
+    "status": "ok",
+    "images": {},
+    "binary": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+    "code": 0
+  }
+]

@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [0013 · Per-format release gates and signed portable delivery](0013-signed-delivery.md) · selected for v0.1.0 early access.
+
 - [0001 · Product and runtime boundaries](0001-product-boundaries.md) — **Accepted**. Earlier platform scope **Superseded** by 0002. All other requirements stand.
 - [0002 · Platform strategy and distribution](0002-platform-strategy.md) — **Accepted** by owner direction. Windows 11 first, then Linux on Wayland and X11. The minimum Windows 11 build remains open.
 - [0003 · Windows visible SDR capture](0003-visible-sdr.md) — **Accepted** by the owner for this path only. Phase 3.1 integrates the selection worker and temporary listener.

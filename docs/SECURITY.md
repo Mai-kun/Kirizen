@@ -2,7 +2,7 @@
 
 ## v0.1.0 exceptions and limits
 
-[ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. The two automatic options currently enable discovery only. Keep the original ancestry and the revision map offline. The [history amendment](research/PHASE_13_1_HISTORY.md) retains the development sequence in one sanitized branch. Inspect reachable and unreachable objects, reflogs, archive members and binary path strings separately. Never sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
+[ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. See [ADR 0013](adr/0013-signed-delivery.md) for portable update trust and key recovery. Keep the original ancestry and the revision map offline. The [history amendment](research/PHASE_13_1_HISTORY.md) retains the development sequence in one sanitized branch. Inspect reachable and unreachable objects, reflogs, archive members and binary path strings separately. Never sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
 
 [PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [capture core](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
 
@@ -68,7 +68,7 @@ Use two fixtures differing only under the mask. Verify identical released pixels
 
 ## Optional updates
 
-The updater is the sole application network exception. Checks must have their own disable control, work independently of core launch and avoid identifiers or user content. With checking disabled, initiate no background update requests. Require per-version confirmation unless the user has explicitly opted in to unattended installation. All installation is currently disabled in the updater.
+The updater is the sole application network exception. Checks must have their own disable control, work independently of core launch and avoid identifiers or user content. With checking disabled, initiate no background update requests. Require per-version confirmation unless the user has explicitly opted in to unattended installation. Only the Windows portable and experimental Linux still-image package layouts have installation paths.
 
 Evaluate a pinned trust root, signed versioned metadata, expiry, key rotation and rollback defenses against [TUF 1.0.37](https://theupdateframework.github.io/specification/latest/). Bind version, architecture, expected publisher, length and digest to authenticated metadata. HTTPS alone cannot authenticate a compromised repository. Verify the staged bytes and publisher again before execution, defend against file substitution, and reject unsigned, stale, replayed, revoked, mismatched or unverifiable data. Avoid implicit network activity in certificate checks outside authorized updating.
 

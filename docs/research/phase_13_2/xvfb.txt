@@ -1,0 +1,43 @@
+kirizen-0.1.0-experimental-linux-x86_64.tar.xz: OK
+kirizen-0.1.0-experimental-linux-x86_64.tar.xz: OK
+kirizen ELF OK
+Recording unavailable. The public archive includes screenshot tools only. Recording requires a full source build.
+ 0x0000000000000001 (NEEDED)             Shared library: [libgtk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk-3.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpangocairo-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libpango-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libatk-1.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcairo.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgdk_pixbuf-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libxcb.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+session=x11 x11_root=1 Screenshot=0 ScreenCast=0 GlobalShortcuts=0
+ocr=engine-missing required=/usr/bin/tesseract models=eng,rus
+ocr_eng=0 ocr_rus=0 clipboard_display=1 preferences=valid
+Recording unavailable as expected
+synthetic UI setup-welcome 560 410
+synthetic UI settings 760 500
+first setup cancel, skip, private defaults and settings Apply OK
+synthetic UI setup-privacy-en 560 410
+synthetic UI setup-updates-en 560 410
+synthetic UI setup-review 560 410
+legacy settings, setup replay, review and Finish OK
+synthetic UI setup-privacy-ru 560 410
+synthetic UI setup-updates-ru 560 410
+Russian setup cancellation preserves existing preferences OK
+history disabled, settings lifecycle OK
+capture 261 161 3 2468ac24
+synthetic UI editor 1030 720
+editor open, resize, Fit, actual, rotate, undo, redo, close OK
+lasso alpha and collision OK 200 179
+Xvfb isolated live clipboard, enabled history count retention OK
+history disabled during active selection, no new entry OK
+listener idle 2s ticks ('1', '1') ('1', '1') ['Rss:               11880 kB', 'Pss:                3997 kB', 'Private_Clean:        96 kB', 'Private_Dirty:      1360 kB']
+Russian settings, listener conflict, activation, recall and quit OK
+corrupt version, update policy and setup preference refusal OK

@@ -1,6 +1,6 @@
 # Distribution and migration
 
-**v0.1.0 early access is held locally.** Keep all candidate artifacts private until [release gates](research/PHASE_13_RELEASE_REPORT.md) pass. Windows binaries have no Authenticode signature. Do not ignore SmartScreen or OS policy. Neither separately retained hashes nor a test key establish the publisher's identity.
+**[v0.1.0 early access](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.0)** includes the Windows portable folder and experimental Linux still-image archive. Windows binaries lack Authenticode. Respect SmartScreen and OS policy.
 
 ## Source and build privacy
 
@@ -10,13 +10,13 @@ The Windows candidate driver and Linux build script remap Rust project, profile 
 
 ## Windows 11 x64
 
-Use the [portable ZIP or the bilingual Inno Setup EXE](../README.md#choose-a-package). Keep the x64 Visual C++ runtime, desktop graphics and compatible drivers available. Media Foundation is needed to start the recorder, even for GIF. Audio MP4 uses an available AAC encoder. Windows OCR depends on local language packs and has an unresolved [package identity constraint](adr/0007-offline-tools.md).
+Use the [portable ZIP](../README.md). Keep the x64 Visual C++ runtime, desktop graphics and compatible drivers available. Media Foundation is needed to start the recorder, even for GIF. Audio MP4 uses an available AAC encoder. Windows OCR depends on local language packs and has an unresolved [package identity constraint](adr/0007-offline-tools.md).
 
 ### Portable
 
 Extract to a fresh trusted local writable directory. Keep the four executable files and empty `kirizen.portable` marker together. Open `kirizen-settings.exe` to configure the copy. Never extract an update over running programs. Keep the original folder for rollback. Copy only trusted user preferences and data into a fresh verified directory when intentionally migrating. A changed path can invalidate sign-in registration.
 
-### Installed
+### Installed · withheld pending guest qualification
 
 1. Close captures, Settings, editor windows and recordings. Finish saving first. Stop the listener with Ctrl+Alt+F9. The setup and uninstaller check for active Kirizen executables through WMI and refuse to proceed on conflicts or inspection failure. They never kill a session.
 2. Run `kirizen-0.1.0-windows-x64-setup.exe`. The English and Russian installer defaults to per-user installation under `%LOCALAPPDATA%\Programs\Kirizen`. An empty private local directory can also be chosen. All-users installation requires elevation and uses the fixed Program Files directory. Avoid shared, redirected or untrusted folders. Path checks cannot protect against a hostile writer in an installation directory.
@@ -32,4 +32,6 @@ Installation, repair, upgrade and removal remain execution-unverified. See [gues
 
 ## Trust
 
-For the remapped builds use the [new Windows manifest](research/phase_13_1/manifest.json), [Linux hashes](research/phase_13_1/SHA256SUMS) and [combined checksums](research/phase_13_1/SHA256SUMS-all.txt). The [original instructions](research/phase_13/REPRODUCE.md) refer to older binaries. Never interchange their pins. Update checks use the public GitHub release list, filtered to the early-access channel. No production installer or downloader is enabled. Keep the app offline by leaving Manual selected and avoiding Check for updates. No account is needed. See [ADR 0012](adr/0012-early-access.md) and [the license review](research/phase_13/LICENSE_REVIEW.md).
+Verify the exact [release manifest](../packaging/manifest132.py) with a separately trusted checkout. Place only the portable ZIP, Linux tar.xz, update.json and update.json.sig in a new directory. Run `python -B packaging/manifest132.py verify DIRECTORY --version 0.1.0 --approve portable stills` with OpenSSL 3. For an individual download, authenticate update.json before comparing its listed file size and SHA-256. Use `openssl pkeyutl -verify -pubin -inkey src/release-1.der -keyform DER -rawin -in update.json -sigfile update.json.sig`. Check the [key fingerprint](adr/0013-signed-delivery.md) out of band. Expiry limits automatic use. Historical references are for their original builds only.
+
+Leave Manual selected and avoid checks for entirely offline use. Settings checks on opening only when enabled. Use Check again in progress to inspect bytes and cancel. Finish active work, stop the listener and close Settings for an authorized installation. Keep your original verified package for recovery. See [release gates](research/PHASE_13_2_PUBLICATION.md) and [component inventory](research/phase_13_2/COMPONENTS.md).

@@ -1,0 +1,37 @@
+{
+  "assets": {
+    "kirizen-0.1.0-experimental-linux-x86_64.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "f0aea0b962d1dcc32f4d565527a9df5def52e4d0556d177e3c1c618a614f76eb",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "263678525e739bfcb5da3678e2ba0d5d86fb370ebe3463c5294a8f017e89ceca",
+        "USAGE.md": "a9322732128acd7f6a677f88e4e01b150663d9007adf2aca01a7f01bde9a4beb",
+        "check-runtime.sh": "0a6540becdd0e2f2442844810eb9db068c28d3cfc2cc2712f9337d0dca52b085",
+        "kirizen": "ea6ad0877d20fdaa95dc9372a6a1426cf3cc81459c6e97f723ffec2f3f81bb45"
+      },
+      "sha256": "3ed1ba0be330a88ccb80b8f299c4a565237bcf21df3928fad3ef19d0be2dd538",
+      "size": 1278180
+    },
+    "kirizen-0.1.0-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "3211005139dcdceb0f1d8f8395b20b40c99af1de51bf1f7027bb2e613978d574",
+        "USAGE.md": "dade5d165bddc21995763bcc8a29b0866d53ad29d8c6ab161be06cce7ba380c5",
+        "kirizen-listener.exe": "2933df730ba627718768dc3217464349fa2e7a40c39d9944428355be5d735522",
+        "kirizen-recorder.exe": "ea257a144651029c889ea29604a38f3c55e15ff0a9f885a0b0fb4755863a9076",
+        "kirizen-settings.exe": "6355e65cd8b1d7e64c4b557e8f99807e9e625944262bcee3fc954dc0d64bdd42",
+        "kirizen.exe": "88722413bf56a2064256448eae547993201725f293113ac6b74c6e8b8505763f",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "15700eb813b51e45af06418bd4c42fc1118ef755a0ff3f691cc28e1efe674531",
+      "size": 2255496
+    }
+  },
+  "channel": "early-access",
+  "expires": 1813373098,
+  "issued": 1797821098,
+  "notes": "## Kirizen 0.1.0 · Early access\n\nCapture, annotate, redact and export screenshots locally. English and Russian are included. No account, telemetry or permanent background process required.\n\n- **Windows 11 x64** · Extract the portable ZIP to a new trusted local folder. Open `kirizen-settings.exe` for the optional tour or `kirizen.exe` for capture. The listener is optional. Ctrl+Alt+F8 captures and Ctrl+Alt+F9 quits the listener. Windows controls Win+Shift+S. Print Screen is experimental.\n- **Experimental Linux x86-64** · Extract the tar.xz and run `./check-runtime.sh` then `./kirizen --settings`. This download includes still-image tools only. It requires host GTK 3, XCB and compatible glibc (the build references GLIBC_2.39). Portal access, shortcuts, clipboard ownership and OCR depend on the session. Testing used WSL and Xvfb. Native desktop qualification is pending.\n- **Verification** · Read the [verification guide](https://github.com/Mai-kun/Kirizen/blob/v0.1.0/docs/DISTRIBUTION.md#trust). Ed25519 signs the update manifest. Windows executables have no Authenticode signature. Respect OS warnings. Keep private 0.1.1 and 0.1.2 copies separate.\n- **Privacy** · History and clipboard history or sync requests start off. Clipboard managers may keep copies. Updates default to manual. Enable automatic checks or unattended installation only if wanted. Exit other Kirizen processes before closing Settings to apply a verified update.\n\nWindows recording requires Media Foundation. Auto encoding has stalled intermittently. Use software encoding where available. Hardware acceleration and sustained 60 FPS are unqualified. Controlled loopback evidence does not establish physical microphone or mixed-source reliability. Cursor exclusion can fail safely on multiple displays. Activation targets of 50 ms and 16.7 ms remain open.\n\nSetup awaits an isolated installation lifecycle test. AppImage awaits runtime provenance and license materials. The full Linux recorder remains in source. Neither release includes a bundled multimedia codec stack. The [component inventory](https://github.com/Mai-kun/Kirizen/blob/v0.1.0/docs/research/phase_13_2/COMPONENTS.md) and attached notices describe dependency terms.\n",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.1.0"
+}
