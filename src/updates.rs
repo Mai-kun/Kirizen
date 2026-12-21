@@ -51,7 +51,7 @@ fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, S
         if !v.build.is_empty()
             || (!early && !v.pre.is_empty())
             || !v.cmp_precedence(&current).is_gt()
-            || matches!(tag, "0.1.1" | "0.1.2")
+            || tag == "0.1.2"
             || best
                 .as_ref()
                 .is_some_and(|(prev, _)| !v.cmp_precedence(prev).is_gt())
@@ -356,6 +356,8 @@ mod tests {
     }
     #[test]
     fn private_old_and_invalid() {
+        // Public 0.1.1 rejects itself through precedence. The original signed
+        // 0.1.0 build also rejected it through an immutable private-version rule.
         for tag in [
             "0.1.1",
             "0.1.2",

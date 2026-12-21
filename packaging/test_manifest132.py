@@ -89,8 +89,7 @@ class ReleaseTests(unittest.TestCase):
         for kind, path in self.files.items():
             if kind != 'portable':
                 path.unlink()
-        for version, formats in [('0.1.1', ['portable']), ('0.1.2', ['portable']),
-                                 ('../0.2.0', ['portable']), (VERSION, ['portable'] * 2),
+        for version, formats in [('../0.2.0', ['portable']), (VERSION, ['portable'] * 2),
                                  (VERSION, ['unknown']), (VERSION, [])]:
             with self.assertRaises(ValueError):
                 release.create(self.out, version, formats, NOTES)
@@ -98,6 +97,41 @@ class ReleaseTests(unittest.TestCase):
         sign = self.signer()
         (self.out / release.SIG).write_bytes(sign((self.out / release.JSON).read_bytes()))
         release.verify(self.out, VERSION, ['portable'])
+
+    def test_public_011_and_original_010_catalogs(self):
+        sign = self.signer()
+        for version, approved in [('0.1.0', ['portable', 'stills']),
+                                  ('0.1.1', ['portable', 'inno', 'stills', 'appimage'])]:
+            with self.subTest(version=version):
+                directory = self.root / version
+                with patch.object(recipes, 'NATIVE', recipes.NATIVE - {'kirizen-recorder'}):
+                    packages = make_release(directory, version)
+                if version == '0.1.0':
+                    for kind in ('inno', 'appimage'):
+                        packages.pop(kind).unlink()
+                release.create(directory, version, approved, NOTES)
+                raw = (directory / release.JSON).read_bytes()
+                doc = json.loads(raw)
+                self.assertEqual((doc['schema'], doc['project'], doc['channel'], doc['version']),
+                                 (1, 'Mai-kun/Kirizen', 'early-access', version))
+                self.assertEqual(set(doc['assets']), {p.name for p in packages.values()})
+                (directory / release.SIG).write_bytes(sign(raw))
+                before = snapshot(directory)
+                release.verify(directory, version, approved)
+                self.assertEqual(before, snapshot(directory))
+                if version == '0.1.1':
+                    # A different package using the same private version number
+                    # and name must still match the public catalog byte for byte.
+                    packages['portable'].write_bytes(b'private fixture')
+                    with self.assertRaisesRegex(ValueError, 'Signed artifact mismatch'):
+                        release.verify(directory, version, approved)
+
+    def test_reserved_version_refused_even_with_matching_filenames(self):
+        directory = self.root / 'reserved'
+        make_release(directory, '0.1.2')
+        with self.assertRaisesRegex(ValueError, 'Expected public version'):
+            release.create(directory, '0.1.2', ALL, NOTES)
+        self.assertFalse((directory / release.JSON).exists())
 
     def test_explicit_stills_variant(self):
         approved = ['stills' if kind == 'native' else kind for kind in ALL]

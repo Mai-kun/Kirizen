@@ -88,7 +88,7 @@ fn authenticate(raw: &[u8], sig: &[u8], key: &[u8], time: u64) -> Result<Release
         || time >= expires
         || expires - issued > 180 * 86400
         || tag.len() > 96
-        || matches!(tag, "0.1.1" | "0.1.2")
+        || tag == "0.1.2"
         || !version.build.is_empty()
         || !version
             .cmp_precedence(&Version::parse(CURRENT).map_err(|_| ())?)

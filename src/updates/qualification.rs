@@ -108,5 +108,17 @@ create(base/'release','0.2.0',['stills' if k=='native' else k for k in files],'T
         assert!(read(name) == data, "wrong member {name}");
     }
     assert_eq!(read("settings.ini"), b"keep");
+    // The Windows helper releases its lease before the loader unmaps its
+    // executable. Only retry cleanup of this disposable fixture.
+    #[cfg(windows)]
+    for _ in 0..50 {
+        match fs::remove_dir_all(&root) {
+            Ok(()) => return,
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 145)) => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => panic!("fixture cleanup: {e}"),
+        }
+    }
     fs::remove_dir_all(root).unwrap();
 }

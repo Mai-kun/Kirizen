@@ -1,18 +1,22 @@
 """Prepare or independently verify the signed early-access update catalog.
 
 Use an exclusive local staging directory containing ONLY the approved packages.
-Example for two independently cleared formats (Python 3.11+, OpenSSL 3):
+Example for four independently cleared formats (Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.1.0 --approve portable stills --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.1.1 --approve portable inno stills appimage --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.1.0 --approve portable stills
+  python -B packaging/manifest132.py verify DIR --version 0.1.1 --approve portable inno stills appimage
+
+For the original v0.1.0 public catalog, verify its two packages with
+--version 0.1.0 --approve portable stills. Never regenerate that release.
 
 Use "stills" instead of "native" for a Linux archive omitting kirizen-recorder.
 The two payloads share a filename and cannot both be approved.
 
-The verifier pins the project's DER public key. Keep release supplements such
-as SHA256SUMS.txt outside DIR. Recheck the downloaded set before announcing it.
+The verifier pins the project's DER public key from a trusted checkout. Keep
+SHA256SUMS.txt and release-metadata.zip outside DIR. Recheck the downloaded set
+before announcing it.
 """
 import argparse
 import hashlib
@@ -141,7 +145,9 @@ def inventory(directory, version, approved, signed=None):
     available['stills'] = available['native']
     if 'stills' in approved and 'native' in approved:
         raise ValueError('Choose exactly one Linux archive variant')
-    if (version in ('0.1.1', '0.1.2') or not approved or len(set(approved)) != len(approved)
+    # Public 0.1.1 is identified by the signed early-access catalog. A
+    # historical private package name or version cannot authenticate it.
+    if (version == '0.1.2' or not approved or len(set(approved)) != len(approved)
             or not set(approved).issubset(available)):
         raise ValueError('Expected public version and explicit unique approved formats')
     packages = {available[kind][2]: kind for kind in approved}
@@ -225,7 +231,7 @@ if __name__ == '__main__':
     parser.add_argument('action', choices=['create', 'verify'])
     parser.add_argument('directory', type=Path)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--approve', nargs='+', required=True, choices=[*recipes.targets('0.1.0'), 'stills'])
+    parser.add_argument('--approve', nargs='+', required=True, choices=[*recipes.targets(candidate.VERSION), 'stills'])
     parser.add_argument('--notes-file', type=Path)
     args = parser.parse_args()
     if (args.action == 'create') != (args.notes_file is not None):
