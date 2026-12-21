@@ -4,6 +4,8 @@
 
 This is a static review of integrated source, user instructions and existing evidence. The reviewer ran no commands to verify binaries or reproduce results. Observations below refer to the lead's retained logs. The review does not certify the final commit, archive or publisher.
 
+**Lead follow-up.** The owner subsequently chose a single sanitized history. See the [replacement decision](../PHASE_13_1_HISTORY.md). The following findings describe the original review.
+
 ## Release blockers
 
 1. **Privacy.** The lead reported private paths in Git history. The [inventory](../../../packaging/audit_history.py) counts pattern matches across refs. It cannot clear identities, screenshots, traces or embedded strings. Keep historical packages, MSI recipes and evidence intact locally. Review a separate public source tree, including its linked documents and media, and inspect the actual release bytes before considering publication.

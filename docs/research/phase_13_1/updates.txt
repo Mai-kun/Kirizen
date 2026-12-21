@@ -1,0 +1,15 @@
+test_catalog_exports_only_public_test_material (__main__.Rehearsal.test_catalog_exports_only_public_test_material) ... ok
+test_corrupt_missing_and_wrong_format (__main__.Rehearsal.test_corrupt_missing_and_wrong_format) ... ok
+test_inno_intents_only (__main__.Rehearsal.test_inno_intents_only) ... ok
+test_interruption_and_staged_substitution (__main__.Rehearsal.test_interruption_and_staged_substitution) ... ok
+test_no_consent_or_busy_preserves_current (__main__.Rehearsal.test_no_consent_or_busy_preserves_current) ... ok
+test_reject_signed_archives_with_links_or_traversal (__main__.Rehearsal.test_reject_signed_archives_with_links_or_traversal) ... ok
+test_signature_key_time_and_downgrade (__main__.Rehearsal.test_signature_key_time_and_downgrade) ... ok
+test_signed_metadata_still_requires_exact_identity (__main__.Rehearsal.test_signed_metadata_still_requires_exact_identity) ... ok
+test_signed_wrong_machine_or_appimage_type (__main__.Rehearsal.test_signed_wrong_machine_or_appimage_type) ... ok
+test_upgrade_all_policies_preserves_profile (__main__.Rehearsal.test_upgrade_all_policies_preserves_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 9.635s
+
+OK

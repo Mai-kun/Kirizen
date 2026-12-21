@@ -1,0 +1,40 @@
+[
+  {
+    "kind": "host",
+    "windows_build": 26300,
+    "standard_user": false,
+    "elevated": false
+  },
+  {
+    "kind": "archive",
+    "status": "ok",
+    "sha256": "b9ac56847204778730612d0240de37c5b8219855552ab62e13c9567c11487190"
+  },
+  {
+    "kind": "KirizenListener",
+    "status": "ok"
+  },
+  {
+    "kind": "KirizenOverlay",
+    "status": "ok"
+  },
+  {
+    "kind": "KirizenSettings",
+    "status": "ok"
+  },
+  {
+    "kind": "KirizenEditor",
+    "status": "ok"
+  },
+  {
+    "kind": "KirizenRecorder",
+    "status": "ok",
+    "audio_off": true,
+    "idle": true
+  },
+  {
+    "kind": "end",
+    "status": "ok",
+    "temporary_directory_removed": true
+  }
+]

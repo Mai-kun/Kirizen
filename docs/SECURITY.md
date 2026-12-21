@@ -2,7 +2,7 @@
 
 ## v0.1.0 exceptions and limits
 
-[ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. The two automatic options currently enable discovery only. Never distribute the private Git ancestry or sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
+[ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. The two automatic options currently enable discovery only. Keep the original ancestry and the revision map offline. The [history amendment](research/PHASE_13_1_HISTORY.md) retains the development sequence in one sanitized branch. Inspect reachable and unreachable objects, reflogs, archive members and binary path strings separately. Never sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
 
 [PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [capture core](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
 

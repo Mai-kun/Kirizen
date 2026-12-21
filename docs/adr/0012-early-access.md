@@ -2,6 +2,10 @@
 
 **Accepted owner decisions** for version numbering, installer choice, consent and publication gates. Implementation and qualification limits are tracked in [the matrix](../research/phase_13/MATRIX.md).
 
+## Canonical history
+
+The owner selected one canonical Git repository. The [Phase 13.1 rewrite](../research/PHASE_13_1_HISTORY.md) keeps the development sequence, original dates and project authorship. Local tool checkpoints and private backup refs must never become release refs. Compare the object database with the intended branch before any publication. Preserve old package manifests offline. Version equality alone cannot identify rebuilt artifacts.
+
 ## Version and installation
 
 Reserve v0.1.0 for the first early-access release. The older *private channel* builds called 0.1.1 and 0.1.2 retain their version numbers, directories and reference manifests. Never order them into this public release stream. Avoid reusing those tags for public packages. An existing user can evaluate the portable copy in a new directory without replacing their installation or preferences.

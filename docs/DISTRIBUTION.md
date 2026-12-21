@@ -2,6 +2,12 @@
 
 **v0.1.0 early access is held locally.** Keep all candidate artifacts private until [release gates](research/PHASE_13_RELEASE_REPORT.md) pass. Windows binaries have no Authenticode signature. Do not ignore SmartScreen or OS policy. Neither separately retained hashes nor a test key establish the publisher's identity.
 
+## Source and build privacy
+
+Use only the existing [sanitized history](research/PHASE_13_1_HISTORY.md). Historical archives, even those labeled for review, can expose old Git IDs or machine paths. Never publish them. Keep each candidate and its original pin set together. Use a fresh output directory for each build.
+
+The Windows candidate driver and Linux build script remap Rust project, profile and dependency roots. Python 3 is required for the [pre-package check](../packaging/binary_privacy.py) on both systems. It rejects recognized profile and Cargo source paths in uncompressed images. Also inspect the actual payloads. Scanning the outer installer or compressed image alone cannot verify embedded files. No claim of reproducible bytes or publisher identity follows.
+
 ## Windows 11 x64
 
 Use the [portable ZIP or the bilingual Inno Setup EXE](../README.md#choose-a-package). Keep the x64 Visual C++ runtime, desktop graphics and compatible drivers available. Media Foundation is needed to start the recorder, even for GIF. Audio MP4 uses an available AAC encoder. Windows OCR depends on local language packs and has an unresolved [package identity constraint](adr/0007-offline-tools.md).
@@ -26,4 +32,4 @@ Installation, repair, upgrade and removal remain execution-unverified. See [gues
 
 ## Trust
 
-[Reproduce and verify](research/phase_13/REPRODUCE.md) against independent candidate references. Update checks use the public GitHub release list, filtered to the early-access channel. No production installer or downloader is enabled. Keep the app offline by leaving Manual selected and avoiding Check for updates. No account is needed. See [ADR 0012](adr/0012-early-access.md) and [the license review](research/phase_13/LICENSE_REVIEW.md).
+For the remapped builds use the [new Windows manifest](research/phase_13_1/manifest.json), [Linux hashes](research/phase_13_1/SHA256SUMS) and [combined checksums](research/phase_13_1/SHA256SUMS-all.txt). The [original instructions](research/phase_13/REPRODUCE.md) refer to older binaries. Never interchange their pins. Update checks use the public GitHub release list, filtered to the early-access channel. No production installer or downloader is enabled. Keep the app offline by leaving Manual selected and avoiding Check for updates. No account is needed. See [ADR 0012](adr/0012-early-access.md) and [the license review](research/phase_13/LICENSE_REVIEW.md).

@@ -211,3 +211,7 @@ Run from the root as an ordinary user with the [native prerequisites](../linux/D
 ## Final hardening
 
 Use the [Phase 12 procedure](research/phase_12/REPRODUCE.md) and [evidence](research/FINAL_HARDENING_REPORT.md). Keep a failed attempt even if a later attempt succeeds. Distinguish the Windows production engine harness from interactive configuration, injected stream state from a real Wayland grant and isolated Xvfb from a native desktop. Keep real microphones out of these fixtures. Verify the copied artifacts against separately trusted references without regenerating the references.
+
+## Publication history
+
+Follow the [history audit](research/PHASE_13_1_HISTORY.md). Run `python -B packaging/audit_history.py` and reconcile all unexpected references, media, archive or secret indicators. The count-only inventory never authorizes publication. Run `python -B packaging/test_privacy.py` for synthetic build path checks. Verify executable bytes before compression, compare installed bytes in a disposable guest and preserve the original artifact pins.

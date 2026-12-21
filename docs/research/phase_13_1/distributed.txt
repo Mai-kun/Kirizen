@@ -1,0 +1,1 @@
+Verified Kirizen 0.1.0 against the supplied reference. Unsigned local candidate.

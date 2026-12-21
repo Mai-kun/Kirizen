@@ -34,4 +34,4 @@ Use the same manager for WSL with the existing audit environment and no competin
 
 ## Publication boundary
 
-Run `python -B packaging/audit_history.py` to count flagged objects. The count is a triage tool. Review identities, history, media provenance and license obligations individually. The local source-review export is a file allowlist for a potential separate public root. Resolve omitted documentation dependencies and independently review every included object before proposing a new repository. Never force-push the private tree.
+Run `python -B packaging/audit_history.py` to count flagged objects. The count is a triage tool. Review identities, history, media provenance and license obligations individually. The source-review export is a historical inspection tool only. Use the existing sanitized branch per the [history amendment](../PHASE_13_1_HISTORY.md). Never import original refs, old archives or private revision maps into it.

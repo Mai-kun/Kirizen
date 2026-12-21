@@ -1,0 +1,1 @@
+TEST ONLY. Verified four local artifacts with a disposable key. No installation or release authority.

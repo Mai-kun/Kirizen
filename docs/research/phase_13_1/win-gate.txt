@@ -1,0 +1,67 @@
+> cargo fmt --check
+> cargo clippy --frozen --release --all-targets --keep-going -- -D warnings
+> cargo clippy --frozen --release --all-targets --keep-going --features timing -- -D warnings
+> cargo test --frozen --release --all-targets --features timing --no-fail-fast -- --test-threads=1
+test clipboard::tests::combined_budget_and_allocation_failure ... ok
+test clipboard::tests::contention ... ignored, temporarily opens and closes the clipboard without reading or changing it
+test clipboard::tests::exact_bottom_up_bgr_and_zero_padding ... ok
+test clipboard::tests::image_flags_are_independent_and_preserve_the_opaque_matte ... ok
+test clipboard::tests::isolated_failures ... ignored, requires a private KirizenFixture_ window station
+test clipboard::tests::marker_and_image_rejection_preserve_ownership ... ok
+test clipboard::tests::read_back_unpublished_global_memory ... ok
+test clipboard::tests::registration_requires_all_requested_formats ... ok
+test clipboard::tests::simulated_handoff_with_failed_cleanup_never_reclaims_image ... ok
+test windows::tests::native_failures ... ignored, requires the covered, authorized synthetic desktop
+test result: ok. 43 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test codecs::tests::channels_padding_and_limits ... ok
+test codecs::tests::profile ... ignored, requires an explicit, fresh KIRIZEN_CODEC_FIXTURE directory for synthetic output
+test editor::document::tests::alpha_and_steps_survive_geometry_and_undo ... ok
+test editor::document::tests::bounded_without_evicting_commands ... ok
+test editor::document::tests::eraser_uses_unmarked_original_through_geometry ... ok
+test editor::document::tests::exact_transforms_and_replay ... ok
+test editor::document::tests::profile ... ignored, explicit synthetic long-history profile
+test editor::document::tests::rejected_edits_keep_redo_and_branch_invalidates_save ... ok
+test editor::paint::tests::checker_ignores_hidden_colors ... ok
+test editor::paint::tests::preview_projects_the_same_pixels_as_hit_testing ... ok
+test editor::raster::tests::arrow_adds_wings_and_preserves_line ... ok
+test editor::raster::tests::boxes_clip_and_preserve_alpha ... ok
+test editor::raster::tests::brush_crossing_words_clips_and_is_direction_independent ... ok
+test editor::raster::tests::crossing_highlighter_blends_once_and_erase_restores_source ... ok
+test editor::raster::tests::invalid_commands_leave_destination_untouched ... ok
+test editor::raster::tests::mask_clips_to_image_without_changing_row_pitch ... ok
+test editor::raster::tests::number_changes_disc_and_two_heads_are_symmetric ... ok
+test editor::raster::tests::shapes_follow_inclusive_endpoints_and_inward_stroke ... ok
+test editor::raster::tests::sliding_filter_matches_direct_neighbors ... ok
+test editor::raster::tests::straight_alpha_has_no_dark_halo ... ok
+test editor::text::tests::cyrillic_annotation_has_ink_and_background ... ok
+test editor::text::tests::reject_empty_multiline_and_excessive_text ... ok
+test editor::viewport::tests::pointer_round_trip ... ok
+test editor::viewport::tests::resize_modes ... ok
+test editor::viewport::tests::reveal_keyboard_cursor_after_pan ... ok
+test ocr::tests::gray_handles_stride_and_alpha ... ok
+test ocr::tests::installed_languages ... ignored, explicit local OCR language qualification using synthetic Segoe UI text
+test ocr::tests::selection_uses_full_unicode_edit_offsets ... ok
+test redact::tests::profile ... ignored, requires synthetic profile directory
+test stitch::tests::profile ... ignored, lead-only synthetic stitch timing in release mode
+test result: ok. 44 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test file::tests::destination_race ... ok
+test file::tests::gif_remains_exclusive_through_publication ... ok
+test file::tests::reject_empty_oversized_and_hard_linked_stages ... ok
+test file::tests::reject_redirect_even_to_original_file ... ignored, requires permission to create a Windows file symlink
+test synthetic_recording ... ignored, explicit local synthetic source and fresh output path
+test result: ok. 38 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test native_sdr ... ignored, requires a verified full-desktop synthetic layered fixture
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test clipboard_once ... ignored, requires an isolated clipboard station
+test clipboard_policy_readback ... ignored, requires an isolated clipboard station
+test clipboard_prepare ... ignored, preparation only, no clipboard access
+test clipboard_series ... ignored, requires an isolated clipboard station
+test png_series ... ignored, requires a private synthetic output directory
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test decode_recording ... ignored, requires an explicit local synthetic MP4 and the matching KIRIZEN_SAMPLE
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+> cargo build --frozen --release --features timing --bin kirizen --bin kirizen-listener
+> cargo build --frozen --release --bins
