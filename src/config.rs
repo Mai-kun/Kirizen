@@ -76,6 +76,12 @@ pub struct Settings {
     pub accent: u32,
     pub action: Action,
     pub delay: u8,
+    pub onboarded: bool,
+    pub print_screen: bool,
+    pub clipboard_history: bool,
+    pub clipboard_cloud: bool,
+    /// 0 manual, 1 notify, 2 opt in to unattended service when qualified.
+    pub updates: u8,
     pub history: bool,
     pub history_limit: u16,
     pub quality: u8,
@@ -98,6 +104,11 @@ impl Default for Settings {
             accent: 0x14796c,
             action: Action::Copy,
             delay: 0,
+            onboarded: false,
+            print_screen: false,
+            clipboard_history: false,
+            clipboard_cloud: false,
+            updates: 0,
             history: false,
             history_limit: 20,
             quality: 90,
@@ -144,7 +155,8 @@ const LIMIT: usize = 32 * 1024;
 
 impl Settings {
     fn validate(&self) -> Result<(), ConfigError> {
-        if matches!(self.action, Action::Scroll | Action::Sample)
+        if self.updates > 2
+            || matches!(self.action, Action::Scroll | Action::Sample)
             || !(1..=200).contains(&self.history_limit)
             || !(1..=100).contains(&self.quality)
             || !crate::naming::valid(&self.template)
@@ -203,6 +215,14 @@ impl Settings {
             "\nhistory={}\nhistory_limit={}\nquality={}\ntemplate={}",
             self.history, self.history_limit, self.quality, self.template
         ));
+        text.push_str(&format!(
+            "\nonboarded={}\nprint_screen={}\nclipboard_history={}\nclipboard_cloud={}\nupdates={}",
+            self.onboarded,
+            self.print_screen,
+            self.clipboard_history,
+            self.clipboard_cloud,
+            self.updates
+        ));
         if self.delay != 0 {
             text.push_str(&format!("\ndelay={}", self.delay));
         }
@@ -229,7 +249,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 18 || fields.insert(key, value).is_some() {
+            if fields.len() >= 24 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -257,6 +277,7 @@ impl Settings {
             language,
             theme,
             accent,
+            onboarded: true,
             ..Self::default()
         };
         if version == 1 {
@@ -286,6 +307,20 @@ impl Settings {
             settings.delay = delay.parse().map_err(|_| Invalid)?;
         }
         if version == 1 {
+            // Existing profiles skip first run. Never infer consent from history.
+            for (name, value) in [
+                ("onboarded", &mut settings.onboarded),
+                ("print_screen", &mut settings.print_screen),
+                ("clipboard_history", &mut settings.clipboard_history),
+                ("clipboard_cloud", &mut settings.clipboard_cloud),
+            ] {
+                if let Some(v) = fields.remove(name) {
+                    *value = v.parse().map_err(|_| Invalid)?;
+                }
+            }
+            if let Some(v) = fields.remove("updates") {
+                settings.updates = v.parse().map_err(|_| Invalid)?;
+            }
             if let Some(v) = fields.remove("history") {
                 settings.history = v.parse().map_err(|_| Invalid)?
             }
@@ -522,6 +557,33 @@ mod storage {
 mod tests {
     use super::*;
 
+    #[test]
+    fn privacy_consent_is_independent_and_existing_profiles_skip_setup() {
+        let start = Settings::default();
+        assert!(!start.onboarded && !start.clipboard_cloud && !start.clipboard_history);
+        let text = start.encode().unwrap();
+        let legacy = text.split("onboarded=").next().unwrap();
+        let old = Settings::parse(legacy.as_bytes()).unwrap();
+        assert!(old.onboarded && old.updates == 0 && !old.clipboard_cloud);
+        for updates in 0..3 {
+            for mask in 0..4 {
+                let profile = Settings {
+                    onboarded: true,
+                    updates,
+                    print_screen: mask == 3,
+                    delay: 5,
+                    clipboard_history: mask & 1 != 0,
+                    clipboard_cloud: mask & 2 != 0,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    Settings::parse(profile.encode().unwrap().as_bytes()).unwrap(),
+                    profile
+                );
+            }
+        }
+        assert!(Settings::parse(text.replace("updates=0", "updates=3").as_bytes()).is_err());
+    }
     #[test]
     fn shortcuts_are_not_defaults() {
         for action in [Action::Sample, Action::Scroll] {

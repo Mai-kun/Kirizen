@@ -280,6 +280,32 @@ pub(crate) fn edited_output(
 pub(crate) fn confirm(message: &str) -> bool {
     kirizen::notice::show(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
 }
+// A long-lived document can outlive a policy change. Never expand its
+// permissions or use consent that has since been revoked.
+fn permitted(original: &Settings, current: Option<&Settings>) -> (bool, bool) {
+    current.map_or((false, false), |s| {
+        (
+            original.clipboard_history && s.clipboard_history,
+            original.clipboard_cloud && s.clipboard_cloud,
+        )
+    })
+}
+#[test]
+fn revoked_or_unavailable_permissions_are_private() {
+    let all = Settings {
+        clipboard_history: true,
+        clipboard_cloud: true,
+        ..Settings::default()
+    };
+    let local = Settings {
+        clipboard_history: true,
+        ..Settings::default()
+    };
+    assert_eq!(permitted(&all, Some(&local)), (true, false));
+    assert_eq!(permitted(&local, Some(&all)), (true, false));
+    assert_eq!(permitted(&all, None), (false, false));
+    assert_eq!(permitted(&all, Some(&Settings::default())), (false, false));
+}
 fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str) -> Outputs {
     let copy = (matches!(action, Action::Copy | Action::Both)
         && (!image.has_alpha()
@@ -287,7 +313,10 @@ fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str
                 "Copy on an opaque white background? PNG preserves transparency.",
                 "Скопировать на белом фоне? PNG сохраняет прозрачность.",
             )))))
-    .then(|| clipboard::publish(image));
+    .then(|| {
+        let (history, cloud) = permitted(settings, kirizen::config::load().ok().as_ref());
+        clipboard::publish_with_policy(image, history, cloud)
+    });
     let mut copy_error_shown = false;
     let save = if matches!(action, Action::Save | Action::Both) {
         // Attempt the requested save regardless of the clipboard outcome.

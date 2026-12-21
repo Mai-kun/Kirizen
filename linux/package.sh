@@ -9,7 +9,7 @@ if [[ $# != 2 || $2 != /* || ! -d $1 ]]; then
 fi
 bin=$1
 out=$2
-base=kirizen-0.1.2-experimental-linux-x86_64
+base=kirizen-0.1.0-experimental-linux-x86_64
 [[ $(uname -m) == x86_64 && $(uname -s) == Linux ]]
 for exe in kirizen kirizen-recorder; do
     [[ -f $bin/$exe && ! -L $bin/$exe && -x $bin/$exe ]]
@@ -41,7 +41,7 @@ install -m 755 linux/AppRun "$app/"
 install -m 644 linux/io.github.kirizen.Kirizen.desktop linux/kirizen.svg "$app/"
 (
     cd "$work"
-    ARCH=x86_64 VERSION=0.1.2-experimental "$APPIMAGETOOL" --appimage-extract-and-run \
+    ARCH=x86_64 VERSION=0.1.0-experimental "$APPIMAGETOOL" --appimage-extract-and-run \
         --runtime-file "$APPIMAGE_RUNTIME" --no-appstream \
         --mksquashfs-opt=-processors --mksquashfs-opt=2 \
         "$app" "$base.AppImage"

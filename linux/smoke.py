@@ -15,6 +15,7 @@ if not (__debug__ and os.environ.get("KZ_XVFB")=="1" and "WAYLAND_DISPLAY" not i
     raise SystemExit("Use the private linux/smoke.sh wrapper")
 parser=argparse.ArgumentParser()
 parser.add_argument("bin",type=Path)
+parser.add_argument("--setup-scale",action="store_true")
 parser.add_argument("--record-only",action="store_true")
 parser.add_argument("--screens",type=Path,help="new directory for synthetic UI screenshots")
 args=parser.parse_args()
@@ -95,7 +96,8 @@ def shot(w,name):
     geo=dict(pair.split("=",1) for pair in x("getwindowgeometry","--shell",w).splitlines())
     left,top,width,height=(int(geo[k]) for k in ("X","Y","WIDTH","HEIGHT"))
     assert obj and min(left,top)>=0 and width>0 and height>0
-    assert left+width<=1280 and top+height<=800
+    bound_w,bound_h=(1600,1000) if args.setup_scale else (1280,800)
+    assert left+width<=bound_w and top+height<=bound_h
     buf=ffi(gtk,"gdk_pixbuf_get_from_window",ptr,ptr,num,num,num,num)(obj,left,top,width,height)
     assert buf
     path=args.screens/(name+".png")
@@ -197,6 +199,75 @@ def recording():
     assert b"mp4a" not in mp4
     print("recorder region, reloaded global pause/resume/stop, release and MP4 structure OK",len(mp4))
 
+def settings():
+    login=home/"config"/"autostart"/"kirizen-listener.desktop"
+    def saved(enabled):
+        cp=configparser.ConfigParser(interpolation=None)
+        cp.read(config)
+        s=cp["Kirizen"]
+        assert s["version"]=="1" and s["onboarded"]=="1"
+        assert s["history"]==str(enabled) and s["tray"]==s["updates"]=="0"
+        assert config.stat().st_mode&0o077==0 and not login.exists() and not history.exists()
+        assert "preferences=valid" in run(binary,"--diagnose").stdout
+
+    def to_updates(window,lang):
+        # GTK animates activation of the focused Continue button. Allow each
+        # response to reach the next step before sending another Return.
+        for _ in range(5):
+            key("Return")
+            time.sleep(.2)
+        shot(window,"setup-privacy-"+lang)
+        key("Return")
+        time.sleep(.2)
+        shot(window,"setup-updates-"+lang)
+
+    assert not config.exists() and not login.exists()
+    p=start("--settings")
+    shot(win("Setup$"),"setup-welcome")
+    key("Escape")
+    finished(p)
+    assert not config.exists() and not login.exists()
+
+    p=start("--settings")
+    win("Setup$")
+    key("alt+s")
+    window=win("Settings")
+    saved(0)
+    shot(window,"settings")
+    geometry=dict(pair.split("=",1) for pair in x("getwindowgeometry","--shell",window).splitlines())
+    x("mousemove","--window",window,int(geometry["WIDTH"])-44,int(geometry["HEIGHT"])-22,"click",1)
+    finished(p)
+    saved(0)
+    print("first setup cancel, skip, private defaults and settings Apply OK")
+
+    # A legacy v1 profile opens Settings directly. Replaying setup should
+    # preserve the explicit history preference and write only on Finish.
+    prefs(1)
+    before=config.read_bytes()
+    p=start("--settings")
+    win("Settings")
+    key("alt+s")
+    window=win("Setup$")
+    to_updates(window,"en")
+    key("Return")
+    time.sleep(.2)
+    shot(window,"setup-review")
+    assert config.read_bytes()==before
+    key("Return")
+    finished(p)
+    saved(1)
+    print("legacy settings, setup replay, review and Finish OK")
+
+    prefs(0,1)
+    with config.open("a") as out:out.write("onboarded=0\n")
+    before=config.read_bytes()
+    p=start("--settings")
+    to_updates(win("Первые шаги$"),"ru")
+    key("Escape")
+    finished(p)
+    assert config.read_bytes()==before and not login.exists() and not history.exists()
+    print("Russian setup cancellation preserves existing preferences OK")
+
 def smoke():
     print(run(binary,"--diagnose").stdout.strip())
     print(run(binary.parent/"kirizen-recorder","--diagnose").stdout.strip())
@@ -204,15 +275,7 @@ def smoke():
         print(run(binary.parent/"worker-test").stdout.strip())
         assert not list(home.glob("Kirizen.incomplete.*")), "pre-frame refusal left a stage"
     assert not history.exists()
-    p=start("--settings")
-    window=win("Settings")
-    shot(window,"settings")
-    geometry=dict(pair.split("=",1) for pair in x("getwindowgeometry","--shell",window).splitlines())
-    x("mousemove","--window",window,int(geometry["WIDTH"])-44,int(geometry["HEIGHT"])-22,"click",1)
-    finished(p)
-    assert "version=1" in config.read_text() and config.stat().st_mode&0o077==0
-    assert "preferences=valid" in run(binary,"--diagnose").stdout
-    print("settings apply and reload OK")
+    settings()
     prefs(0)
     p=start("--history")
     win("History")
@@ -312,12 +375,26 @@ def smoke():
     finished(anchor)
     print("Russian settings, listener conflict, activation, recall and quit OK")
     recording()
-    config.write_bytes(b"[Kirizen]\nversion=90\n")
-    assert "preferences=invalid" in run(binary,"--diagnose").stdout
-    assert config.read_bytes()==b"[Kirizen]\nversion=90\n"
-    print("corrupt preference refusal OK")
+    for fields in ("version=90","version=1\nupdates=1x","version=1\nupdates=3",
+                   "version=1\nupdates=0\nupdates=1","version=1\nonboarded=2"):
+        invalid=f"[Kirizen]\n{fields}\n".encode()
+        config.write_bytes(invalid)
+        assert "preferences=invalid" in run(binary,"--diagnose").stdout
+        assert config.read_bytes()==invalid
+    print("corrupt version, update policy and setup preference refusal OK")
 try:
-    if args.record_only:recording()
+    if args.setup_scale:
+        assert not config.exists()
+        p=sp.Popen([binary,"--settings"],cwd=home,env=dict(os.environ,GDK_SCALE="2"))
+        children.append(p)
+        w=win("Setup$")
+        time.sleep(.25)
+        assert "WIDTH=1120" in x("getwindowgeometry","--shell",w)
+        shot(w,"setup-2x")
+        key("Escape")
+        finished(p)
+        assert not config.exists()
+    elif args.record_only:recording()
     else:smoke()
 finally:
     for child in children:

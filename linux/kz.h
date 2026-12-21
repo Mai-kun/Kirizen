@@ -57,6 +57,7 @@ extern int russian;
 typedef struct {
  int language,theme,action,delay,history,retain,tray,quality,motion,sound;
  char accent[8],folder[4096],pattern[321],hotkey[64];
+ int onboarded,updates;
 } Settings;
 extern Settings prefs;
 enum {COPY,SAVE,BOTH,ASK,EDIT,OCR,SCROLL,PICK,RECORD};

@@ -1,5 +1,5 @@
-//! Immediate Windows clipboard publication. The registered privacy marker opts
-//! out of Windows clipboard history and sync. Other processes can still read it.
+//! Immediate Windows clipboard publication. History and device sync are excluded
+//! by default. Other processes can still read the clipboard.
 
 use crate::image::{ImageView, Layout, MAX_LIVE_BYTES};
 use std::{fmt, ptr::null_mut, thread, time::Duration};
@@ -15,12 +15,49 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE},
 };
-use windows_sys::w;
+use windows_sys::{core::PCWSTR, w};
 
 const CF_DIB: u32 = 8; // winuser.h, avoids enabling all Ole bindings
 const HEADER: usize = size_of::<BITMAPINFOHEADER>();
 const _: () = assert!(HEADER == 40);
-const MARKER: usize = 1;
+
+#[derive(Clone, Copy, Default)]
+struct Policy {
+    history: bool,
+    cloud: bool,
+}
+
+impl Policy {
+    // Exclusion is presence-based. Never combine it with the two DWORD flags.
+    fn markers(self) -> impl Iterator<Item = (PCWSTR, &'static [u8])> {
+        fn flag(enabled: bool) -> &'static [u8] {
+            if enabled { &[1, 0, 0, 0] } else { &[0; 4] }
+        }
+        let (first, second) = if self.history || self.cloud {
+            (
+                (w!("CanIncludeInClipboardHistory"), flag(self.history)),
+                Some((w!("CanUploadToCloudClipboard"), flag(self.cloud))),
+            )
+        } else {
+            (
+                (w!("ExcludeClipboardContentFromMonitorProcessing"), &[0][..]),
+                None,
+            )
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    fn formats(
+        self,
+        mut register: impl FnMut(PCWSTR) -> Result<u32, u32>,
+    ) -> Result<[u32; 2], Failure> {
+        let mut formats = [0; 2];
+        for ((name, _), id) in self.markers().zip(&mut formats) {
+            *id = register(name).map_err(Failure::RegisterMarker)?;
+        }
+        Ok(formats)
+    }
+}
 
 /// Numeric values are Win32 errors where available. Zero can indicate that
 /// the API reported no extended error.
@@ -65,7 +102,7 @@ impl fmt::Display for ClipboardError {
 
 impl std::error::Error for ClipboardError {}
 
-fn extent(layout: Layout) -> Result<(usize, usize), Failure> {
+fn extent(layout: Layout, policy: Policy) -> Result<(usize, usize), Failure> {
     // The checked source extent bounds both positive dimensions to i32.
     let stride = (layout.width() as usize)
         .checked_mul(3)
@@ -78,7 +115,7 @@ fn extent(layout: Layout) -> Result<(usize, usize), Failure> {
     let live = layout
         .byte_len()
         .checked_add(size)
-        .and_then(|n| n.checked_add(MARKER))
+        .and_then(|n| n.checked_add(policy.markers().map(|(_, data)| data.len()).sum()))
         .ok_or(Failure::InvalidPayload)?;
     if live > MAX_LIVE_BYTES {
         return Err(Failure::BudgetExceeded);
@@ -122,7 +159,8 @@ fn write_dib(image: ImageView<'_>, stride: usize, dst: &mut [u8]) {
 struct Session {
     text: bool,
     image: HGLOBAL,
-    marker: HGLOBAL,
+    policy: Policy,
+    markers: [HGLOBAL; 2],
     window: HWND,
     open: bool,
     #[cfg(test)]
@@ -131,42 +169,51 @@ struct Session {
 
 impl Session {
     fn prepare(&mut self, image: ImageView<'_>) -> Result<(), Failure> {
-        let (stride, size) = extent(image.layout())?;
+        let (stride, size) = extent(image.layout(), self.policy)?;
         #[cfg(test)]
         if let Some(error @ Failure::Allocation(_)) = self.fault {
             return Err(error);
         }
         self.allocate(size, |bytes| write_dib(image, stride, bytes))
     }
-    fn allocate(&mut self, size: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), Failure> {
-        // SAFETY: Both allocations are movable and exclusively owned until
+
+    fn allocate_block(
+        block: &mut HGLOBAL,
+        size: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Result<(), Failure> {
+        // SAFETY: Each allocation is movable and exclusively owned until
         // transferred. The locked zeroed block covers the checked slice extent.
         // The borrow ends before unlocking. No pointer survives the call.
         unsafe {
-            self.image = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
-            if self.image.is_null() {
+            *block = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size);
+            if block.is_null() {
                 return Err(Failure::Allocation(GetLastError()));
             }
-            #[cfg(test)]
-            if let Some(error @ Failure::Lock(_)) = self.fault {
-                return Err(error);
-            }
-            let bits = GlobalLock(self.image);
+            let bits = GlobalLock(*block);
             if bits.is_null() {
                 return Err(Failure::Lock(GetLastError()));
             }
             fill(std::slice::from_raw_parts_mut(bits.cast(), size));
             // A final unlock returns zero on success and clears last error.
             SetLastError(0);
-            let locked = GlobalUnlock(self.image);
+            let locked = GlobalUnlock(*block);
             let code = GetLastError();
             if locked != 0 || code != 0 {
                 return Err(Failure::Unlock(code));
             }
-            self.marker = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, MARKER);
-            if self.marker.is_null() {
-                return Err(Failure::Allocation(GetLastError()));
-            }
+        }
+        Ok(())
+    }
+
+    fn allocate(&mut self, size: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), Failure> {
+        Self::allocate_block(&mut self.image, size, fill)?;
+        #[cfg(test)]
+        if let Some(error @ Failure::Lock(_)) = self.fault {
+            return Err(error);
+        }
+        for ((_, data), block) in self.policy.markers().zip(&mut self.markers) {
+            Self::allocate_block(block, data.len(), |out| out.copy_from_slice(data))?;
         }
         #[cfg(test)]
         if let Some(error @ Failure::Window(_)) = self.fault {
@@ -213,22 +260,20 @@ impl Session {
     }
 
     fn transfer(&mut self) -> Result<(), Failure> {
-        // SAFETY: Constant, nul-terminated UTF-16 format name.
-        let format = unsafe {
-            let id = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
-            if id == 0 {
-                return Err(Failure::RegisterMarker(GetLastError()));
-            }
-            id
-        };
+        // Register every format before taking or clearing the clipboard.
+        // SAFETY: Policy supplies only constant, nul-terminated UTF-16 names.
+        let formats = self.policy.formats(|name| unsafe {
+            let id = RegisterClipboardFormatW(name);
+            if id == 0 { Err(GetLastError()) } else { Ok(id) }
+        })?;
         self.open()?;
-        // SAFETY: A valid owner holds the clipboard open. submit supplies two
+        // SAFETY: A valid owner holds the clipboard open. submit supplies
         // distinct unlocked, movable allocations and disarms each on success.
         unsafe {
             if EmptyClipboard() == 0 {
                 return Err(Failure::Empty(GetLastError()));
             }
-            self.submit(format, |id, block| {
+            self.submit(formats, |id, block| {
                 if SetClipboardData(id, block).is_null() {
                     Err(GetLastError())
                 } else {
@@ -238,15 +283,19 @@ impl Session {
         }
     }
 
-    // Each successful call transfers ownership independently. Only the marker
-    // may remain on the clipboard when image publication fails.
+    // Each successful call transfers ownership independently. A later failure
+    // can leave just the accepted markers on the clipboard.
     fn submit(
         &mut self,
-        format: u32,
+        formats: [u32; 2],
         mut set: impl FnMut(u32, HGLOBAL) -> Result<(), u32>,
     ) -> Result<(), Failure> {
-        set(format, self.marker).map_err(Failure::SetMarker)?;
-        self.marker = null_mut();
+        for (format, block) in formats.into_iter().zip(&mut self.markers) {
+            if !block.is_null() {
+                set(format, *block).map_err(Failure::SetMarker)?;
+                *block = null_mut();
+            }
+        }
         set(
             if self.text {
                 13 /* CF_UNICODETEXT */
@@ -282,7 +331,7 @@ impl Session {
                 }
                 self.window = null_mut();
             }
-            for block in [&mut self.image, &mut self.marker] {
+            for block in std::iter::once(&mut self.image).chain(&mut self.markers) {
                 if !block.is_null() {
                     *block = GlobalFree(*block);
                     if !block.is_null() {
@@ -361,7 +410,23 @@ pub fn publish_text(text: &str) -> Result<(), ClipboardError> {
 /// calls have no deadline. Cancellation is only supported before entering.
 /// Failure after EmptyClipboard can leave the clipboard empty or marker-only.
 pub fn publish(image: ImageView<'_>) -> Result<(), ClipboardError> {
-    Session::default().run(image).map(|_| ())
+    publish_with_policy(image, false, false)
+}
+
+/// As [`publish`], with explicit requests for Windows clipboard history and
+/// device sync. Windows settings and policy govern actual inclusion. Get user
+/// consent before flattening straight alpha onto white for this opaque DIB.
+pub fn publish_with_policy(
+    image: ImageView<'_>,
+    history: bool,
+    cloud: bool,
+) -> Result<(), ClipboardError> {
+    Session {
+        policy: Policy { history, cloud },
+        ..Default::default()
+    }
+    .run(image)
+    .map(|_| ())
 }
 
 /// Regression instrumentation. Nanoseconds for preparation including window
@@ -440,7 +505,7 @@ mod tests {
         ];
         let layout = Layout::new(2, 2, 11).unwrap();
         let view = ImageView::new(layout, &data).unwrap();
-        let (stride, size) = extent(layout).unwrap();
+        let (stride, size) = extent(layout, Policy::default()).unwrap();
         let mut bytes = vec![0; size];
         write_dib(view, stride, &mut bytes);
         assert_eq!(
@@ -457,6 +522,24 @@ mod tests {
         assert_eq!(&one[40..], &[1, 2, 3, 0]);
     }
 
+    fn read_block<const N: usize>(block: HGLOBAL) -> [u8; N] {
+        let mut raw = [0u8; N];
+        // SAFETY: prepare retained ownership of this unlocked block. Check
+        // its actual capacity and copy to disjoint storage before unlocking.
+        unsafe {
+            use windows_sys::Win32::System::Memory::GlobalSize;
+            assert!(GlobalSize(block) >= raw.len());
+            let ptr = GlobalLock(block);
+            assert!(!ptr.is_null());
+            std::ptr::copy_nonoverlapping(ptr.cast(), raw.as_mut_ptr(), raw.len());
+            SetLastError(0);
+            let locked = GlobalUnlock(block);
+            let code = GetLastError();
+            assert_eq!((locked, code), (0, 0));
+        }
+        raw
+    }
+
     #[test]
     fn read_back_unpublished_global_memory() {
         // Three padding bytes per DIB row and two per source row.
@@ -467,20 +550,9 @@ mod tests {
         let view = ImageView::new(Layout::new(3, 2, 14).unwrap(), &rows).unwrap();
         let mut session = Session::default();
         session.prepare(view).unwrap();
-        let mut raw = [0u8; 64];
-        // SAFETY: prepare retained ownership of this unlocked block. Check
-        // its actual capacity and copy to disjoint storage before unlocking.
-        unsafe {
-            use windows_sys::Win32::System::Memory::GlobalSize;
-            assert!(GlobalSize(session.image) >= raw.len());
-            let ptr = GlobalLock(session.image);
-            assert!(!ptr.is_null());
-            std::ptr::copy_nonoverlapping(ptr.cast(), raw.as_mut_ptr(), raw.len());
-            SetLastError(0);
-            let locked = GlobalUnlock(session.image);
-            let code = GetLastError();
-            assert_eq!((locked, code), (0, 0));
-        }
+        let raw = read_block::<64>(session.image);
+        assert_eq!(read_block::<1>(session.markers[0]), [0]);
+        assert!(session.markers[1].is_null());
         assert_eq!(session.cleanup(), None);
         assert_eq!(
             &raw[..16],
@@ -496,23 +568,72 @@ mod tests {
     }
 
     #[test]
+    fn image_flags_are_independent_and_preserve_the_opaque_matte() {
+        let pixels = [1, 2, 3, 0, 0, 128, 255, 128, 99, 88, 77, 255];
+        let image = ImageView::bgra(Layout::packed(3, 1).unwrap(), &pixels).unwrap();
+        for (history, cloud) in [(true, false), (false, true), (true, true)] {
+            let mut session = Session {
+                policy: Policy { history, cloud },
+                ..Default::default()
+            };
+            session.prepare(image).unwrap();
+            for (block, flag) in session.markers.into_iter().zip([history, cloud]) {
+                assert_eq!(read_block::<4>(block), u32::from(flag).to_le_bytes());
+            }
+            assert_eq!(
+                &read_block::<52>(session.image)[40..],
+                &[255, 255, 255, 127, 191, 255, 99, 88, 77, 0, 0, 0]
+            );
+            assert_eq!(session.cleanup(), None);
+        }
+    }
+
+    #[test]
+    fn registration_requires_all_requested_formats() {
+        let mut ids = [Ok(9_999), Err(8)].into_iter();
+        assert_eq!(
+            Policy::default().formats(|_| ids.next().unwrap()),
+            Ok([9_999, 0])
+        );
+        let policy = Policy {
+            history: true,
+            cloud: false,
+        };
+        for mut ids in [[Err(8), Ok(10_000)], [Ok(9_999), Err(8)]].map(IntoIterator::into_iter) {
+            assert_eq!(
+                policy.formats(|_| ids.next().unwrap()),
+                Err(Failure::RegisterMarker(8))
+            );
+        }
+    }
+
+    #[test]
     fn combined_budget_and_allocation_failure() {
         let layout = |stride| Layout::new(1, 1, stride).unwrap();
-        assert_eq!(extent(layout(MAX_LIVE_BYTES - 45)), Ok((4, 44)));
-        assert_eq!(
-            extent(layout(MAX_LIVE_BYTES - 44)),
-            Err(Failure::BudgetExceeded)
-        );
+        let flags = Policy {
+            history: true,
+            cloud: false,
+        };
+        for (policy, overhead) in [(Policy::default(), 45), (flags, 52)] {
+            assert_eq!(
+                extent(layout(MAX_LIVE_BYTES - overhead), policy),
+                Ok((4, 44))
+            );
+            assert_eq!(
+                extent(layout(MAX_LIVE_BYTES - overhead + 1), policy),
+                Err(Failure::BudgetExceeded)
+            );
+        }
         for cause in [Failure::Allocation(8), Failure::Lock(8), Failure::Window(8)] {
             let mut session = Session {
+                policy: flags,
                 fault: Some(cause),
                 ..Default::default()
             };
             assert_eq!(session.prepare(pixel()), Err(cause));
             assert_eq!(session.cleanup(), None);
-            assert!(
-                session.image.is_null() && session.marker.is_null() && session.window.is_null()
-            );
+            assert!(session.image.is_null() && session.window.is_null());
+            assert!(session.markers.iter().all(|block| block.is_null()));
         }
     }
 
@@ -525,9 +646,9 @@ mod tests {
         };
         source.prepare(pixel()).unwrap();
         let mut receiver = Session::default();
-        let result = source.submit(9999, |format, block| {
+        let result = source.submit([9999, 0], |format, block| {
             match format {
-                9999 => receiver.marker = block,
+                9999 => receiver.markers[0] = block,
                 CF_DIB => receiver.image = block,
                 _ => return Err(8),
             }
@@ -537,25 +658,37 @@ mod tests {
             source.finish(result),
             Err(ClipboardError::AfterTransfer { cleanup })
         );
-        assert!(source.marker.is_null() && source.image.is_null());
+        assert!(source.markers[0].is_null() && source.image.is_null());
         drop(source);
-        assert!(!receiver.marker.is_null() && !receiver.image.is_null());
+        assert!(!receiver.markers[0].is_null() && !receiver.image.is_null());
         assert_eq!(receiver.cleanup(), None);
     }
 
     #[test]
     fn marker_and_image_rejection_preserve_ownership() {
-        for reject in [9_999, CF_DIB] {
-            let mut session = Session::default();
+        for reject in [9_999, 10_000, CF_DIB] {
+            let mut session = Session {
+                policy: Policy {
+                    history: false,
+                    cloud: true,
+                },
+                ..Default::default()
+            };
             session.prepare(pixel()).unwrap();
-            // This guard owns the marker after synthetic acceptance. Neither
-            // branch invokes clipboard APIs, even on unexpected success.
+            // This guard owns only the blocks that the simulated receiver accepted.
             let mut accepted = Session::default();
-            let result = session.submit(9_999, |id, block| {
+            let mut calls = Vec::new();
+            let result = session.submit([9_999, 10_000], |id, block| {
+                calls.push(id);
                 if id == reject {
                     return Err(8);
                 }
-                accepted.marker = block;
+                match id {
+                    9_999 => accepted.markers[0] = block,
+                    10_000 => accepted.markers[1] = block,
+                    CF_DIB => accepted.image = block,
+                    _ => unreachable!(),
+                }
                 Ok(())
             });
             let stage = if reject == CF_DIB {
@@ -564,9 +697,21 @@ mod tests {
                 Failure::SetMarker(8)
             };
             assert_eq!(result, Err(stage));
-            assert_eq!(session.marker.is_null(), reject == CF_DIB);
+            let expected = [9_999, 10_000, CF_DIB];
+            let failed = expected.iter().position(|&id| id == reject).unwrap();
+            assert_eq!(calls, &expected[..=failed]);
+            for index in 0..2 {
+                assert_eq!(session.markers[index].is_null(), index < failed);
+                assert_eq!(accepted.markers[index].is_null(), index >= failed);
+            }
             assert!(!session.image.is_null());
-            assert_eq!(session.cleanup(), None);
+            assert_eq!(
+                session.finish(result),
+                Err(ClipboardError::BeforeTransfer {
+                    cause: stage,
+                    cleanup: None,
+                })
+            );
             assert_eq!(accepted.cleanup(), None);
         }
     }

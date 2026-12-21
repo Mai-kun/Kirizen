@@ -26,6 +26,7 @@ use windows_sys::{
         UI::{
             Input::KeyboardAndMouse::{
                 MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
+                VK_SNAPSHOT,
             },
             WindowsAndMessaging::*,
         },
@@ -38,6 +39,11 @@ const QUIT: Hotkey = Hotkey {
     key: VK_F9 as u32,
 };
 const QUIT_ID: i32 = 3;
+const PRINT_SCREEN: Hotkey = Hotkey {
+    modifiers: 0,
+    key: VK_SNAPSHOT as u32,
+};
+const PRINT_SCREEN_ID: i32 = 4;
 const RELOAD: u32 = WM_APP + 20;
 const STOP: u32 = WM_APP + 21;
 const WORKER: &str = "kirizen.exe";
@@ -111,6 +117,20 @@ fn unbind(id: i32) -> bool {
     unsafe { UnregisterHotKey(null_mut(), id) != 0 }
 }
 
+fn set_print_screen(enabled: bool) -> bool {
+    if enabled {
+        bind(PRINT_SCREEN_ID, PRINT_SCREEN)
+    } else {
+        unbind(PRINT_SCREEN_ID)
+    }
+}
+
+fn release_shortcuts(id: i32, print_screen: bool) -> bool {
+    let print_released = !print_screen || unbind(PRINT_SCREEN_ID);
+    let capture_released = unbind(id);
+    unbind(QUIT_ID) && capture_released && print_released
+}
+
 fn matches_key(msg: &MSG, id: i32, key: Hotkey) -> bool {
     msg.message == WM_HOTKEY
         && msg.hwnd.is_null()
@@ -121,11 +141,17 @@ fn matches_key(msg: &MSG, id: i32, key: Hotkey) -> bool {
 struct Runtime {
     id: i32,
     capture: Hotkey,
+    print_screen: bool,
     tray: Option<Tray>,
     menu: Option<Menu>,
 }
 
 impl Runtime {
+    fn matches_capture(&self, msg: &MSG) -> bool {
+        matches_key(msg, self.id, self.capture)
+            || (self.print_screen && matches_key(msg, PRINT_SCREEN_ID, PRINT_SCREEN))
+    }
+
     fn configure_tray(&mut self, hwnd: HWND, enabled: bool) {
         if let Some(menu) = &mut self.menu {
             menu.cancel(None);
@@ -146,20 +172,40 @@ impl Runtime {
         let Ok(next) = config::load() else {
             return 3;
         };
-        if next.hotkey != self.capture {
-            // Alternate IDs so a failed registration cannot lose the previous
-            // binding. Stale queued messages must match both ID and chord.
-            let candidate = 3 - self.id;
-            if !bind(candidate, next.hotkey) {
-                return 2;
+        // Reserve the replacement under the alternate ID before changing
+        // Print Screen. Keep both old bindings on any registration conflict.
+        let candidate = 3 - self.id;
+        let replace = next.hotkey != self.capture;
+        let toggle = next.print_screen != self.print_screen;
+        if replace && !bind(candidate, next.hotkey) {
+            return 2;
+        }
+        if toggle && !set_print_screen(next.print_screen) {
+            if replace && !unbind(candidate) {
+                STOPPING.set(true);
+                wake(hwnd);
+                return 3;
             }
+            return if next.print_screen { 2 } else { 3 };
+        }
+        if replace {
             if !unbind(self.id) {
-                unbind(candidate);
+                // Stop if rollback itself fails. Thread exit releases any
+                // leftover registration that we cannot safely keep using.
+                let restored = !toggle || set_print_screen(self.print_screen);
+                if !restored {
+                    self.print_screen = next.print_screen;
+                }
+                if !unbind(candidate) || !restored {
+                    STOPPING.set(true);
+                    wake(hwnd);
+                }
                 return 3;
             }
             self.id = candidate;
             self.capture = next.hotkey;
         }
+        self.print_screen = next.print_screen;
         set_language(next.language);
         self.configure_tray(hwnd, next.tray);
         1
@@ -454,10 +500,7 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
         if msg.message == WM_QUIT || matches_key(&msg, QUIT_ID, QUIT) {
             return Ok(());
         }
-        if LIVE.with_borrow(|slot| {
-            slot.as_ref()
-                .is_some_and(|live| matches_key(&msg, live.id, live.capture))
-        }) {
+        if LIVE.with_borrow(|slot| slot.as_ref().is_some_and(|live| live.matches_capture(&msg))) {
             #[cfg(feature = "timing")]
             timing::mark("hotkey");
             PENDING.set(Some(Action::Capture));
@@ -500,6 +543,7 @@ fn main() -> ExitCode {
     let Ok(Settings {
         language,
         hotkey,
+        print_screen,
         tray,
         ..
     }) = config::load()
@@ -519,16 +563,24 @@ fn main() -> ExitCode {
         error(tr(key::THE_CAPTURE_SHORTCUT_OR_CTRL));
         return ExitCode::FAILURE;
     }
+    if print_screen && !bind(PRINT_SCREEN_ID, PRINT_SCREEN) {
+        release_shortcuts(1, false);
+        error(tr((
+            "Print Screen is unavailable. Turn it off in Kirizen Settings to use the other shortcut.",
+            "Клавиша Print Screen недоступна. Отключите её в настройках Kirizen, чтобы использовать другое сочетание.",
+        )));
+        return ExitCode::FAILURE;
+    }
     let hwnd = endpoint();
     if hwnd.is_null() {
-        unbind(1);
-        unbind(QUIT_ID);
+        release_shortcuts(1, print_screen);
         error(tr(key::CANNOT_START_THE_LISTENER));
         return ExitCode::FAILURE;
     }
     let mut live = Runtime {
         id: 1,
         capture: hotkey,
+        print_screen,
         tray: None,
         menu: None,
     };
@@ -537,8 +589,9 @@ fn main() -> ExitCode {
     let mut worker = None;
     let result = listen(&mut worker);
     let mut live = LIVE.take();
-    let capture_unbound = live.as_ref().is_some_and(|live| unbind(live.id));
-    let unbound = unbind(QUIT_ID) && capture_unbound;
+    let unbound = live
+        .as_ref()
+        .is_some_and(|live| release_shortcuts(live.id, live.print_screen));
     if let Some(mut menu) = live.as_mut().and_then(|live| live.menu.take()) {
         menu.cancel(None);
         // SAFETY: owned process handle. Job closure already requested
@@ -564,15 +617,50 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    fn hotkey_message(id: i32, key: Hotkey) -> MSG {
+        MSG {
+            message: WM_HOTKEY,
+            wParam: id as usize,
+            lParam: ((key.key as isize) << 16) | key.modifiers as isize,
+            ..MSG::default()
+        }
+    }
+
+    #[test]
+    fn print_screen_only_adds_a_capture_route_while_enabled() {
+        let settings = Settings::default();
+        let mut live = Runtime {
+            id: 2,
+            capture: settings.hotkey,
+            print_screen: settings.print_screen,
+            tray: None,
+            menu: None,
+        };
+        let primary = hotkey_message(2, live.capture);
+        let mut snapshot = hotkey_message(PRINT_SCREEN_ID, PRINT_SCREEN);
+        assert_eq!(snapshot.lParam, (VK_SNAPSHOT as isize) << 16);
+        assert!(live.matches_capture(&primary));
+        assert!(!live.matches_capture(&snapshot));
+
+        live.print_screen = true;
+        assert!(live.matches_capture(&primary));
+        assert!(live.matches_capture(&snapshot));
+        assert!(!live.matches_capture(&hotkey_message(QUIT_ID, QUIT)));
+        assert!(!live.matches_capture(&hotkey_message(1, live.capture)));
+        assert!(!live.matches_capture(&hotkey_message(2, PRINT_SCREEN)));
+        assert!(!live.matches_capture(&hotkey_message(PRINT_SCREEN_ID, live.capture)));
+        snapshot.lParam |= MOD_ALT as isize;
+        assert!(!live.matches_capture(&snapshot));
+
+        live.print_screen = false;
+        assert!(!live.matches_capture(&hotkey_message(PRINT_SCREEN_ID, PRINT_SCREEN)));
+        assert!(live.matches_capture(&primary));
+    }
+
     #[test]
     fn reject_other_commands_and_mismatched_chords() {
         let key = Settings::default().hotkey;
-        let mut msg = MSG {
-            message: WM_HOTKEY,
-            wParam: 1,
-            lParam: ((key.key as isize) << 16) | key.modifiers as isize,
-            ..MSG::default()
-        };
+        let mut msg = hotkey_message(1, key);
         assert!(matches_key(&msg, 1, key));
         assert!(!matches_key(&msg, 2, key));
         assert!(!matches_key(&msg, 1, QUIT));

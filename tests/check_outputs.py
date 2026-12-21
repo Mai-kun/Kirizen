@@ -197,6 +197,7 @@ def run(unit, outputs, write, png_only):
             try:
                 with station.isolated() as (name, startup):
                     subject(unit, "clipboard::tests::isolated_failures", folder, write, startup)
+                    subject(outputs, "clipboard_policy_readback", folder, write, startup)
                     for test, w, h in [("clipboard_series", 1, 1), ("clipboard_once", 17, 9)]:
                         subject(outputs, test, folder, write, startup)
                         subprocess.run([sys.executable, "-B", station.__file__, name, "read", str(w), str(h)],

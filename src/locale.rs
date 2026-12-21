@@ -117,7 +117,7 @@ catalog! {
     PNG_SAVED_LABEL => ("PNG saved","Файл PNG сохранён"),
     KEEP_KIRIZEN_LISTENER_EXE_BESIDE => ("Keep kirizen-listener.exe and kirizen-settings.exe in the same trusted folder.","Поместите kirizen-listener.exe и kirizen-settings.exe в одну доверенную папку."),
     CANNOT_CONTACT_THIS_INSTALLATION_S => ("Cannot reach the hotkey listener. Check for another copy of Kirizen.","Нет связи с kirizen-listener.exe. Проверьте, не запущена ли другая копия Kirizen."),
-    SHORTCUT_UNAVAILABLE_CHOOSE_A_DIFFERENT => ("Shortcut unavailable. Choose a different combination.","Сочетание занято. Выберите другое."),
+    SHORTCUT_UNAVAILABLE_CHOOSE_A_DIFFERENT => ("Shortcut unavailable. Disable Print Screen or choose a different combination.","Сочетание занято. Отключите Print Screen или выберите другое."),
     CHECK_THE_SHORTCUT_COLOR_AND => ("Check the shortcut, color and local save folder.","Проверьте сочетание клавиш, цвет и локальную папку."),
     CANNOT_SAVE_REOPEN_SETTINGS_AND => ("Cannot save. Reopen Settings and check write access.","Не удалось сохранить. Откройте настройки заново и проверьте доступ на запись."),
     SOME_CHANGES_MAY_REMAIN_REOPEN => ("Some changes may have taken effect. Reopen Settings to check startup and hotkeys.","Некоторые изменения могли сохраниться. Откройте настройки заново и проверьте автозапуск и горячие клавиши."),

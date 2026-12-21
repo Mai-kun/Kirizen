@@ -99,11 +99,11 @@ def dimensions(h):
     return point.x, point.y, rect.right, rect.bottom
 
 
-def render(p, h):
+def render(p, h, minimum=(600, 400)):
     """Use a zero-filled memory DC and request just the owned client pixels."""
     owned(p, h)
     _, _, w, height = dimensions(h)
-    require(600 <= w <= 1600 and 400 <= height <= 980, "unexpected size")
+    require(minimum[0] <= w <= 1600 and minimum[1] <= height <= 980, "unexpected size")
     bits = P()
     dc = check(g.create_dc(None))
     bitmap = old = None

@@ -20,6 +20,7 @@ pub mod export;
 pub mod image;
 pub mod input;
 pub mod naming;
+pub mod updates;
 
 #[cfg(target_os = "linux")]
 extern crate self as kirizen;

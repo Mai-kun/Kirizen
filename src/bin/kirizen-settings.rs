@@ -42,6 +42,10 @@ use windows_sys::{
     core::{PCWSTR, w},
 };
 
+#[path = "../wizard.rs"]
+mod wizard;
+use wizard::{REVIEW, Setup, WELCOME};
+
 const CLASS: PCWSTR = w!("KirizenSettings");
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const COMMAND: u32 = WM_APP + 1;
@@ -59,6 +63,18 @@ const QUALITY: i32 = 161;
 const HISTORY: i32 = 162;
 const LIMIT: i32 = 163;
 const BROWSE: i32 = 164;
+const SETUP: i32 = 170;
+const CHECK_UPDATES: i32 = 171;
+const SKIP: i32 = 172;
+const BACK: i32 = 173;
+const TOUR: i32 = 174;
+const RESTORE: i32 = 175;
+const CLIP_HISTORY: i32 = 176;
+const CLIP_CLOUD: i32 = 177;
+const UPDATES: i32 = 178;
+const PRINT: i32 = 180;
+const OPTIONS: i32 = 181;
+const SELECTION_HELP: i32 = 179;
 const LANGUAGE: i32 = 110;
 const RESIDENT: i32 = 111;
 const TRAY: i32 = 112;
@@ -104,6 +120,29 @@ fn keys() -> impl Iterator<Item = u32> {
     (0x70..=0x7a).chain(65..=90).chain(48..=57)
 }
 
+fn action_labels() -> [&'static str; 6] {
+    [
+        tr(key::COPY_LABEL),
+        tr(key::SAVE_PNG_LABEL),
+        tr(key::COPY_AND_SAVE),
+        tr(key::ASK_EVERY_TIME),
+        tr(key::EDIT_LABEL),
+        tr(("Recognize text", "Распознать текст")),
+    ]
+}
+
+fn update_labels() -> [&'static str; 3] {
+    [
+        tr(("Manual checks only", "Только вручную")),
+        tr(("Check automatically", "Автопроверка")),
+        tr(("Auto-install (blocked)", "Автоустановка (заблокирована)")),
+    ]
+}
+
+fn russian() -> bool {
+    tr(key::GENERAL) == key::GENERAL.1
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
@@ -136,12 +175,24 @@ thread_local! { static PAINT: Cell<Paint> = Cell::new(Paint::default()); }
 fn toggle(id: i32) -> bool {
     matches!(
         id,
-        RESIDENT..=STARTUP | HINTS | NOTICES | ANIMATIONS | SOUND | HISTORY
+        RESIDENT
+            ..=STARTUP
+                | HINTS
+                | NOTICES
+                | ANIMATIONS
+                | SOUND
+                | HISTORY
+                | CLIP_HISTORY
+                | CLIP_CLOUD
+                | PRINT
     )
 }
 
 fn combo(id: i32) -> bool {
-    matches!(id, LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME)
+    matches!(
+        id,
+        LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME | UPDATES
+    )
 }
 
 fn field(id: i32) -> bool {
@@ -418,7 +469,7 @@ impl Paint {
             }
             let px = |n| scale(n, self.dpi.max(96));
             let brush = GetStockObject(DC_BRUSH);
-            let navigation = (GENERAL..=FILES).contains(&id);
+            let navigation = matches!(id, GENERAL..=FILES | WELCOME..=REVIEW);
             let base = if navigation || id == RECORDER {
                 self.surface
             } else {
@@ -534,6 +585,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     // carry scalar IDs only and are validated in the outer loop.
     unsafe {
         match msg {
+            kirizen::updates::DONE => kirizen::updates::finish(true),
             WM_COMMAND => {
                 PostMessageW(hwnd, COMMAND, wp, 0);
             }
@@ -603,6 +655,7 @@ struct Form {
     controls: Vec<Control>,
     fonts: [HFONT; 3],
     initial_resident: bool,
+    setup: Option<Setup>,
     slide: Option<(Instant, i32)>,
 }
 
@@ -708,7 +761,7 @@ impl Form {
             WS_TABSTOP
                 | WS_VSCROLL
                 | (CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED) as u32,
-            [x, y, 210, 270],
+            [x, y, if id == UPDATES { 470 } else { 210 }, 270],
         )?;
         // SAFETY: string combo copies each NUL-terminated item synchronously.
         unsafe {
@@ -753,6 +806,239 @@ impl Form {
         Ok(())
     }
 
+    fn language(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
+        self.text(page, 0, tr(key::LANGUAGE), 87, 23)?;
+        self.combo(
+            page,
+            LANGUAGE,
+            &[tr(key::SYSTEM), "English", "Русский"],
+            LANGUAGES
+                .iter()
+                .position(|v| *v == cfg.language)
+                .ok_or(())?,
+            236,
+            114,
+        )?;
+        Ok(())
+    }
+
+    fn modes(
+        &mut self,
+        page: i32,
+        running: bool,
+        tray: bool,
+        startup: Option<bool>,
+    ) -> Result<(), ()> {
+        self.check(
+            page,
+            RESIDENT,
+            tr(key::KEEP_THE_HOTKEY_LISTENER_RUNNING),
+            164,
+            running,
+        )?;
+        self.check(page, TRAY, tr(key::SHOW_A_TRAY_ICON_WHILE), 205, tray)?;
+        self.check(
+            page,
+            STARTUP,
+            tr(key::START_THE_LISTENER_WHEN_I),
+            246,
+            startup.unwrap_or(false),
+        )?;
+        if startup.is_none() {
+            // SAFETY: this live child is owned by our GUI thread.
+            unsafe {
+                EnableWindow(GetDlgItem(self.hwnd, STARTUP), 0);
+            }
+        }
+        Ok(())
+    }
+
+    fn action(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
+        self.child(
+            page,
+            0,
+            w!("STATIC"),
+            tr(key::ENTER_AFTER_SELECTION),
+            0,
+            [236, 87, 220, 23],
+        )?;
+        self.combo(
+            page,
+            ACTION,
+            &action_labels(),
+            ACTIONS.iter().position(|v| *v == cfg.action).ok_or(())?,
+            236,
+            114,
+        )?;
+        Ok(())
+    }
+
+    fn bindings(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
+        self.text(page, 0, tr(key::CAPTURE_SHORTCUT), 87, 24)?;
+        let labels = MODIFIERS.map(|(_, v)| v);
+        self.combo(
+            page,
+            MODIFIER,
+            &labels,
+            MODIFIERS
+                .iter()
+                .position(|(m, _)| *m == cfg.hotkey.modifiers)
+                .ok_or(())?,
+            236,
+            119,
+        )?;
+        let labels: Vec<_> = keys()
+            .map(|k| {
+                if k >= 0x70 {
+                    format!("F{}", k - 0x6f)
+                } else {
+                    (k as u8 as char).to_string()
+                }
+            })
+            .collect();
+        self.combo(
+            page,
+            KEY,
+            &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+            keys().position(|k| k == cfg.hotkey.key).ok_or(())?,
+            464,
+            119,
+        )?;
+        self.text(
+            page,
+            HELP,
+            tr((
+                "Enable background mode for this shortcut. Ctrl+Alt+F9 stops it. If the shortcut is taken, choose a different combination.",
+                "Сочетание работает в фоновом режиме. Ctrl+Alt+F9 выключает его. Если сочетание занято, выберите другое.",
+            )),
+            168,
+            54,
+        )?;
+        self.check(
+            page,
+            PRINT,
+            tr((
+                "Also try Print Screen · experimental",
+                "Также пробовать Print Screen · эксперимент",
+            )),
+            231,
+            cfg.print_screen,
+        )?;
+        self.text(page, HELP, tr((
+            "Win+Shift+S stays with Windows. Turn off Windows snipping for Print Screen first. Reset stops the listener and restores Ctrl+Alt+F8. Sign-in is separate.",
+            "Win+Shift+S остаётся в Windows. Сначала отключите вызов «Ножниц» по Print Screen. Сброс выключит фоновый режим и вернёт Ctrl+Alt+F8. Автозапуск настраивается отдельно."
+        )),268,85)?;
+        self.child(
+            page,
+            OPTIONS,
+            w!("BUTTON"),
+            tr(("Windows integration…", "Интеграция с Windows…")),
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+            [236, 354, 246, 36],
+        )?;
+        self.child(
+            page,
+            RESTORE,
+            w!("BUTTON"),
+            tr(("Restore Windows shortcuts", "Вернуть сочетания Windows")),
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+            [236, 396, 275, 36],
+        )?;
+        if page == BINDINGS {
+            self.child(
+                page,
+                SELECTION_HELP,
+                w!("BUTTON"),
+                tr(key::DURING_SELECTION),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+                [523, 396, 187, 36],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn clipboard(&mut self, page: i32, cfg: &Settings, top: i32) -> Result<(), ()> {
+        self.text(page, 0, tr(key::CLIPBOARD_ACCESS), top, 24)?;
+        self.check(
+            page,
+            CLIP_HISTORY,
+            tr((
+                "Allow image copies in Windows clipboard history",
+                "Разрешить снимки в журнале буфера обмена Windows",
+            )),
+            top + 28,
+            cfg.clipboard_history,
+        )?;
+        self.check(
+            page,
+            CLIP_CLOUD,
+            tr((
+                "Allow Windows to sync images across devices",
+                "Разрешить Windows синхронизацию снимков",
+            )),
+            top + 65,
+            cfg.clipboard_cloud,
+        )?;
+        self.text(page, HELP, tr((
+            "Off requests exclusion. Windows controls retention and cloud sync. Other apps can read the clipboard. Text is excluded.",
+            "При отключении запрашиваем исключение. Хранением и облачной синхронизацией управляет Windows. Буфер доступен другим приложениям. Текст исключён.",
+        )), top+103, 80)
+    }
+
+    fn updates(&mut self, page: i32, cfg: &Settings, top: i32) -> Result<(), ()> {
+        self.text(page, 0, tr(("Updates", "Обновления")), top, 24)?;
+        self.combo(
+            page,
+            UPDATES,
+            &update_labels(),
+            cfg.updates.into(),
+            236,
+            top + 28,
+        )?;
+        self.text(page, HELP, tr((
+            "Both automatic modes check GitHub Releases when Settings opens. Your preference is saved. Automatic installation is unavailable until the publisher can be verified.",
+            "Оба авторежима проверяют GitHub Releases при открытии настроек. Выбор сохраняется. Автоустановка недоступна до проверки издателя.",
+        )), top+72, 81)
+    }
+
+    fn appearance(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
+        let system = tr(key::SYSTEM_LABEL);
+        self.text(page, 0, tr(key::THEME), 87, 23)?;
+        self.combo(
+            page,
+            THEME,
+            &[system, tr(key::LIGHT), tr(key::DARK)],
+            THEMES.iter().position(|v| *v == cfg.theme).ok_or(())?,
+            236,
+            114,
+        )?;
+        self.text(page, 0, tr(key::ACCENT_COLOR_RRGGBB), 165, 23)?;
+        self.edit(page, ACCENT, &format!("#{:06X}", cfg.accent), 236, 194, 210)?;
+        self.check(
+            page,
+            ANIMATIONS,
+            tr(key::ANIMATE_SETTINGS_NAVIGATION),
+            248,
+            cfg.animations,
+        )?;
+        self.check(
+            page,
+            SOUND,
+            tr(key::PLAY_A_SYSTEM_SOUND_AFTER),
+            290,
+            cfg.sound,
+        )?;
+        self.text(
+            page,
+            HELP,
+            tr(key::ANIMATIONS_RESPECT_REDUCED_MOTION_IN),
+            342,
+            68,
+        )?;
+
+        Ok(())
+    }
+
     fn populate(&mut self) -> Result<(), ()> {
         let cfg = self.current.clone();
         let running = integration::running();
@@ -788,81 +1074,31 @@ impl Form {
             button,
             [20, 439, 164, 40],
         )?;
-        self.text(GENERAL, 0, tr(key::LANGUAGE), 87, 23)?;
-        self.combo(
-            GENERAL,
-            LANGUAGE,
-            &[tr(key::SYSTEM), "English", "Русский"],
-            LANGUAGES
-                .iter()
-                .position(|v| *v == cfg.language)
-                .ok_or(())?,
-            236,
-            114,
-        )?;
-        self.check(
-            GENERAL,
-            RESIDENT,
-            tr(key::KEEP_THE_HOTKEY_LISTENER_RUNNING),
-            164,
-            running,
-        )?;
-        self.check(
-            GENERAL,
-            TRAY,
-            tr(key::SHOW_A_TRAY_ICON_WHILE),
-            205,
-            cfg.tray,
-        )?;
-        self.check(
-            GENERAL,
-            STARTUP,
-            tr(key::START_THE_LISTENER_WHEN_I),
-            246,
-            self.startup.unwrap_or(false),
-        )?;
-        if self.startup.is_none() {
-            // SAFETY: this live child is owned by our GUI thread.
-            unsafe {
-                EnableWindow(GetDlgItem(self.hwnd, STARTUP), 0);
-            }
-        }
+        self.language(GENERAL, &cfg)?;
+        self.modes(GENERAL, running, cfg.tray, self.startup)?;
         self.text(GENERAL, HELP, tr(key::APPLY_STARTS_OR_STOPS_THE), 292, 89)?;
-        self.text(
+        self.child(
             GENERAL,
             0,
+            w!("STATIC"),
             if running {
                 tr(key::LISTENER_ACTIVE)
             } else {
                 tr(key::LISTENER_STOPPED)
             },
-            388,
-            26,
+            0,
+            [236, 388, 232, 42],
+        )?;
+        self.child(
+            GENERAL,
+            SETUP,
+            w!("BUTTON"),
+            tr(("Run setup again", "Пройти настройку")),
+            button,
+            [478, 379, 232, 38],
         )?;
 
-        self.child(
-            CAPTURE,
-            0,
-            w!("STATIC"),
-            tr(key::ENTER_AFTER_SELECTION),
-            0,
-            [236, 87, 220, 23],
-        )?;
-        self.combo(
-            CAPTURE,
-            ACTION,
-            &[
-                tr(key::COPY_LABEL),
-                tr(key::SAVE_PNG_LABEL),
-                tr(key::COPY_AND_SAVE),
-                tr(key::ASK_EVERY_TIME),
-                tr(key::EDIT_LABEL),
-                tr(("Recognize text", "Распознать текст")),
-            ],
-            ACTIONS.iter().position(|v| *v == cfg.action).ok_or(())?,
-            236,
-            114,
-        )?;
+        self.action(CAPTURE, &cfg)?;
         self.child(
             CAPTURE,
             0,
@@ -915,87 +1151,8 @@ impl Form {
             button,
             [236, 378, 210, 32],
         )?;
-        self.text(BINDINGS, 0, tr(key::CAPTURE_SHORTCUT), 87, 24)?;
-        let labels = MODIFIERS.map(|(_, v)| v);
-        self.combo(
-            BINDINGS,
-            MODIFIER,
-            &labels,
-            MODIFIERS
-                .iter()
-                .position(|(m, _)| *m == cfg.hotkey.modifiers)
-                .ok_or(())?,
-            236,
-            119,
-        )?;
-        let labels: Vec<_> = keys()
-            .map(|k| {
-                if k >= 0x70 {
-                    format!("F{}", k - 0x6f)
-                } else {
-                    (k as u8 as char).to_string()
-                }
-            })
-            .collect();
-        self.combo(
-            BINDINGS,
-            KEY,
-            &labels.iter().map(String::as_str).collect::<Vec<_>>(),
-            keys().position(|k| k == cfg.hotkey.key).ok_or(())?,
-            464,
-            119,
-        )?;
-        self.text(
-            BINDINGS,
-            HELP,
-            tr(key::THE_LISTENER_MUST_BE_RUNNING),
-            174,
-            90,
-        )?;
-        self.text(BINDINGS, 0, tr(key::DURING_SELECTION), 282, 26)?;
-        self.text(BINDINGS, HELP, tr(key::CTRL_C_COPIES_CTRL_S), 314, 88)?;
-
-        let system = tr(key::SYSTEM_LABEL);
-        self.text(APPEARANCE, 0, tr(key::THEME), 87, 23)?;
-        self.combo(
-            APPEARANCE,
-            THEME,
-            &[system, tr(key::LIGHT), tr(key::DARK)],
-            THEMES.iter().position(|v| *v == cfg.theme).ok_or(())?,
-            236,
-            114,
-        )?;
-        self.text(APPEARANCE, 0, tr(key::ACCENT_COLOR_RRGGBB), 165, 23)?;
-        self.edit(
-            APPEARANCE,
-            ACCENT,
-            &format!("#{:06X}", cfg.accent),
-            236,
-            194,
-            210,
-        )?;
-        self.check(
-            APPEARANCE,
-            ANIMATIONS,
-            tr(key::ANIMATE_SETTINGS_NAVIGATION),
-            248,
-            cfg.animations,
-        )?;
-        self.check(
-            APPEARANCE,
-            SOUND,
-            tr(key::PLAY_A_SYSTEM_SOUND_AFTER),
-            290,
-            cfg.sound,
-        )?;
-        self.text(
-            APPEARANCE,
-            HELP,
-            tr(key::ANIMATIONS_RESPECT_REDUCED_MOTION_IN),
-            342,
-            68,
-        )?;
-
+        self.bindings(BINDINGS, &cfg)?;
+        self.appearance(APPEARANCE, &cfg)?;
         self.text(PRIVACY, 0, tr(key::YOUR_IMAGES_STAY_LOCAL), 89, 25)?;
         self.text(
             PRIVACY,
@@ -1004,29 +1161,33 @@ impl Form {
             126,
             112,
         )?;
-        self.text(PRIVACY, 0, tr(key::CLIPBOARD_ACCESS), 249, 26)?;
-        self.text(
-            PRIVACY,
-            HELP,
-            tr(key::KIRIZEN_ASKS_WINDOWS_TO_EXCLUDE),
-            286,
-            128,
-        )?;
+        self.clipboard(PRIVACY, &cfg, 229)?;
         self.text(
             ABOUT,
             0,
-            &format!("Kirizen  {}", env!("CARGO_PKG_VERSION")),
-            90,
+            &format!(
+                "Kirizen  {}    ·    MIT  ·  © 2026 Mai-kun",
+                env!("CARGO_PKG_VERSION")
+            ),
+            81,
             28,
         )?;
         self.text(
             ABOUT,
             HELP,
             tr(key::A_LOCAL_SCREENSHOT_UTILITY_FOR),
-            130,
-            115,
+            118,
+            75,
         )?;
-        self.text(ABOUT, 0, "MIT  ·  © 2026 Mai-kun", 265, 28)?;
+        self.updates(ABOUT, &cfg, 203)?;
+        self.child(
+            ABOUT,
+            CHECK_UPDATES,
+            w!("BUTTON"),
+            tr(("Check for updates", "Проверить обновления")),
+            button,
+            [236, 368, 236, 38],
+        )?;
 
         self.check(
             FILES,
@@ -1221,7 +1382,12 @@ impl Form {
 
     fn navigate(&mut self, section: i32, animate: bool) {
         let before = PAINT.get();
-        let target = 93 + 48 * (section - GENERAL);
+        let first = if self.setup.is_some() {
+            WELCOME
+        } else {
+            GENERAL
+        };
+        let target = 93 + 48 * (section - first);
         // SAFETY: timer belongs to this window and posts WM_TIMER only.
         // No callback borrows the form. Hidden controls are skipped by the
         // dialog manager and cannot retain focus after page changes.
@@ -1248,7 +1414,12 @@ impl Form {
                     },
                 );
             }
-            SetFocus(GetDlgItem(self.hwnd, section));
+            let focus = if self.setup.is_some() {
+                wizard::focus(section)
+            } else {
+                section
+            };
+            SetFocus(GetDlgItem(self.hwnd, focus));
             RedrawWindow(
                 self.hwnd,
                 null(),
@@ -1321,12 +1492,18 @@ impl Form {
     }
 
     fn preview(&self) {
+        if let Some(setup) = &self.setup
+            && PAINT.get().section != wizard::STYLE_STEP
+        {
+            self.colors(setup.draft.theme, setup.draft.accent);
+            return;
+        }
         if let Some(theme) = THEMES.get(self.selected(THEME)) {
             self.colors(*theme, self.accent().unwrap_or(self.current.accent));
         }
     }
 
-    fn read(&self) -> Result<Settings, &'static str> {
+    fn hotkey(&self) -> Result<Hotkey, &'static str> {
         let invalid = tr(key::CHOOSE_A_VALUE_FOR_EACH);
         let hotkey = Hotkey {
             modifiers: MODIFIERS.get(self.selected(MODIFIER)).ok_or(invalid)?.0,
@@ -1335,6 +1512,19 @@ impl Form {
         if !hotkey.valid() {
             return Err(tr(key::USE_TWO_MODIFIERS_WITH_LETTERS));
         }
+        Ok(hotkey)
+    }
+
+    fn policy(&self) -> Result<u8, &'static str> {
+        match self.selected(UPDATES) {
+            v @ 0..=2 => Ok(v as u8),
+            _ => Err(tr(key::CHOOSE_A_VALUE_FOR_EACH)),
+        }
+    }
+
+    fn read(&self) -> Result<Settings, &'static str> {
+        let invalid = tr(key::CHOOSE_A_VALUE_FOR_EACH);
+        let hotkey = self.hotkey()?;
         let folder = self.value(FOLDER).ok_or(invalid)?;
         let directory = (!folder.is_empty()).then(|| PathBuf::from(&folder));
         if directory
@@ -1367,6 +1557,11 @@ impl Form {
                 "Число снимков должно быть от 1 до 200.",
             )))?;
         Ok(Settings {
+            onboarded: true,
+            print_screen: self.checked(PRINT),
+            clipboard_history: self.checked(CLIP_HISTORY),
+            clipboard_cloud: self.checked(CLIP_CLOUD),
+            updates: self.policy()?,
             history: self.checked(HISTORY),
             history_limit,
             quality,
@@ -1401,10 +1596,35 @@ impl Form {
                 return Ok(());
             }
         };
-        let startup = self.startup.and_then(|before| {
-            let requested = self.checked(STARTUP);
-            (requested != before).then_some(requested)
-        });
+        self.commit(next, self.startup.map(|_| self.checked(STARTUP)))
+    }
+
+    fn commit(&mut self, next: Settings, requested: Option<bool>) -> Result<(), ()> {
+        if next.print_screen
+            && !self.current.print_screen
+            && !ask(
+                self.hwnd,
+                tr((
+                    "Try Print Screen when the listener runs? First turn off its screen snipping option in Windows Accessibility → Keyboard. Windows may still intercept this key. Kirizen will not change Windows settings.",
+                    "Пробовать Print Screen в фоновом режиме? Сначала отключите запуск «Ножниц» в параметрах Windows → Специальные возможности → Клавиатура. Windows может перехватить клавишу. Kirizen не меняет параметры Windows.",
+                )),
+            )
+        {
+            return Ok(());
+        }
+        if next.updates == 2
+            && self.current.updates != 2
+            && !ask(
+                self.hwnd,
+                tr((
+                    "Allow future verified downloads and installation when Kirizen is idle without asking again? Only checks are available in this build. You can change this in About.",
+                    "Разрешить в будущем загружать и устанавливать проверенные обновления во время простоя без новых запросов? Сейчас доступна только проверка. Выбор можно изменить в разделе «О программе».",
+                )),
+            )
+        {
+            return Ok(());
+        }
+        let startup = requested.filter(|v| self.startup.is_some_and(|before| *v != before));
         if let Some(enable) = startup {
             let prompt = if enable {
                 tr(key::ALLOW_WINDOWS_TO_START_THE)
@@ -1421,7 +1641,12 @@ impl Form {
         }
         self.startup = startup.or(self.startup);
         self.current = next;
-        self.rebuild(PAINT.get().section)?;
+        let section = if self.setup.take().is_some() {
+            GENERAL
+        } else {
+            PAINT.get().section
+        };
+        self.rebuild(section)?;
         // SAFETY: both messages affect live controls on the owning thread.
         unsafe {
             SetDlgItemTextW(self.hwnd, STATUS, wide(tr(key::SAVED)).as_ptr());
@@ -1430,9 +1655,7 @@ impl Form {
         Ok(())
     }
 
-    fn rebuild(&mut self, section: i32) -> Result<(), ()> {
-        set_language(self.current.language);
-        let title = tr(key::KIRIZEN_SETTINGS);
+    fn clear_controls(&mut self, title: &str) {
         // SAFETY: destruction occurs outside all child callbacks. The parent
         // window and its fonts remain live throughout the rebuild.
         unsafe {
@@ -1441,6 +1664,15 @@ impl Form {
             }
             SetWindowTextW(self.hwnd, wide(title).as_ptr());
         }
+        PAINT.set(Paint {
+            hover: 0,
+            ..PAINT.get()
+        });
+    }
+
+    fn rebuild(&mut self, section: i32) -> Result<(), ()> {
+        set_language(self.current.language);
+        self.clear_controls(tr(key::KIRIZEN_SETTINGS));
         self.populate()?;
         self.layout()?;
         self.colors(self.current.theme, self.current.accent);
@@ -1451,6 +1683,19 @@ impl Form {
     fn command(&mut self, wp: usize) -> Result<bool, ()> {
         let id = (wp & 0xffff) as i32;
         let event = (wp >> 16) as u32;
+        if id == OPTIONS && event == 0 {
+            kirizen::notice::show(
+                tr((
+                    "Print Screen requires the listener. First turn off screen snipping for Print Screen in Windows Settings → Accessibility → Keyboard. Registering can fail or Windows may still take precedence. Win+Shift+S remains reserved. Restore resets Kirizen and stops the listener. Restore your Windows preference separately.",
+                    "Для Print Screen нужен фоновый режим. Сначала выключите вызов «Ножниц» в параметрах Windows → Специальные возможности → Клавиатура. Windows может не отдать клавишу. Win+Shift+S недоступно. Сброс отключит фоновый режим. Верните параметр Windows отдельно.",
+                )),
+                MB_ICONINFORMATION,
+            );
+            return Ok(true);
+        }
+        if self.setup.is_some() {
+            return self.setup_command(id, event);
+        }
         if toggle(id) && event == 0
             || combo(id) && event == CBN_SELCHANGE
             || field(id) && event == EN_CHANGE
@@ -1461,6 +1706,12 @@ impl Form {
             }
         }
         match id {
+            SETUP if event == 0 => self.open_setup()?,
+            RESTORE if event == 0 => self.restore_shortcuts(),
+            SELECTION_HELP if event == 0 => {
+                kirizen::notice::show(tr(key::CTRL_C_COPIES_CTRL_S), MB_ICONINFORMATION);
+            }
+            CHECK_UPDATES if event == 0 => kirizen::updates::show(self.hwnd, russian()),
             RECORDER if event == 0 => {
                 if integration::open_recorder().is_err() {
                     error(tr((
@@ -1493,13 +1744,22 @@ impl Form {
     }
 
     fn run(&mut self) -> Result<(), ()> {
-        self.rebuild(GENERAL)?;
+        if self.current.onboarded {
+            self.rebuild(GENERAL)?;
+        } else {
+            self.open_setup()?;
+        }
         // SAFETY: window created on this UI thread. MSG is initialized by
         // GetMessageW before dispatch. IsDialogMessageW supplies native tab,
         // button and Escape handling. No Rust pointers are held by Windows.
         unsafe {
             ShowWindow(self.hwnd, SW_NORMAL);
-            SetFocus(GetDlgItem(self.hwnd, GENERAL));
+            if self.setup.is_some() {
+                SetFocus(GetDlgItem(self.hwnd, LANGUAGE));
+            } else {
+                SetFocus(GetDlgItem(self.hwnd, GENERAL));
+                kirizen::updates::opportunistic(self.hwnd, russian(), self.current.updates);
+            }
             let mut msg = MSG::default();
             loop {
                 match GetMessageW(&mut msg, null_mut(), 0, 0) {
@@ -1534,11 +1794,16 @@ impl Form {
                     && msg.wParam == VK_TAB as usize
                     && GetKeyState(VK_CONTROL as i32) < 0
                 {
-                    let delta = if GetKeyState(VK_SHIFT as i32) < 0 {
-                        6
-                    } else {
-                        1
-                    };
+                    let back = GetKeyState(VK_SHIFT as i32) < 0;
+                    if self.setup.is_some() {
+                        let page = PAINT.get().section;
+                        let target = if back { page - 1 } else { page + 1 };
+                        if (WELCOME..=REVIEW).contains(&target) {
+                            self.setup_command(target, 0)?;
+                        }
+                        continue;
+                    }
+                    let delta = if back { 6 } else { 1 };
                     self.navigate(GENERAL + (PAINT.get().section - GENERAL + delta) % 7, true);
                     continue;
                 }
@@ -1648,13 +1913,16 @@ fn settings() -> Result<(), ()> {
         controls: Vec::new(),
         fonts: [null_mut(); 3],
         initial_resident: false,
+        setup: None,
         slide: None,
     }
     .run()
 }
 
 fn main() {
-    if settings().is_err() {
+    let result = settings();
+    kirizen::updates::finish(false);
+    if result.is_err() {
         error(tr(key::CANNOT_OPEN_SETTINGS_CHECK_THE));
     }
 }

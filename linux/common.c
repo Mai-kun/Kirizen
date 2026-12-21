@@ -106,3 +106,43 @@ void style_init(void) {
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(provider);
 }
+
+#ifdef KZ_LISTENER
+// Rust writes at most 2048 bytes including NUL and holds no GTK pointers.
+extern void kz_update_check(int ru,int automatic,char *out);
+static void check_worker(GTask *task,gpointer object,gpointer data,GCancellable *cancel) {
+    (void)object; (void)cancel;
+    char *result=g_malloc0(2048);
+    int flags=GPOINTER_TO_INT(data);
+    kz_update_check(flags&1,flags&2,result);
+    g_task_return_pointer(task,result,g_free);
+}
+static gboolean checking;
+void updates_drain(void) {
+    // Let the bounded check reap its curl process before Settings exits.
+    while(checking) g_main_context_iteration(NULL,TRUE);
+}
+static void check_done(GObject *owner,GAsyncResult *res,gpointer data) {
+    (void)data;
+    checking=FALSE;
+    char *text=g_task_propagate_pointer(G_TASK(res),NULL);
+    if(text && *text && gtk_widget_get_visible(GTK_WIDGET(owner))) {
+        GtkWidget *dialog=gtk_message_dialog_new(GTK_WINDOW(owner),GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,
+            GTK_MESSAGE_INFO,GTK_BUTTONS_CLOSE,"%s",text);
+        gtk_dialog_run(GTK_DIALOG(dialog));
+        gtk_widget_destroy(dialog);
+    }
+    g_free(text);
+}
+void updates_show(GtkWindow *owner,int automatic) {
+    if(checking) {
+        if(!automatic) prompt(T("Already checking GitHub.","Проверка уже выполняется."),0);
+        return;
+    }
+    checking=TRUE;
+    GTask *task=g_task_new(owner,NULL,check_done,NULL);
+    g_task_set_task_data(task,GINT_TO_POINTER((!!russian)|(automatic?2:0)),NULL);
+    g_task_run_in_thread(task,check_worker);
+    g_object_unref(task);
+}
+#endif

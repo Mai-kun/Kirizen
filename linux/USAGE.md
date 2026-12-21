@@ -1,4 +1,4 @@
-# Kirizen 0.1.2 for Linux x86-64
+# Kirizen 0.1.0 for Linux x86-64
 
 **Private, unsigned experimental build.** Native desktop qualification is pending. Use a trusted local folder and an ordinary desktop account. Both formats use host libraries and services. See [dependencies](DEPENDENCIES.md). Keep sensitive content out of view during capture.
 
@@ -27,3 +27,7 @@ The default pause/resume and stop bindings are Ctrl+Shift+F10 and Ctrl+Shift+F11
 History can retain originals before edits or redaction. Turning history off leaves past entries in place. Delete them separately. Preferences and enabled history use the account's XDG directories. Moving or removing the package leaves this data intact. Disable optional login integration from the native package before moving it. Close other windows and finish active recordings separately.
 
 The archive's SHA-256 list checks integrity when obtained from a trusted source. It provides no publisher authentication. No public redistribution is authorized.
+
+## First setup
+
+Open Settings to review preferences, skip or revisit setup. Update checks use /usr/bin/curl and contact GitHub only manually or when opening Settings with either automatic policy saved. Installation remains disabled pending trusted publisher verification. There is no update daemon. Clipboard persistence and privacy depend on the session and manager. Kirizen history is independent and off by default.

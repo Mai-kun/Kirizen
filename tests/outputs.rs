@@ -199,6 +199,95 @@ fn clipboard_once() {
 }
 
 #[test]
+#[ignore = "requires an isolated clipboard station"]
+fn clipboard_policy_readback() {
+    use windows_sys::Win32::System::{
+        DataExchange::{
+            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+            RegisterClipboardFormatW,
+        },
+        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+    };
+    use windows_sys::w;
+
+    struct Reader;
+    impl Reader {
+        fn open() -> Self {
+            assert_eq!(env::var("KIRIZEN_OUTPUT_FIXTURE").as_deref(), Ok("1"));
+            assert!(clipboard::isolated_test_station());
+            // SAFETY: Read only on the private station. No owner window is needed.
+            assert_ne!(unsafe { OpenClipboard(std::ptr::null_mut()) }, 0);
+            Self
+        }
+
+        fn bytes<const N: usize>(&self, id: u32) -> [u8; N] {
+            let mut raw = [0; N];
+            // SAFETY: The same thread keeps the fixture clipboard open. These
+            // immediate formats use system-owned global blocks. Check capacity,
+            // copy without modifying them and release only the temporary lock.
+            unsafe {
+                let block = GetClipboardData(id);
+                assert!(!block.is_null() && GlobalSize(block) >= N);
+                let ptr = GlobalLock(block);
+                assert!(!ptr.is_null());
+                std::ptr::copy_nonoverlapping(ptr.cast(), raw.as_mut_ptr(), N);
+                SetLastError(0);
+                assert!(GlobalUnlock(block) != 0 || GetLastError() == 0);
+            }
+            raw
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            // SAFETY: One close for each successful open, on the fixture thread.
+            let closed = unsafe { CloseClipboard() };
+            if !std::thread::panicking() {
+                assert_ne!(closed, 0);
+            }
+        }
+    }
+
+    assert_eq!(env::var("KIRIZEN_OUTPUT_FIXTURE").as_deref(), Ok("1"));
+    assert!(clipboard::isolated_test_station());
+    // SAFETY: Only constant, nul-terminated UTF-16 names are registered.
+    let ids = [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+    ]
+    .map(|name| unsafe { RegisterClipboardFormatW(name) });
+    assert!(!ids.contains(&0));
+    let available = || {
+        // SAFETY: Registration succeeded. Inspect only the isolated fixture.
+        ids.map(|id| unsafe { IsClipboardFormatAvailable(id) != 0 })
+    };
+    let pixels = [12, 34, 56, 0, 1, 2, 3, 255];
+    let view = ImageView::bgra(Layout::packed(2, 1).unwrap(), &pixels).unwrap();
+    for (history, cloud) in [(true, false), (false, true), (true, true), (false, false)] {
+        clipboard::publish_with_policy(view, history, cloud).unwrap();
+        let reader = Reader::open();
+        if history || cloud {
+            assert_eq!(available(), [false, true, true]);
+            assert_eq!(reader.bytes::<4>(ids[1]), u32::from(history).to_le_bytes());
+            assert_eq!(reader.bytes::<4>(ids[2]), u32::from(cloud).to_le_bytes());
+        } else {
+            assert_eq!(available(), [true, false, false]);
+        }
+        let dib = reader.bytes::<48>(8);
+        assert_eq!(
+            &dib[..16],
+            &[40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0]
+        );
+        assert_eq!(&dib[40..], &[255, 255, 255, 1, 2, 3, 0, 0]);
+    }
+    clipboard::publish_text("K").unwrap();
+    let reader = Reader::open();
+    assert_eq!(available(), [true, false, false]);
+    assert_eq!(reader.bytes::<4>(13), [b'K', 0, 0, 0]);
+}
+
+#[test]
 #[ignore = "preparation only, no clipboard access"]
 fn clipboard_prepare() {
     run(Output::Prepare, false);
