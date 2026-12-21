@@ -64,6 +64,14 @@ fn changed() -> String {
     ))
     .into()
 }
+const START_TIMEOUT: (&str, &str) = (
+    "Encoder startup timed out.",
+    "Истекло время запуска кодировщика.",
+);
+const WRITE_TIMEOUT: (&str, &str) = (
+    "Writer timed out. Check the incomplete recording.",
+    "Запись не завершена вовремя. Проверьте незавершённый файл.",
+);
 fn slow() -> String {
     tr((
         "Encoder or storage stalled. Check the incomplete recording.",
@@ -651,16 +659,26 @@ pub fn run(p: Plan, c: Arc<Control>) -> Result<Stats, String> {
     thread::spawn(move || {
         let _ = done.send(encode(&shared, rx, &counter, ready));
     });
-    let stats = if go.recv_timeout(Duration::from_secs(10)).is_ok() {
-        acquire(&p, &c, tx)
-    } else {
-        drop(tx);
-        Err(slow())
+    // A timed-out startup is different from a missed frame or a writer
+    // blocked in Finalize. Dropping tx prevents the writer seeing End.
+    let stats = match go.recv_timeout(Duration::from_secs(10)) {
+        Ok(()) => acquire(&p, &c, tx),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            drop(tx);
+            Err(slow())
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            drop(tx);
+            Err(tr(START_TIMEOUT).into())
+        }
     };
     let elapsed = match result.recv_timeout(Duration::from_secs(20)) {
         Ok(value) => value,
         Err(_) if c.publish.compare_exchange(0, 2, Relaxed, Relaxed) != Err(1) => {
-            return Err(slow());
+            return Err(stall_advice(
+                stats.err().unwrap_or_else(|| tr(WRITE_TIMEOUT).into()),
+                p.hardware && !p.gif,
+            ));
         }
         Err(_) => result.recv().map_err(|_| slow())?,
     };
@@ -669,10 +687,26 @@ pub fn run(p: Plan, c: Arc<Control>) -> Result<Stats, String> {
         (Err(e), _) if e != slow() => Err(e),
         (_, Err(e)) | (Err(e), _) => Err(e),
     }
+    .map_err(|e| stall_advice(e, p.hardware && !p.gif))
+}
+fn stall_advice(mut reason: String, auto: bool) -> String {
+    if auto && (reason == slow() || reason == tr(START_TIMEOUT) || reason == tr(WRITE_TIMEOUT)) {
+        reason.push_str(tr((
+            " Try a new recording with Software · H.264.",
+            " Попробуйте новую запись с программным H.264.",
+        )));
+    }
+    reason
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stall_fallback_is_advice_only_for_auto() {
+        assert_ne!(stall_advice(slow(), true), slow());
+        assert_eq!(stall_advice(slow(), false), slow());
+        assert_eq!(stall_advice("audio".into(), true), "audio");
+    }
     #[test]
     fn drain_after_full_queue() {
         let (tx, rx) = mpsc::sync_channel(1);
