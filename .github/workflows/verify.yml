@@ -1,0 +1,81 @@
+name: Verify Kirizen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Hosted checks only. ZIP and Inno Setup 7 preparation stay together on the
+# reviewed Windows build host. AppImage tooling also requires local review.
+# No publishing, signing credentials, artifact uploads or desktop qualification.
+jobs:
+  windows:
+    name: Windows x64 release builds and tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustc --version --verbose
+      - name: Fetch locked dependencies for the frozen gate
+        run: cargo fetch --locked
+      - name: Check notices, formatting, Clippy, tests and release binaries
+        run: python -B packaging/candidate.py gate target/ci
+
+  linux:
+    name: Experimental Linux x86-64 build and fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustc --version --verbose
+      - name: Install distribution build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-3-dev libxcb1-dev x11proto-dev \
+            libpipewire-0.3-dev libpulse-dev libavcodec-dev libavformat-dev \
+            libavutil-dev libswscale-dev openssl xz-utils \
+            dbus-daemon xvfb xauth xdotool fonts-dejavu-core
+      - name: Rehearse offline updates with synthetic packages and disposable keys
+        run: python3 -B packaging/test_update.py
+      - name: Check Rust and native builds, unit tests and media fixtures
+        run: bash linux/build.sh gate
+      - name: Run isolated Xvfb desktop and recorder fixtures
+        run: bash linux/smoke.sh "$PWD/target/release"
+      - name: Rehearse native archive preparation and compare every payload file
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/native"
+          # The packager returns 3 after creating only the native archive.
+          status=0
+          env -u APPIMAGETOOL -u APPIMAGE_RUNTIME \
+            bash linux/package.sh "$PWD/target/release" "$out" || status=$?
+          [[ $status == 3 ]]
+          (cd "$out" && sha256sum --strict -c SHA256SUMS)
+          PYTHONPATH=packaging python3 -B - "$out" <<'PY'
+          from pathlib import Path
+          import sys
+          import candidate
+          import rehearse_update as update
+
+          name = update.targets(candidate.VERSION)['native'][2]
+          path = Path(sys.argv[1]) / name
+          files = update.native_files(update.read_file(path), name.removesuffix('.tar.xz'))
+          for member, data in files.items():
+              if member in ('kirizen', 'kirizen-recorder'):
+                  source = candidate.BIN / member
+              elif member in ('LICENSE', 'THIRD_PARTY_NOTICES.txt'):
+                  source = candidate.ROOT / member
+              else:
+                  source = candidate.ROOT / 'linux' / member
+              if data != source.read_bytes():
+                  raise SystemExit(f'Archive mismatch for {member}')
+          PY

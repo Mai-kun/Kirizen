@@ -1,5 +1,6 @@
 """Use BuildMgr for creation and builds. Run read-only verification directly."""
 import argparse
+import os
 import hashlib
 import json
 import re
@@ -17,8 +18,8 @@ FILES = [*EXE,'LICENSE','THIRD_PARTY_NOTICES.txt','USAGE.md']
 VERSION = tomllib.loads((ROOT/'Cargo.toml').read_text('utf8'))['package']['version']
 PREFIX = f'kirizen-{VERSION}-windows-x64'
 ZIP = PREFIX + '-portable.zip'
-MSI = PREFIX + '.msi'
-ARTIFACTS = [ZIP, MSI]
+SETUP = PREFIX + '-setup.exe'
+ARTIFACTS = [ZIP, SETUP]
 MANIFEST = 'manifest.json'
 SUMS = 'SHA256SUMS.txt'
 DISTRIBUTION = [*ARTIFACTS, MANIFEST, SUMS]
@@ -92,11 +93,13 @@ def installer(out):
     stage = out/'payload'
     check_directory(out, [ZIP], staged=True)
     check_directory(stage, FILES)
-    msi = out/MSI
-    run('powershell.exe','-NoProfile','-NonInteractive','-File','packaging/installer.ps1',
-        '-Source',stage,'-Output',msi,'-Version',VERSION)
-    run('powershell.exe','-NoProfile','-NonInteractive','-File','packaging/inspect-msi.ps1',
-        '-Path',msi,'-Source',stage,'-Version',VERSION)
+    configured = os.environ.get("KIRIZEN_ISCC")
+    compiler = Path(configured) if configured else ROOT/"target/tools13/inno/ISCC.exe"
+    if not compiler.is_absolute() or not compiler.is_file():
+        raise ValueError("Provide the absolute path to the reviewed Inno Setup 7 compiler in KIRIZEN_ISCC")
+    run(compiler, "/Q", f"/DStage={stage.resolve()}", f"/DReleaseVersion={VERSION}",
+        f"/O{out.resolve()}", f"/F{Path(SETUP).stem}", ROOT/"packaging/kirizen.iss")
+    check_path(out/SETUP)
 
 
 def check_path(path, *, directory=False):

@@ -10,3 +10,6 @@ docs/research/phase_9_11/SHA256SUMS text eol=lf
 docs/research/phase_12/manifest.json text eol=lf
 docs/research/phase_12/SHA256SUMS.txt text eol=lf
 docs/research/phase_12/SHA256SUMS text eol=lf
+docs/research/phase_13/*.json text eol=lf
+docs/research/phase_13/SHA256SUMS* text eol=lf
+packaging/*.iss text eol=lf

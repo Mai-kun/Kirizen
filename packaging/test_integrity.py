@@ -109,12 +109,12 @@ def run(build, reference):
             path.unlink()
             probe('missing ' + name, out, trusted, 'missing', distributed=True)
             shutil.copyfile(build/name, path)
-        with (out/rc.MSI).open('ab') as stream:
+        with (out/rc.SETUP).open('ab') as stream:
             stream.write(b'x')
         replace_metadata(out)
-        probe('MSI with replacement metadata', out, trusted, 'Reference mismatch for manifest.json',
+        probe('SETUP with replacement metadata', out, trusted, 'Reference mismatch for manifest.json',
               distributed=True)
-        shutil.copyfile(build/rc.MSI, out/rc.MSI)
+        shutil.copyfile(build/rc.SETUP, out/rc.SETUP)
         zip_probes(out, root/'synthetic.json')
     print(json.dumps(dict(status='ok', reference_sha256=digest(reference))))
 

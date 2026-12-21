@@ -1,0 +1,400 @@
+﻿; Inno Setup 7.1.1. The packaging driver supplies Stage, ReleaseVersion,
+; output directory and output name. Never include a portable marker here.
+#define Identity "CD913B3C-90FD-410E-B9A0-E2AB6366FC7B"
+#define Menu "{autoprograms}\Kirizen"
+#define Desktop "{autodesktop}\Kirizen Capture"
+#define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
+
+[Setup]
+AppId={{{#Identity}}
+AppName=Kirizen
+AppVersion={#ReleaseVersion}
+AppPublisher=Mai-kun
+VersionInfoVersion={#ReleaseVersion}.0
+VersionInfoDescription=Kirizen Setup
+SetupIconFile=kirizen.ico
+SetupArchitecture=x64
+ArchitecturesAllowed=x64os
+MinVersion=10.0.22000
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
+DefaultDirName={autopf}\Kirizen
+UsePreviousAppDir=yes
+DisableDirPage=auto
+DisableProgramGroupPage=yes
+UsePreviousTasks=yes
+UninstallDisplayIcon={uninstallexe}
+SetupMutex=Global\Kirizen-Setup-{#Identity}
+CloseApplications=no
+RestartApplications=no
+AllowUNCPath=no
+WizardStyle=modern dynamic
+Compression=lzma2
+SolidCompression=yes
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+en.Capture=Freeze all displays and select a region
+ru.Capture=Остановить изображение на всех экранах и выбрать область
+en.Settings=Open Kirizen Settings
+ru.Settings=Открыть настройки Kirizen
+en.Recorder=Open the screen recorder
+ru.Recorder=Открыть окно записи экрана
+en.DesktopLink=Create a Kirizen Capture desktop shortcut
+ru.DesktopLink=Создать на рабочем столе ярлык Kirizen Capture для снимков экрана
+en.StartAtSignIn=Start the Kirizen hotkey listener when I sign in
+ru.StartAtSignIn=Запускать обработчик горячих клавиш Kirizen при входе в систему
+en.WindowsOnly=Kirizen requires Windows 11 x64.
+ru.WindowsOnly=Для работы Kirizen требуется Windows 11 x64.
+en.Busy=Finish recording, save your work and close all copies of Kirizen. Press Ctrl+Alt+F9 to quit the hotkey listener. Then try again.
+ru.Busy=Завершите запись, сохраните работу и закройте все копии Kirizen. Нажмите Ctrl+Alt+F9 для выхода из обработчика горячих клавиш. Затем повторите попытку.
+en.QueryFailed=Cannot check for running copies of Kirizen. Check Windows Management Instrumentation (WMI) and try again.
+ru.QueryFailed=Не удалось проверить, запущена ли программа Kirizen. Проверьте службу инструментария управления Windows (WMI) и повторите попытку.
+en.OtherInstall=An MSI or a copy installed for a different set of users was found. Back up your data and uninstall that copy before switching installers or users.
+ru.OtherInstall=Обнаружена версия MSI или копия с другой областью установки. Перед сменой установщика или области установки создайте резервную копию данных и удалите предыдущую версию.
+en.BadPath=Choose an empty local folder without links. For all users, use the default Program Files folder. Keep portable copies separate.
+ru.BadPath=Выберите пустую локальную папку без ссылок. Для всех пользователей используйте предложенную папку в Program Files. Храните переносные копии отдельно.
+en.BadVersion=Cannot replace a newer or unrecognized installation. Check the installed version and use its original folder.
+ru.BadVersion=Нельзя заменить более новую или неизвестную версию. Проверьте установленную версию и используйте исходную папку.
+en.LinkConflict=Kirizen cannot safely replace an existing shortcut. Move the conflicting shortcut and try again.
+ru.LinkConflict=Невозможно безопасно заменить существующий ярлык. Переместите конфликтующий ярлык и повторите попытку.
+en.StartConflict=The Kirizen startup entry is already in use or the path is too long. Review startup in Settings or choose a shorter path.
+ru.StartConflict=Запись автозапуска Kirizen уже занята или путь слишком длинный. Проверьте автозапуск в настройках или выберите более короткий путь.
+en.RemovePreferences=Also delete this user's settings.ini and recorder.ini from %1? Other Kirizen installations may use these preferences. History, screenshots and recordings will be kept.
+ru.RemovePreferences=Удалить также файлы settings.ini и recorder.ini текущего пользователя из папки %1? Другие копии Kirizen могут использовать эти настройки. История, снимки и записи экрана сохранятся.
+en.Kept=Some items could not be safely removed. Check your shortcuts, sign-in settings and preferences.
+ru.Kept=Некоторые элементы нельзя безопасно удалить. Проверьте ярлыки, параметры автозапуска и настройки.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopLink}"; Flags: unchecked
+Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked; Check: OfferStartup
+
+[Files]
+Source: "{#Stage}\kirizen.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\kirizen-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\kirizen-listener.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\kirizen-recorder.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+; Only remove shortcuts whose bytes still match those created by Setup.
+Name: "{#Menu}\Kirizen Capture"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall
+Name: "{#Menu}\Kirizen Settings"; Filename: "{app}\kirizen-settings.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Settings}"; Flags: uninsneveruninstall
+Name: "{#Menu}\Kirizen Recorder"; Filename: "{app}\kirizen-recorder.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Recorder}"; Flags: uninsneveruninstall
+Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Tasks: desktopicon
+
+[Registry]
+; Never log a blanket uninstall deletion. Settings can independently change
+; this value after installation, including switching to another copy.
+Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "Kirizen"; ValueData: """{app}\kirizen-listener.exe"""; Flags: createvalueifdoesntexist; Tasks: startup; Check: OfferStartup
+
+[Run]
+Filename: "{app}\kirizen-settings.exe"; Description: "{cm:Settings}"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser
+
+[Code]
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#Identity}}_is1';
+  OldMsiFamily = '{8A638FAA-BA72-490B-BD21-2ED9095FA0C8}';
+  DesktopIndex = 3;
+  DirectoryFlag = $10;
+  ReparseFlag = $400;
+
+function FileAttributes(Path: String): Integer;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+function DriveType(Root: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+function InitializeSetup: Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Version);
+  Result := Version.ProductType = VER_NT_WORKSTATION;
+  if not Result then
+    SuppressibleMsgBox(CustomMessage('WindowsOnly'), mbError, MB_OK, IDOK);
+end;
+
+function OfferStartup: Boolean;
+begin
+  { An elevated install could be running under a different account.
+    Never replay an old task after the user changes startup in Settings. }
+  Result := not IsAdminInstallMode and not RegKeyExists(HKA, UninstallKey);
+end;
+
+function CheckProcesses: String;
+var
+  Locator, Service, Matches: Variant;
+begin
+  Result := '';
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Matches := Service.ExecQuery(
+      'SELECT Name FROM Win32_Process WHERE Name="kirizen.exe" OR ' +
+      'Name="kirizen-settings.exe" OR Name="kirizen-listener.exe" OR ' +
+      'Name="kirizen-recorder.exe"');
+    if Matches.Count <> 0 then Result := CustomMessage('Busy');
+  except
+    Result := CustomMessage('QueryFailed');
+  end;
+end;
+
+{ Inspect from the drive down, before traversing each directory. Accept a
+  missing tail for new installations. Require a trusted local parent. }
+function SafeFolder(Path: String): Boolean;
+var
+  I, Attr, Error: Integer;
+begin
+  Result := False;
+  if (Length(Path) <= 3) or (Copy(Path, 2, 2) <> ':\') or
+     (DriveType(Copy(Path, 1, 3)) <> 3) then Exit;
+  for I := 4 to Length(Path) + 1 do begin
+    if (I <= Length(Path)) and (Path[I] <> '\') then Continue;
+    Attr := FileAttributes(Copy(Path, 1, I - 1));
+    if Attr = -1 then begin
+      Error := DLLGetLastError;
+      Result := (Error = 2) or (Error = 3);
+      Exit;
+    end;
+    if (Attr and (ReparseFlag or DirectoryFlag)) <> DirectoryFlag then Exit;
+  end;
+  Result := True;
+end;
+
+function SafeDestination(Path: String; Existing: Boolean): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := False;
+  if IsAdminInstallMode and not PathSame(Path, ExpandConstant('{commonpf64}\Kirizen')) then Exit;
+  if not SafeFolder(Path) then Exit;
+  if not DirExists(Path) then begin
+    Result := not Existing;
+    Exit;
+  end;
+  if not FindFirst(AddBackslash(Path) + '*', Entry) then Exit;
+  try
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then begin
+        if not Existing or SameText(Entry.Name, 'kirizen.portable') or
+           ((Entry.Attributes and ReparseFlag) <> 0) then Exit;
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+  Result := True;
+end;
+
+function CanUpgrade(Path: String): Boolean;
+var
+  PreviousPath, PreviousVersion: String;
+  Installed, Incoming: Int64;
+begin
+  Result := RegQueryStringValue(HKA, UninstallKey, 'Inno Setup: App Path', PreviousPath) and
+    PathSame(Path, PreviousPath) and
+    FileExists(AddBackslash(Path) + 'unins000.exe') and
+    FileExists(AddBackslash(Path) + 'unins000.dat') and
+    RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', PreviousVersion) and
+    StrToVersion(PreviousVersion, Installed) and StrToVersion('{#ReleaseVersion}', Incoming) and
+    (ComparePackedVersion(Installed, Incoming) <= 0);
+end;
+
+function LinkPath(Index: Integer): String;
+begin
+  case Index of
+    0: Result := ExpandConstant('{#Menu}\Kirizen Capture.lnk');
+    1: Result := ExpandConstant('{#Menu}\Kirizen Settings.lnk');
+    2: Result := ExpandConstant('{#Menu}\Kirizen Recorder.lnk');
+    DesktopIndex: Result := ExpandConstant('{#Desktop}.lnk');
+  end;
+end;
+
+function LinkKey(Index: Integer): String;
+begin
+  Result := 'KirizenLink' + IntToStr(Index);
+end;
+
+function OwnLink(Index: Integer): Boolean;
+var
+  Digest, Path: String;
+begin
+  Path := LinkPath(Index);
+  Result := False;
+  try
+    Result := RegQueryStringValue(HKA, UninstallKey, LinkKey(Index), Digest) and
+      SafeFolder(ExtractFileDir(Path)) and
+      ((FileAttributes(Path) and (DirectoryFlag or ReparseFlag)) = 0) and
+      (GetSHA256OfFile(Path) = Digest);
+  except
+    Log('Could not establish shortcut ownership.');
+  end;
+end;
+
+function ValidateInstall: String;
+var
+  Path, Link, Listener: String;
+  I: Integer;
+  Existing: Boolean;
+begin
+  Result := CustomMessage('OtherInstall');
+  if RegValueExists(HKCU, 'Software\Kirizen\Installer', 'Installed') or
+     IsMsiProductInstalled(OldMsiFamily, 0) or
+     (IsAdminInstallMode and RegKeyExists(HKCU, UninstallKey)) or
+     (not IsAdminInstallMode and RegKeyExists(HKLM, UninstallKey)) then Exit;
+
+  Path := WizardDirValue;
+  Existing := RegKeyExists(HKA, UninstallKey);
+  Result := CustomMessage('BadPath');
+  if not SafeDestination(Path, Existing) then Exit;
+  Result := CustomMessage('BadVersion');
+  if Existing and not CanUpgrade(Path) then Exit;
+
+  Result := CustomMessage('LinkConflict');
+  for I := 0 to DesktopIndex do begin
+    if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then Continue;
+    Link := LinkPath(I);
+    if not SafeFolder(ExtractFileDir(Link)) then Exit;
+    if (FileAttributes(Link) <> -1) and not OwnLink(I) then Exit;
+  end;
+
+  Result := CustomMessage('StartConflict');
+  if OfferStartup then begin
+    Listener := AddBackslash(Path) + 'kirizen-listener.exe';
+    { Any pre-existing command could reactivate a stale sign-in target. }
+    if RegValueExists(HKCU, '{#RunKey}', 'Kirizen') then Exit;
+    if WizardIsTaskSelected('startup') and (Length(Listener) > 257) then Exit;
+  end;
+  Result := CheckProcesses;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := ValidateInstall;
+  if Result <> '' then Log(Result);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  I: Integer;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  for I := 0 to DesktopIndex do begin
+    if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then begin
+      if OwnLink(I) and not DeleteFile(LinkPath(I)) then
+        SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK)
+      else RegDeleteValue(HKA, UninstallKey, LinkKey(I));
+    end else if not RegWriteStringValue(HKA, UninstallKey, LinkKey(I),
+      GetSHA256OfFile(LinkPath(I))) then
+      RaiseException(CustomMessage('LinkConflict'));
+  end;
+end;
+
+{ Match src/startup.rs, including the REG_SZ type, exact UTF-16 bytes and
+  single terminator. RegQueryStringValue also accepts expandable strings. }
+function OpenUser(Access: Cardinal; var Key: NativeUInt): Integer;
+  external 'RegOpenCurrentUser@advapi32.dll stdcall';
+function OpenKey(Key: NativeUInt; SubKey: String; Options, Access: Cardinal;
+  var Opened: NativeUInt): Integer;
+  external 'RegOpenKeyExW@advapi32.dll stdcall';
+function QueryValue(Key: NativeUInt; Name: String; Reserved: NativeUInt;
+  var Kind: Cardinal; Data: String; var Bytes: Cardinal): Integer;
+  external 'RegQueryValueExW@advapi32.dll stdcall';
+function DeleteValue(Key: NativeUInt; Name: String): Integer;
+  external 'RegDeleteValueW@advapi32.dll stdcall';
+function CloseKey(Key: NativeUInt): Integer;
+  external 'RegCloseKey@advapi32.dll stdcall';
+
+function RemoveStartup: Boolean;
+var
+  User, Key: NativeUInt;
+  Kind, Bytes: Cardinal;
+  Data, Expected: String;
+begin
+  Result := True;
+  if not RegValueExists(HKCU, '{#RunKey}', 'Kirizen') then Exit;
+  Result := False;
+  if OpenUser($20019, User) <> 0 then Exit;
+  try
+    if OpenKey(User, '{#RunKey}', 0, 3, Key) <> 0 then Exit;
+    try
+      Data := StringOfChar('?', 260);
+      Bytes := 520;
+      Expected := ExpandConstant('"{app}\kirizen-listener.exe"') + #0;
+      if QueryValue(Key, 'Kirizen', 0, Kind, Data, Bytes) <> 0 then Exit;
+      if (Kind <> 1) or (Bytes <> 2 * Length(Expected)) or
+         (Copy(Data, 1, Length(Expected)) <> Expected) then begin
+        Result := True;
+        Exit;
+      end;
+      Result := DeleteValue(Key, 'Kirizen') = 0;
+    finally
+      CloseKey(Key);
+    end;
+  finally
+    CloseKey(User);
+  end;
+end;
+
+function RemovePreference(Path: String; Limit: Integer; Second, Third: String): Boolean;
+var
+  Attr, Error, Size: Integer;
+  Lines: TArrayOfString;
+begin
+  Result := False;
+  if not SafeFolder(ExtractFileDir(Path)) then Exit;
+  Attr := FileAttributes(Path);
+  if Attr = -1 then begin
+    Error := DLLGetLastError;
+    Result := (Error = 2) or (Error = 3);
+    Exit;
+  end;
+  if (Attr and (DirectoryFlag or ReparseFlag)) <> 0 then Exit;
+  { Keep unfamiliar prefixes and future versions. This is not a full parser. Recognize only the v1
+    prefixes and size bounds written by config.rs and record/prefs.rs. }
+  if not FileSize(Path, Size) or (Size <= 0) or (Size > Limit) then Exit;
+  if not LoadStringsFromFile(Path, Lines) or (GetArrayLength(Lines) < 3) then Exit;
+  if (Lines[0] = 'version=1') and (Pos(Second, Lines[1]) = 1) and
+     (Pos(Third, Lines[2]) = 1) then Result := DeleteFile(Path);
+end;
+
+function InitializeUninstall: Boolean;
+var
+  Problem: String;
+begin
+  Problem := CheckProcesses;
+  if not SafeDestination(ExpandConstant('{app}'), True) then Problem := CustomMessage('BadPath');
+  Result := Problem = '';
+  if not Result then SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  I: Integer;
+  Kept: Boolean;
+  Profile: String;
+begin
+  if CurUninstallStep <> usUninstall then Exit;
+  Kept := False;
+  for I := 0 to DesktopIndex do
+    if OwnLink(I) and not DeleteFile(LinkPath(I)) then Kept := True;
+  if SafeFolder(ExpandConstant('{#Menu}')) then RemoveDir(ExpandConstant('{#Menu}'));
+
+  if not IsAdminInstallMode then begin
+    if not RemoveStartup then Kept := True;
+    Profile := ExpandConstant('{localappdata}\Kirizen');
+    if not UninstallSilent and SafeFolder(Profile) and DirExists(Profile) and
+       (SuppressibleMsgBox(FmtMessage(CustomMessage('RemovePreferences'), [Profile]),
+         mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then begin
+      if not RemovePreference(Profile + '\settings.ini', 32768, 'language=', 'theme=') then Kept := True;
+      if not RemovePreference(Profile + '\recorder.ini', 16384, 'format=', 'mp4=') then Kept := True;
+    end;
+  end;
+  if Kept then SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK);
+end;
