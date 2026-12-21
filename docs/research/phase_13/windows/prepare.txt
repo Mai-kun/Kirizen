@@ -1,0 +1,23 @@
+
+running 1 test
+test clipboard_prepare ... ROW {"after":[88,0,2],"before":[62,0,2],"bytes":508,"file":null,"height":9,"iteration":0,"kind":"prepare","ns":[4034100,null,638900],"pattern":"indexed","seq":0,"source_bytes":720,"stride":80,"total_ns":4678100,"width":17,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":202600,"file":null,"height":211,"iteration":0,"kind":"prepare","ns":[660100,null,620600],"pattern":"gradient","seq":1,"source_bytes":270924,"stride":1284,"total_ns":1281800,"width":319,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":2359336,"file":null,"height":768,"iteration":0,"kind":"prepare","ns":[2721400,null,770700],"pattern":"solid","seq":2,"source_bytes":3145728,"stride":4096,"total_ns":3493000,"width":1024,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":370216,"file":null,"height":241,"iteration":0,"kind":"prepare","ns":[923000,null,656700],"pattern":"indexed","seq":3,"source_bytes":492604,"stride":2044,"total_ns":1580500,"width":511,"x0":1701,"y0":120}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":921636,"file":null,"height":479,"iteration":0,"kind":"prepare","ns":[1451200,null,681500],"pattern":"entropy","seq":4,"source_bytes":1230072,"stride":2568,"total_ns":2133400,"width":641,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":921636,"file":null,"height":479,"iteration":1,"kind":"prepare","ns":[1062900,null,582400],"pattern":"entropy","seq":5,"source_bytes":1230072,"stride":2568,"total_ns":1646000,"width":641,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":921636,"file":null,"height":479,"iteration":2,"kind":"prepare","ns":[1020300,null,1039100],"pattern":"entropy","seq":6,"source_bytes":1230072,"stride":2568,"total_ns":2060300,"width":641,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":6220840,"file":null,"height":1080,"iteration":0,"kind":"prepare","ns":[4570200,null,1036800],"pattern":"indexed","seq":7,"source_bytes":8294400,"stride":7680,"total_ns":5607900,"width":1920,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":6220840,"file":null,"height":1080,"iteration":1,"kind":"prepare","ns":[3769500,null,1020700],"pattern":"indexed","seq":8,"source_bytes":8294400,"stride":7680,"total_ns":4791300,"width":1920,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":6220840,"file":null,"height":1080,"iteration":2,"kind":"prepare","ns":[5067400,null,1264900],"pattern":"indexed","seq":9,"source_bytes":8294400,"stride":7680,"total_ns":6333000,"width":1920,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":6220840,"file":null,"height":1080,"iteration":3,"kind":"prepare","ns":[4701400,null,1067200],"pattern":"indexed","seq":10,"source_bytes":8294400,"stride":7680,"total_ns":5769600,"width":1920,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":6220840,"file":null,"height":1080,"iteration":4,"kind":"prepare","ns":[4669800,null,1121600],"pattern":"indexed","seq":11,"source_bytes":8294400,"stride":7680,"total_ns":5792000,"width":1920,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":12441640,"file":null,"height":1080,"iteration":0,"kind":"prepare","ns":[8238200,null,1616000],"pattern":"indexed","seq":12,"source_bytes":16588800,"stride":15360,"total_ns":9855200,"width":3840,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":12441640,"file":null,"height":1080,"iteration":1,"kind":"prepare","ns":[7669000,null,1584900],"pattern":"indexed","seq":13,"source_bytes":16588800,"stride":15360,"total_ns":9254800,"width":3840,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":12441640,"file":null,"height":1080,"iteration":2,"kind":"prepare","ns":[8061900,null,1194900],"pattern":"indexed","seq":14,"source_bytes":16588800,"stride":15360,"total_ns":9257500,"width":3840,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":12441640,"file":null,"height":1080,"iteration":3,"kind":"prepare","ns":[6781800,null,1153400],"pattern":"indexed","seq":15,"source_bytes":16588800,"stride":15360,"total_ns":7936000,"width":3840,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":12441640,"file":null,"height":1080,"iteration":4,"kind":"prepare","ns":[7088200,null,1519000],"pattern":"indexed","seq":16,"source_bytes":16588800,"stride":15360,"total_ns":8608400,"width":3840,"x0":0,"y0":0}
+ROW {"after":[88,0,2],"before":[88,0,2],"bytes":44,"file":null,"height":1,"iteration":0,"kind":"prepare","ns":[545000,null,474800],"pattern":"indexed","seq":17,"source_bytes":8,"stride":8,"total_ns":1020200,"width":1,"x0":0,"y0":0}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.18s

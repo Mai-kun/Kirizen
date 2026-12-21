@@ -1,0 +1,19 @@
+{
+  "head": "3742670376d7409c116966f8f04314b069ee19f9",
+  "objects": 1478,
+  "identities": 2,
+  "classifications": {
+    "account_names": 39,
+    "blob": 1019,
+    "clipboard_evidence": 12,
+    "commit": 122,
+    "credential_assignment": 0,
+    "credential_pattern": 0,
+    "hardware_or_session": 162,
+    "mail_address": 125,
+    "media_requires_individual_review": 52,
+    "private_paths": 59,
+    "restricted_extension": 1,
+    "tree": 337
+  }
+}

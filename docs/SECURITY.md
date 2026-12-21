@@ -1,10 +1,14 @@
 # Threat model and privacy defaults
 
+## v0.1.0 exceptions and limits
+
+[ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. The two automatic options currently enable discovery only. Never distribute the private Git ancestry or sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
+
 [PRIV-01, NET-01 and EX-01](REQUIREMENTS.md) are binding. The [capture core](ARCHITECTURE.md#visible-sdr-library) operates only in memory. Callers must obtain explicit authorization for all visible displays before invoking capture. Honor OS masking. Black pixels alone establish neither protection nor denial. A failed request ends without fallback. Releasing memory makes no secure-erasure guarantee. The remaining safeguards are design and test criteria for later consumers.
 
 ## Explicit outputs
 
-- Copy only the intended crop. Kirizen publishes the [Windows exclusion marker](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats) before the image to request exclusion from clipboard history and device sync. Stop if marker publication fails. Other processes, clipboard managers and remote sessions may still access copied data. Do not clear the clipboard on exit or try to restore old content.
+- Copy only the intended crop. By default Kirizen publishes the [Windows exclusion marker](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats) before the image to request exclusion from clipboard history and device sync. Opt-in image copies use separate DWORD history and sync flags. Intersect snapshot and live permissions at copy time, failing private. Stop if marker publication fails. Other processes, clipboard managers and remote sessions may still access copied data. Do not clear the clipboard on exit or try to restore old content.
 - Save only to an explicit absolute drive-local PNG in a trusted, existing directory. Reject UNC, device aliases, alternate streams, traversal, remote drives and reparse directories. Pin each directory without delete sharing while staging and publishing. Trust the drive mapping and directory permissions. Do not rely on these checks against a privileged adversary changing mounts. Synced or shared directories can expose the result.
 - The staging file inherits the directory ACL and is opened without sharing. A pre-existing temporary name cannot be overwritten. Rename and failure cleanup target the same open handle. A crash or failed cleanup can leave a sensitive temporary file. No crash recovery, directory sweep, secure erasure or durability promise. Do not retry an uncertain clipboard handoff or create a file to compensate for a failed copy without an explicit request.
 
@@ -18,7 +22,7 @@ Ctrl+C requests immediate transfer. Enter follows the configured action. Copy an
 
 - Trust the local user profile and binary directory. A writable portable settings directory can redirect future saves or change the Enter action. The UTF-8 preferences, interrupted stages and backups may contain a private path. Keep them out of source control and reports. The local exporter checks the directory again for every save.
 - No path, command line or image travels in the [listener protocol](../src/integration.rs). Settings checks the endpoint PID and process image. Same-session messages are not proof of user identity. Another process at the same integrity level may spoof input or interrupt listening. Require explicit selection confirmation for output. No elevation.
-- Never infer consent to logon startup from a file or IPC command. Only a separate, confirmed settings change may alter the current user's quoted Run entry. Check identity before modifying or removing it. Avoid startup from removable or untrusted installations. No registry writes during automated verification. Other editors of the Run key can race access.
+- Never infer consent to logon startup from a file or IPC command. Require a separate confirmed Settings change or the explicit startup task during fresh per-user setup to create the quoted Run entry. Per-user uninstall checks an exact match. Check identity before modifying or removing it. Avoid startup from removable or untrusted installations. No registry writes on the owner’s profile. The optional startup test requires a disposable guest. Other editors of the Run key can race access.
 - Success notices contain no pixels, clipboard text or paths. The optional system chime respects Windows sound configuration. Windows services, shell dialogs and third-party applications have privacy behavior outside Kirizen's control.
 
 ## Assets and trust boundaries
@@ -64,7 +68,7 @@ Use two fixtures differing only under the mask. Verify identical released pixels
 
 ## Optional updates
 
-The updater is the sole application network exception. Checks must have their own disable control, work independently of core launch and avoid identifiers or user content. With checking disabled, initiate no background update requests. An installation always requires explicit confirmation for the identified version.
+The updater is the sole application network exception. Checks must have their own disable control, work independently of core launch and avoid identifiers or user content. With checking disabled, initiate no background update requests. Require per-version confirmation unless the user has explicitly opted in to unattended installation. All installation is currently disabled in the updater.
 
 Evaluate a pinned trust root, signed versioned metadata, expiry, key rotation and rollback defenses against [TUF 1.0.37](https://theupdateframework.github.io/specification/latest/). Bind version, architecture, expected publisher, length and digest to authenticated metadata. HTTPS alone cannot authenticate a compromised repository. Verify the staged bytes and publisher again before execution, defend against file substitution, and reject unsigned, stale, replayed, revoked, mismatched or unverifiable data. Avoid implicit network activity in certificate checks outside authorized updating.
 

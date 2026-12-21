@@ -1,5 +1,9 @@
 # Product requirements
 
+## Current release boundary
+
+[ADR 0012](adr/0012-early-access.md) governs the authorized v0.1.0 early-access effort. Earlier restrictions refer to historical private builds. Publish only after privacy, integrity, licensing and release gates clear. Inno Setup replaces MSI. Support skippable setup, separate Windows history and cloud permissions, and a distinct opt-in for local history. Production installation by the updater remains gated. The owner continues to defer broad Linux qualification.
+
 This is the product baseline. IDs remain stable when wording changes. Proposed and future scope in the [roadmap](ROADMAP.md) requires separate implementation authorization. Research cannot change this baseline.
 
 ## Approved
@@ -23,7 +27,7 @@ This is the product baseline. IDs remain stable when wording changes. Proposed a
 | UX-02 | Responsive input without artificial waits. Animations never delay readiness or capture completion. | Compare the first usable frame and completion with effects on and off. |
 | LANG-01 | English and Russian user interfaces. English source, engineering documentation and commit messages. | Check resource completeness, layout and repository changes. |
 | PRIV-01 | All core functions work offline. Process images, OCR and recordings locally. Honor protected content, session isolation and OS security boundaries. | Block networking, inspect attempted connections and test denied sources. |
-| NET-01 | Optional updates are the only application networking exception. Checks can be independently disabled. Verify authenticity and integrity before installing. Every installation requires explicit user confirmation. | Exercise disabled, offline, canceled, tampered, stale and authorized cases under the [threat model](SECURITY.md). |
+| NET-01 | Optional updates are the only application networking exception. Checks can be independently disabled. Verify authenticity and integrity before installing. Require confirmation for installation except under explicit unattended opt-in. | Exercise disabled, offline, canceled, tampered, stale and authorized cases under the [threat model](SECURITY.md). |
 | GOAL-01 | Reach Windows Snipping Tool parity as an intermediate milestone and pursue ShareX breadth within the offline policy. | Maintain an agreed, versioned comparison with exclusions and gaps. |
 
 ## Approved direction, deferred delivery

@@ -1,0 +1,3 @@
+{"case":"policy-0","status":"ok","images":{},"binary":"d732810dbcdbd30751d03d44ba9e38c22c88f10f098acdf585f8425c50af96b0","request":373071051349,"launched":373072703659,"policy":0,"refused":true,"code":0,"exit":373094301863}
+{"case":"policy-1","status":"ok","images":{},"binary":"d732810dbcdbd30751d03d44ba9e38c22c88f10f098acdf585f8425c50af96b0","request":373096568725,"launched":373096639679,"policy":1,"refused":true,"code":0,"exit":373107109715}
+{"case":"policy-2","status":"ok","images":{},"binary":"d732810dbcdbd30751d03d44ba9e38c22c88f10f098acdf585f8425c50af96b0","request":373109882549,"launched":373109948314,"policy":2,"refused":true,"code":0,"exit":373121162442}

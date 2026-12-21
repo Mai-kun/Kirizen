@@ -1,0 +1,4 @@
+5e747d61f51a72c914b96f3e13d87bd121ce036395b656b79ca67dafe66e4a14  kirizen-0.1.0-experimental-linux-x86_64.AppImage
+755256516a1bcf51bf9de090b8b47c02afcb94f9c0f049205494201a9831c99b  kirizen-0.1.0-experimental-linux-x86_64.tar.xz
+c9e43bb40289ca16fa75c7852b82c3fd442e9bbecfedc2f26226da269096709d  kirizen-0.1.0-windows-x64-portable.zip
+3ca91e9378507cabc981d938a5c7a626f6052a5c18518bc3bd7d86f39f6aab1e  kirizen-0.1.0-windows-x64-setup.exe

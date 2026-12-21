@@ -1,5 +1,9 @@
 # Architecture boundaries
 
+## Phase 13 delivery boundary
+
+[ADR 0012](adr/0012-early-access.md) governs setup, release checks, clipboard requests and Inno Setup. The listener never starts an update thread. Only Settings can request the fixed GitHub API using the absolute system curl executable. Windows posts completion to the Settings message loop. GTK uses a worker with a referenced window and an exclusive bounded Rust output buffer. No remote field becomes a command or download destination. The historical Windows MSI design remains evidence for private versions.
+
 [ADR 0001](adr/0001-product-boundaries.md) sets product boundaries. [ADR 0002](adr/0002-platform-strategy.md) sets Windows-first delivery on Windows 11 and approves Linux on Wayland and X11. The [Phase 1.1 probes](../experiments/phase1/README.md) establish no production structure. The following describes behavior and ownership. Roles do not imply crates, threads, executables or a persistent service.
 
 ## Where platform differences matter
@@ -17,7 +21,7 @@ These are responsibility boundaries only. Start with concrete Windows calls and 
 
 ## Visible SDR library
 
-The root [kirizen library](../src/lib.rs) uses Rust std. The capture code uses [windows-sys 0.61.2](https://docs.rs/windows-sys/0.61.2/windows_sys/) on Windows, with Display, Foundation, GDI and HiDpi bindings. This follows the measured control and avoids duplicating Win32 declarations. The ABI shim for the newer color packet is local. The locked bindings use windows-link and permit MIT licensing. Regression tests enable QPC and process counters, with serde_json for the unchanged experimental control. Neither JSON nor the control enters the normal library.
+The root [kirizen library](../src/lib.rs) uses Rust std. The capture code uses [windows-sys 0.61.2](https://docs.rs/windows-sys/0.61.2/windows_sys/) on Windows, with Display, Foundation, GDI and HiDpi bindings. This follows the measured control and avoids duplicating Win32 declarations. The ABI shim for the newer color packet is local. The locked bindings use windows-link and permit MIT licensing. Regression tests enable QPC and process counters, with serde_json for the unchanged experimental control. The experimental control stays outside production. Settings uses serde_json for release discovery. Capture and listener startup do not parse release metadata.
 
 ### Request and lifetime
 
@@ -49,7 +53,7 @@ Here `destination` is a borrowed absolute Windows path. Both modules accept the 
 
 ### Windows clipboard
 
-[Publication](../src/clipboard.rs) writes a positive-height, bottom-up 24-bit BI_RGB CF_DIB. Each row has zero padding to a four-byte boundary. One movable block holds the header and converted pixels. Another holds the one-byte history and sync exclusion marker. Create the message-only owner on the calling thread, register the marker and acquire the clipboard before clearing. Try at most four opens with 5 ms sleeps between failures. Report contention as unavailable. Windows owns each block only after its successful immediate transfer. Close and destroy the temporary owner without delayed rendering or a helper.
+[Publication](../src/clipboard.rs) writes a positive-height, bottom-up 24-bit BI_RGB CF_DIB. Each row has zero padding to a four-byte boundary. One movable block holds the header and converted pixels. One more holds the one-byte history and sync exclusion marker by default. Allowing either feature replaces it with two independent DWORD blocks. Only permissions granted at both document opening and copy time apply. Create the message-only owner on the calling thread, register the marker and acquire the clipboard before clearing. Try at most four opens with 5 ms sleeps between failures. Report contention as unavailable. Windows owns each block only after its successful immediate transfer. Close and destroy the temporary owner without delayed rendering or a helper.
 
 `ClipboardError::BeforeTransfer` describes failure before **image** transfer and carries any separate cleanup failure. Preparation errors leave the old data alone. Once emptied, marker or image rejection can leave an empty or marker-only clipboard. No automatic rollback. `AfterTransfer` reports a cleanup problem after Windows accepted the image. Never retry automatically. Neither a return value nor the marker proves successful paste. Linux offers use a visible owner. Persistence after exit remains manager-dependent. Wayland offers and X11 selections can depend on a live owner or independent manager. Never leave a hidden helper in non-resident mode.
 
@@ -89,7 +93,7 @@ The [listener](../src/bin/kirizen-listener.rs) registers one configurable captur
 
 Keep UI engines, graphics devices, image codecs, OCR, recording, networking and general async runtimes out of the minimal listener unless a measured necessity is approved. No keyboard polling where messages suffice, no periodic keep-alive timers and no speculative preload. Check actual imports and allocations across activation and cleanup.
 
-On Windows 11, evaluate direct launch and user-created shell shortcuts for Mode B. For Mode A evaluate supported registration with visible failure and a user-selected alternative. Treat Print Screen and Windows-key conflicts as OS-dependent. Do not intercept reserved combinations or alter system associations silently. See [Windows 11 behavior](research/WINDOWS_11_REVISION.md).
+On Windows 11, evaluate direct launch and user-created shell shortcuts for Mode B. For Mode A evaluate supported registration with visible failure and a user-selected alternative. The [Windows integration guide](WINDOWS_SHORTCUTS.md) covers independent Print Screen registration and OS-dependent conflicts. The listener binds the replacement chord under a spare ID before releasing its old one. A conflict acquiring Print Screen cancels that change. Do not intercept reserved combinations or alter system associations silently. See [Windows 11 behavior](research/WINDOWS_11_REVISION.md).
 
 On Linux distinguish native Wayland, a real X11 session and Xwayland. Assess [capabilities](research/LINUX_PLATFORM.md) per action and session. A desktop shortcut can launch Mode B. Portal-bound Mode A shortcuts require a live session. An X11 grab can conflict. Explain unavailable bindings and offer direct launch. Tray absence must not prevent exit. Close sessions, streams and descriptors on revocation or cancellation. Never leave a clipboard helper behind.
 

@@ -1,0 +1,13 @@
+{"kind":"print_probe","available":true}
+{"kind":"host","hashes":{"kirizen.exe":"98cd2ae8a1171245016df5d72cb2019b980f059c91d346e4ac6c3a92c155052c","kirizen-listener.exe":"8d2325800259474744d0e2b5cdbfed72c1e5679125447758534cfd116fc93f76"}}
+{"kind":"reload","key":118,"print_screen":true,"reply":2}
+{"kind":"reload","key":119,"print_screen":false,"reply":1}
+{"kind":"posted_hotkey","key":119,"overlay_rgb_except_hints":true,"cancelled":true}
+{"kind":"reload","key":118,"print_screen":true,"reply":1}
+{"kind":"probe_refused","key":44,"winerror":0}
+{"kind":"posted_hotkey","key":44,"overlay_rgb_except_hints":true,"cancelled":true}
+{"kind":"posted_hotkey","key":118,"overlay_rgb_except_hints":true,"cancelled":true}
+{"kind":"reload","key":119,"print_screen":false,"reply":1}
+{"kind":"posted_hotkey","key":119,"overlay_rgb_except_hints":true,"cancelled":true}
+{"kind":"stop","print_screen":"released","ordinary_released":true}
+{"kind":"end","status":"ok","temporary_directory_removed":true}

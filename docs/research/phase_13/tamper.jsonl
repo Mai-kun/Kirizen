@@ -1,0 +1,39 @@
+{"case": "intact build", "exit": 0, "unchanged": true}
+{"case": "no reference", "exit": 2, "unchanged": true}
+{"case": "self reference", "exit": 1, "unchanged": true}
+{"case": "absent reference", "exit": 1, "unchanged": true}
+{"case": "changed staged kirizen.exe", "exit": 1, "unchanged": true}
+{"case": "missing staged kirizen.exe", "exit": 1, "unchanged": true}
+{"case": "changed staged kirizen-settings.exe", "exit": 1, "unchanged": true}
+{"case": "missing staged kirizen-settings.exe", "exit": 1, "unchanged": true}
+{"case": "changed staged kirizen-listener.exe", "exit": 1, "unchanged": true}
+{"case": "missing staged kirizen-listener.exe", "exit": 1, "unchanged": true}
+{"case": "changed staged kirizen-recorder.exe", "exit": 1, "unchanged": true}
+{"case": "missing staged kirizen-recorder.exe", "exit": 1, "unchanged": true}
+{"case": "changed staged LICENSE", "exit": 1, "unchanged": true}
+{"case": "missing staged LICENSE", "exit": 1, "unchanged": true}
+{"case": "changed staged THIRD_PARTY_NOTICES.txt", "exit": 1, "unchanged": true}
+{"case": "missing staged THIRD_PARTY_NOTICES.txt", "exit": 1, "unchanged": true}
+{"case": "changed staged USAGE.md", "exit": 1, "unchanged": true}
+{"case": "missing staged USAGE.md", "exit": 1, "unchanged": true}
+{"case": "extra stage directory", "exit": 1, "unchanged": true}
+{"case": "unexpected stage in distribution", "exit": 1, "unchanged": true}
+{"case": "missing stage in build", "exit": 1, "unchanged": true}
+{"case": "intact distribution", "exit": 0, "unchanged": true}
+{"case": "unexpected distributed file", "exit": 1, "unchanged": true}
+{"case": "changed kirizen-0.1.0-windows-x64-portable.zip", "exit": 1, "unchanged": true}
+{"case": "missing kirizen-0.1.0-windows-x64-portable.zip", "exit": 1, "unchanged": true}
+{"case": "changed kirizen-0.1.0-windows-x64-setup.exe", "exit": 1, "unchanged": true}
+{"case": "missing kirizen-0.1.0-windows-x64-setup.exe", "exit": 1, "unchanged": true}
+{"case": "changed manifest.json", "exit": 1, "unchanged": true}
+{"case": "missing manifest.json", "exit": 1, "unchanged": true}
+{"case": "changed SHA256SUMS.txt", "exit": 1, "unchanged": true}
+{"case": "missing SHA256SUMS.txt", "exit": 1, "unchanged": true}
+{"case": "SETUP with replacement metadata", "exit": 1, "unchanged": true}
+{"case": "ZIP missing marker", "exit": 1, "unchanged": true}
+{"case": "ZIP nonempty marker", "exit": 1, "unchanged": true}
+{"case": "ZIP duplicate", "exit": 1, "unchanged": true}
+{"case": "ZIP unexpected", "exit": 1, "unchanged": true}
+{"case": "ZIP missing notice", "exit": 1, "unchanged": true}
+{"case": "ZIP changed guide", "exit": 1, "unchanged": true}
+{"status": "ok", "reference_sha256": "ada903fa4ec8c400f558076e83b29f1cceda3552f32f824b6cdbeca037b98489"}

@@ -1,5 +1,9 @@
 # Interaction design brief
 
+## First launch
+
+Open Settings for a skippable walkthrough. Reuse native controls and the existing scalable focus and accent treatment. Keep capture shortcuts independent. Show separate local storage and system clipboard explanations. Offer optional onboarding from General, a short tour, back navigation and a final summary. Preserve stored settings on dismissal. Explicitly label the current installation limit in both languages and require consent before saving unattended preference. [Release evidence](research/phase_13/MATRIX.md).
+
 Design direction for UX-01, UX-02 and LANG-01. These are interaction proposals to test. Final layouts, logo, slogan, font family, colors and accent palette need owner review.
 
 The [current controls](../README.md#capture-on-windows-11) are provisional. The initial Win32 overlay places a three-line hint on each monitor and shifts it away from a selection near the top. Show dimensions in source pixels. The fixed-size strip is composed offscreen before upload and moves only to an unobstructed edge. Its size, contrast and one-pixel selection edge still need wider accessibility and scaling review. A new drag replaces the selection. Settings use a native sidebar, scaled controls and a short optional active-section transition. High contrast takes precedence over user colors. Resize handles remain a proposal. Shift+arrows adjust the lower and right edges. F enables a white-matte freeform preview. Z toggles an offset pixel lens for rectangular selection. See [capture controls](../README.md#capture-on-windows-11).

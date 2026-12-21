@@ -18,6 +18,8 @@
 
 - [0011 · Recorder lifetime and private Linux packaging](0011-recorder-lifetime.md) — **Proposed** for the hardened experimental adapter.
 
+- [0012 · Early access and trust boundaries](0012-early-access.md) — **Accepted** owner decisions with qualification gates.
+
 Copy the [template](TEMPLATE.md) to the next numbered file for a consequential choice. Index it here. Use **Proposed** during investigation, **Accepted** only with an owner requirement or sufficient authorized evidence, **Rejected** for a declined option and **Superseded** with a link to its replacement. Preserve earlier evidence. Update [current boundaries](../ARCHITECTURE.md) after acceptance. Only the owner may weaken an existing target.
 
 ## Unresolved decision backlog
@@ -38,7 +40,7 @@ All rows have status **Proposed**. Candidates guide experiments. Review Linux co
 | Configuration format | Versioned UTF-8 file in 0005 | Portable writes, XDG location policy, migration, corruption, atomicity and startup cost |
 | Localization implementation | Embedded keyed pairs in 0005 | English/Russian plurals, offline packaging, hotkey labels and layout |
 | Minimum Windows 11 build | [25H2 build 26200](../research/WINDOWS_11_REVISION.md) proposal vs managed 24H2 and newer releases | Owner approval, edition lifecycle, API tests and both distributions on actual builds |
-| Installer technology | MSI, MSIX, conventional per-user setup | Standard-user lifecycle, signing, portable comparison, repair and removal |
+| Installer technology | Inno Setup for v0.1.0 under [0012](0012-early-access.md) | Standard-user lifecycle, signing, portable comparison, repair and removal |
 | Linux distribution baseline | Required AppImage and native executable, host ABI and bundled dependencies | Phase 9–11 clean sessions across named distros, glibc symbol needs, FUSE, graphics drivers and relocation |
 | Linux integration | Portal and compositor capabilities, X11 mechanisms, shortcuts, clipboard ownership and tray fallback | Phase 9–10 denial, revocation, absent services and paste after exit on Wayland and X11 |
 | Update mechanism | Verified signed metadata and platform-specific installation options | Threat review, trust rotation, downgrade, cancellation and offline tests |

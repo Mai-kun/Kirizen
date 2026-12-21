@@ -1,5 +1,9 @@
 # Performance contract
 
+## v0.1.0 candidate
+
+Neither setup nor update checking runs at capture activation. No background update schedule, listener preload or busy timer is permitted. Prior Phase 8.1 loaded medians of 146.28 ms direct and 160.65 ms resident exceeded both latency targets. Retain the 1 MiB minimal Windows objective. See the [release report](research/PHASE_13_RELEASE_REPORT.md) for what was remeasured.
+
 PERF-01 sets engineering objectives. Apply this contract to [experiments](TESTING.md) and later regressions. [Process research](research/PERFORMANCE_RESEARCH.md) explains the Windows counters and their limits.
 
 Initial validation is Windows-first on Windows 11 x86-64. The same interaction objectives apply to Linux on Wayland and X11. Linux measurements and a Linux-specific numeric memory limit remain open. [Phase 1.1 results](research/PHASE_1_1_REPORT.md) cover minimal startup and no-op listener behavior only.

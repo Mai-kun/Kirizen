@@ -1,0 +1,245 @@
+
+running 5 tests
+test codecs::tests::profile ... export file=gradient.png trial=0 us=33211 bytes=139789
+export file=q60.jpg trial=0 us=62818 bytes=61289
+export file=q90.jpg trial=0 us=62324 bytes=121191
+export file=gradient.webp trial=0 us=28617 bytes=274974
+export file=alpha.webp trial=0 us=64410 bytes=458298
+export file=gradient.png trial=1 us=16827 bytes=139789
+export file=q60.jpg trial=1 us=63512 bytes=61289
+export file=q90.jpg trial=1 us=66709 bytes=121191
+export file=gradient.webp trial=1 us=30741 bytes=274974
+export file=alpha.webp trial=1 us=31121 bytes=458298
+export file=gradient.png trial=2 us=46486 bytes=139789
+export file=q60.jpg trial=2 us=48794 bytes=61289
+export file=q90.jpg trial=2 us=51509 bytes=121191
+export file=gradient.webp trial=2 us=26159 bytes=274974
+export file=alpha.webp trial=2 us=27270 bytes=458298
+ok
+test editor::document::tests::profile ... history n=0 draw_ns=47000 undo_ns=300 redo_ns=27100 bytes=79844
+history n=1 draw_ns=28400 undo_ns=200 redo_ns=26900 bytes=85960
+history n=2 draw_ns=28200 undo_ns=200 redo_ns=26900 bytes=92076
+history n=3 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=98192
+history n=4 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=104308
+history n=5 draw_ns=28100 undo_ns=200 redo_ns=33200 bytes=110424
+history n=6 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=116540
+history n=7 draw_ns=28400 undo_ns=200 redo_ns=28800 bytes=122656
+history n=8 draw_ns=38500 undo_ns=200 redo_ns=27700 bytes=128772
+history n=9 draw_ns=31800 undo_ns=300 redo_ns=27300 bytes=134888
+history n=10 draw_ns=28700 undo_ns=200 redo_ns=26800 bytes=141004
+history n=11 draw_ns=29500 undo_ns=200 redo_ns=26800 bytes=147120
+history n=12 draw_ns=29000 undo_ns=200 redo_ns=26800 bytes=153236
+history n=13 draw_ns=28300 undo_ns=200 redo_ns=26800 bytes=159352
+history n=14 draw_ns=28500 undo_ns=200 redo_ns=26800 bytes=165468
+history n=15 draw_ns=28600 undo_ns=200 redo_ns=26800 bytes=171584
+history n=16 draw_ns=29000 undo_ns=200 redo_ns=26800 bytes=177700
+history n=17 draw_ns=29500 undo_ns=100 redo_ns=26800 bytes=183816
+history n=18 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=189932
+history n=19 draw_ns=29800 undo_ns=200 redo_ns=26800 bytes=196048
+history n=20 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=202164
+history n=21 draw_ns=28200 undo_ns=100 redo_ns=26800 bytes=208280
+history n=22 draw_ns=27900 undo_ns=200 redo_ns=26800 bytes=214396
+history n=23 draw_ns=28000 undo_ns=200 redo_ns=26800 bytes=220512
+history n=24 draw_ns=28300 undo_ns=200 redo_ns=26800 bytes=226628
+history n=25 draw_ns=29100 undo_ns=300 redo_ns=36600 bytes=232744
+history n=26 draw_ns=44100 undo_ns=400 redo_ns=28700 bytes=238860
+history n=27 draw_ns=30000 undo_ns=100 redo_ns=26800 bytes=244976
+history n=28 draw_ns=28500 undo_ns=200 redo_ns=26800 bytes=251092
+history n=29 draw_ns=29300 undo_ns=200 redo_ns=26800 bytes=257208
+history n=30 draw_ns=28400 undo_ns=200 redo_ns=26800 bytes=263324
+history n=31 draw_ns=28500 undo_ns=200 redo_ns=26800 bytes=269440
+history n=32 draw_ns=28300 undo_ns=200 redo_ns=26800 bytes=275556
+history n=33 draw_ns=28700 undo_ns=200 redo_ns=99100 bytes=281672
+history n=34 draw_ns=69000 undo_ns=500 redo_ns=37600 bytes=287788
+history n=35 draw_ns=95500 undo_ns=2100 redo_ns=58400 bytes=293904
+history n=36 draw_ns=60000 undo_ns=600 redo_ns=60800 bytes=300020
+history n=37 draw_ns=70300 undo_ns=500 redo_ns=59000 bytes=306136
+history n=38 draw_ns=61600 undo_ns=400 redo_ns=56000 bytes=312252
+history n=39 draw_ns=53200 undo_ns=400 redo_ns=35900 bytes=318368
+history n=40 draw_ns=36500 undo_ns=300 redo_ns=36000 bytes=324484
+history n=41 draw_ns=57700 undo_ns=500 redo_ns=40000 bytes=330600
+history n=42 draw_ns=36800 undo_ns=300 redo_ns=34700 bytes=336716
+history n=43 draw_ns=40400 undo_ns=400 redo_ns=48900 bytes=342832
+history n=44 draw_ns=35200 undo_ns=400 redo_ns=59600 bytes=348948
+history n=45 draw_ns=37100 undo_ns=400 redo_ns=43600 bytes=355064
+history n=46 draw_ns=49100 undo_ns=400 redo_ns=44100 bytes=361180
+history n=47 draw_ns=48900 undo_ns=300 redo_ns=46300 bytes=367296
+history n=48 draw_ns=41100 undo_ns=300 redo_ns=40900 bytes=373412
+history n=49 draw_ns=46100 undo_ns=400 redo_ns=39200 bytes=379528
+history n=50 draw_ns=40400 undo_ns=500 redo_ns=43100 bytes=385644
+history n=51 draw_ns=59900 undo_ns=500 redo_ns=48500 bytes=391760
+history n=52 draw_ns=48400 undo_ns=700 redo_ns=44500 bytes=397876
+history n=53 draw_ns=48300 undo_ns=500 redo_ns=43100 bytes=403992
+history n=54 draw_ns=43100 undo_ns=400 redo_ns=40000 bytes=410108
+history n=55 draw_ns=46000 undo_ns=400 redo_ns=44000 bytes=416224
+history n=56 draw_ns=41700 undo_ns=300 redo_ns=34000 bytes=422340
+history n=57 draw_ns=38500 undo_ns=400 redo_ns=35000 bytes=428456
+history n=58 draw_ns=35800 undo_ns=300 redo_ns=60000 bytes=434572
+history n=59 draw_ns=37900 undo_ns=400 redo_ns=33400 bytes=440688
+history n=60 draw_ns=37700 undo_ns=400 redo_ns=33700 bytes=446804
+history n=61 draw_ns=36300 undo_ns=400 redo_ns=33700 bytes=452920
+history n=62 draw_ns=36200 undo_ns=300 redo_ns=34000 bytes=459036
+history n=63 draw_ns=40400 undo_ns=400 redo_ns=36800 bytes=465152
+history n=64 draw_ns=39700 undo_ns=300 redo_ns=36000 bytes=471268
+history n=65 draw_ns=36200 undo_ns=300 redo_ns=34200 bytes=477384
+history n=66 draw_ns=36700 undo_ns=400 redo_ns=36000 bytes=483500
+history n=67 draw_ns=37400 undo_ns=300 redo_ns=35500 bytes=489616
+history n=68 draw_ns=39000 undo_ns=300 redo_ns=34600 bytes=495732
+history n=69 draw_ns=43700 undo_ns=600 redo_ns=39400 bytes=501848
+history n=70 draw_ns=40800 undo_ns=300 redo_ns=37200 bytes=507964
+history n=71 draw_ns=39700 undo_ns=400 redo_ns=36500 bytes=514080
+history n=72 draw_ns=38100 undo_ns=400 redo_ns=49000 bytes=520196
+history n=73 draw_ns=46200 undo_ns=400 redo_ns=48600 bytes=526312
+history n=74 draw_ns=42000 undo_ns=300 redo_ns=40000 bytes=532428
+history n=75 draw_ns=46000 undo_ns=300 redo_ns=33800 bytes=538544
+history n=76 draw_ns=32900 undo_ns=300 redo_ns=30600 bytes=544660
+history n=77 draw_ns=33700 undo_ns=200 redo_ns=30500 bytes=550776
+history n=78 draw_ns=32000 undo_ns=300 redo_ns=30500 bytes=556892
+history n=79 draw_ns=32200 undo_ns=200 redo_ns=30600 bytes=563008
+history n=80 draw_ns=32200 undo_ns=300 redo_ns=30600 bytes=569124
+history n=81 draw_ns=32500 undo_ns=300 redo_ns=30600 bytes=575240
+history n=82 draw_ns=32200 undo_ns=300 redo_ns=30600 bytes=581356
+history n=83 draw_ns=32100 undo_ns=300 redo_ns=30500 bytes=587472
+history n=84 draw_ns=32200 undo_ns=300 redo_ns=30600 bytes=593588
+history n=85 draw_ns=32100 undo_ns=300 redo_ns=30600 bytes=599704
+history n=86 draw_ns=32000 undo_ns=300 redo_ns=30500 bytes=605820
+history n=87 draw_ns=32000 undo_ns=300 redo_ns=30500 bytes=611936
+history n=88 draw_ns=32500 undo_ns=300 redo_ns=30600 bytes=618052
+history n=89 draw_ns=32100 undo_ns=300 redo_ns=30500 bytes=624168
+history n=90 draw_ns=34700 undo_ns=300 redo_ns=30500 bytes=630284
+history n=91 draw_ns=32500 undo_ns=200 redo_ns=30500 bytes=636400
+history n=92 draw_ns=32200 undo_ns=200 redo_ns=30500 bytes=642516
+history n=93 draw_ns=32000 undo_ns=300 redo_ns=30600 bytes=648632
+history n=94 draw_ns=32000 undo_ns=300 redo_ns=30500 bytes=654748
+history n=95 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=660864
+history n=96 draw_ns=32100 undo_ns=300 redo_ns=30500 bytes=666980
+history n=97 draw_ns=31900 undo_ns=300 redo_ns=30600 bytes=673096
+history n=98 draw_ns=32000 undo_ns=300 redo_ns=30600 bytes=679212
+history n=99 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=685328
+history n=100 draw_ns=32200 undo_ns=200 redo_ns=30500 bytes=691444
+history n=101 draw_ns=32300 undo_ns=300 redo_ns=38100 bytes=697560
+history n=102 draw_ns=32200 undo_ns=200 redo_ns=30500 bytes=703676
+history n=103 draw_ns=32100 undo_ns=300 redo_ns=30500 bytes=709792
+history n=104 draw_ns=32300 undo_ns=200 redo_ns=30600 bytes=715908
+history n=105 draw_ns=32200 undo_ns=200 redo_ns=30500 bytes=722024
+history n=106 draw_ns=32200 undo_ns=300 redo_ns=30600 bytes=728140
+history n=107 draw_ns=38400 undo_ns=300 redo_ns=44000 bytes=734256
+history n=108 draw_ns=52800 undo_ns=300 redo_ns=40800 bytes=740372
+history n=109 draw_ns=42400 undo_ns=300 redo_ns=36100 bytes=746488
+history n=110 draw_ns=43100 undo_ns=400 redo_ns=34700 bytes=752604
+history n=111 draw_ns=64000 undo_ns=400 redo_ns=41100 bytes=758720
+history n=112 draw_ns=44000 undo_ns=300 redo_ns=31700 bytes=764836
+history n=113 draw_ns=43300 undo_ns=500 redo_ns=35500 bytes=770952
+history n=114 draw_ns=39900 undo_ns=600 redo_ns=35000 bytes=777068
+history n=115 draw_ns=43400 undo_ns=400 redo_ns=44800 bytes=783184
+history n=116 draw_ns=48400 undo_ns=400 redo_ns=45200 bytes=789300
+history n=117 draw_ns=34300 undo_ns=300 redo_ns=30600 bytes=795416
+history n=118 draw_ns=32800 undo_ns=300 redo_ns=30500 bytes=801532
+history n=119 draw_ns=32800 undo_ns=300 redo_ns=30600 bytes=807648
+history n=120 draw_ns=33000 undo_ns=300 redo_ns=30600 bytes=813764
+history n=121 draw_ns=33200 undo_ns=200 redo_ns=30600 bytes=819880
+history n=122 draw_ns=32500 undo_ns=300 redo_ns=30600 bytes=825996
+history n=123 draw_ns=33100 undo_ns=300 redo_ns=30600 bytes=832112
+history n=124 draw_ns=32800 undo_ns=300 redo_ns=30500 bytes=838228
+history n=125 draw_ns=32700 undo_ns=300 redo_ns=30600 bytes=844344
+history n=126 draw_ns=32900 undo_ns=300 redo_ns=30600 bytes=850460
+history n=127 draw_ns=33300 undo_ns=300 redo_ns=30500 bytes=856576
+history n=128 draw_ns=32900 undo_ns=300 redo_ns=30600 bytes=862692
+history n=129 draw_ns=33300 undo_ns=300 redo_ns=33500 bytes=868808
+history n=130 draw_ns=32300 undo_ns=200 redo_ns=30500 bytes=874924
+history n=131 draw_ns=32400 undo_ns=200 redo_ns=30500 bytes=881040
+history n=132 draw_ns=67000 undo_ns=300 redo_ns=30600 bytes=887156
+history n=133 draw_ns=32800 undo_ns=300 redo_ns=31500 bytes=893272
+history n=134 draw_ns=32600 undo_ns=300 redo_ns=30500 bytes=899388
+history n=135 draw_ns=34700 undo_ns=300 redo_ns=30600 bytes=905504
+history n=136 draw_ns=32600 undo_ns=300 redo_ns=30500 bytes=911620
+history n=137 draw_ns=34400 undo_ns=200 redo_ns=30500 bytes=917736
+history n=138 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=923852
+history n=139 draw_ns=32300 undo_ns=300 redo_ns=30500 bytes=929968
+history n=140 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=936084
+history n=141 draw_ns=32500 undo_ns=300 redo_ns=30600 bytes=942200
+history n=142 draw_ns=32000 undo_ns=300 redo_ns=30600 bytes=948316
+history n=143 draw_ns=32300 undo_ns=200 redo_ns=30500 bytes=954432
+history n=144 draw_ns=32300 undo_ns=300 redo_ns=30500 bytes=960548
+history n=145 draw_ns=34400 undo_ns=300 redo_ns=30500 bytes=966664
+history n=146 draw_ns=32300 undo_ns=200 redo_ns=30500 bytes=972780
+history n=147 draw_ns=34800 undo_ns=200 redo_ns=30500 bytes=978896
+history n=148 draw_ns=32500 undo_ns=300 redo_ns=30600 bytes=985012
+history n=149 draw_ns=33600 undo_ns=300 redo_ns=30500 bytes=991128
+history n=150 draw_ns=32000 undo_ns=300 redo_ns=30600 bytes=997244
+history n=151 draw_ns=33500 undo_ns=300 redo_ns=30500 bytes=1003360
+history n=152 draw_ns=33600 undo_ns=300 redo_ns=30600 bytes=1009476
+history n=153 draw_ns=63900 undo_ns=300 redo_ns=30600 bytes=1015592
+history n=154 draw_ns=33600 undo_ns=200 redo_ns=36900 bytes=1021708
+history n=155 draw_ns=33800 undo_ns=300 redo_ns=30500 bytes=1027824
+history n=156 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=1033940
+history n=157 draw_ns=33800 undo_ns=200 redo_ns=30500 bytes=1040056
+history n=158 draw_ns=32300 undo_ns=200 redo_ns=30500 bytes=1046172
+history n=159 draw_ns=32400 undo_ns=300 redo_ns=30500 bytes=1052288
+history n=160 draw_ns=32300 undo_ns=300 redo_ns=30500 bytes=1058404
+history n=161 draw_ns=33800 undo_ns=300 redo_ns=30500 bytes=1064520
+history n=162 draw_ns=32300 undo_ns=300 redo_ns=30500 bytes=1070636
+history n=163 draw_ns=33600 undo_ns=200 redo_ns=30500 bytes=1076752
+history n=164 draw_ns=32300 undo_ns=300 redo_ns=32500 bytes=1082868
+history n=165 draw_ns=34000 undo_ns=300 redo_ns=30600 bytes=1088984
+history n=166 draw_ns=32300 undo_ns=300 redo_ns=30500 bytes=1095100
+history n=167 draw_ns=33700 undo_ns=300 redo_ns=30600 bytes=1101216
+history n=168 draw_ns=33700 undo_ns=300 redo_ns=30600 bytes=1107332
+history n=169 draw_ns=32900 undo_ns=300 redo_ns=30600 bytes=1113448
+history n=170 draw_ns=32400 undo_ns=300 redo_ns=30500 bytes=1119564
+history n=171 draw_ns=34300 undo_ns=200 redo_ns=30500 bytes=1125680
+history n=172 draw_ns=33500 undo_ns=300 redo_ns=30500 bytes=1131796
+history n=173 draw_ns=33400 undo_ns=300 redo_ns=30500 bytes=1137912
+history n=174 draw_ns=60100 undo_ns=200 redo_ns=30500 bytes=1144028
+history n=175 draw_ns=33500 undo_ns=300 redo_ns=30500 bytes=1150144
+history n=176 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=1156260
+history n=177 draw_ns=34500 undo_ns=300 redo_ns=30500 bytes=1162376
+history n=178 draw_ns=32400 undo_ns=200 redo_ns=30600 bytes=1168492
+history n=179 draw_ns=33800 undo_ns=300 redo_ns=30600 bytes=1174608
+history n=180 draw_ns=32700 undo_ns=300 redo_ns=30600 bytes=1180724
+history n=181 draw_ns=33900 undo_ns=300 redo_ns=30500 bytes=1186840
+history n=182 draw_ns=39500 undo_ns=300 redo_ns=30600 bytes=1192956
+history n=183 draw_ns=34100 undo_ns=300 redo_ns=30500 bytes=1199072
+history n=184 draw_ns=33900 undo_ns=300 redo_ns=30500 bytes=1205188
+history n=185 draw_ns=32400 undo_ns=200 redo_ns=30600 bytes=1211304
+history n=186 draw_ns=32600 undo_ns=300 redo_ns=30500 bytes=1217420
+history n=187 draw_ns=33800 undo_ns=300 redo_ns=30500 bytes=1223536
+history n=188 draw_ns=32400 undo_ns=200 redo_ns=30500 bytes=1229652
+history n=189 draw_ns=32800 undo_ns=300 redo_ns=30500 bytes=1235768
+history n=190 draw_ns=33600 undo_ns=200 redo_ns=30500 bytes=1241884
+history n=191 draw_ns=32600 undo_ns=300 redo_ns=30600 bytes=1248000
+history n=192 draw_ns=32200 undo_ns=300 redo_ns=30600 bytes=1254116
+history n=193 draw_ns=33300 undo_ns=300 redo_ns=30600 bytes=1260232
+history n=194 draw_ns=33600 undo_ns=300 redo_ns=30600 bytes=1266348
+history n=195 draw_ns=83200 undo_ns=300 redo_ns=30600 bytes=1272464
+history n=196 draw_ns=32400 undo_ns=300 redo_ns=30600 bytes=1278580
+history n=197 draw_ns=32300 undo_ns=300 redo_ns=30600 bytes=1284696
+history n=198 draw_ns=33500 undo_ns=300 redo_ns=30500 bytes=1290812
+history n=199 draw_ns=32500 undo_ns=300 redo_ns=30500 bytes=1296928
+replay n=0 undo_ns=14756700
+replay n=1 undo_ns=13971300
+replay n=2 undo_ns=13393500
+ok
+test ocr::tests::installed_languages ... ocr init_us=19132 bitmap_us=7247 recognition_us=10475
+ocr language=en-US trial=0 total_us=37478 success=true exact=true
+ocr init_us=775 bitmap_us=154 recognition_us=3724
+ocr language=en-US trial=1 total_us=5332 success=true exact=true
+ocr init_us=1046 bitmap_us=261 recognition_us=3479
+ocr language=en-US trial=2 total_us=5679 success=true exact=true
+ocr init_us=1907 bitmap_us=153 recognition_us=9848
+ocr language=ru trial=0 total_us=12503 success=true exact=true
+ocr init_us=1288 bitmap_us=192 recognition_us=4021
+ocr language=ru trial=1 total_us=6221 success=true exact=true
+ocr init_us=893 bitmap_us=240 recognition_us=4726
+ocr language=ru trial=2 total_us=6442 success=true exact=true
+ok
+test redact::tests::profile ... ok
+test stitch::tests::profile ... stitch trial=0 ns=4858300 peak_image_bytes=27648000
+stitch trial=1 ns=4344700 peak_image_bytes=27648000
+stitch trial=2 ns=3999300 peak_image_bytes=27648000
+stitch trial=3 ns=4538700 peak_image_bytes=27648000
+stitch trial=4 ns=4893400 peak_image_bytes=27648000
+stitch trial=5 ns=5076700 peak_image_bytes=27648000
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 1.09s

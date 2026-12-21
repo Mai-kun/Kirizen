@@ -1,5 +1,7 @@
 # Development roadmap
 
+**Current · Phase 13** prepares v0.1.0 for conditional publication. The owner selected Inno Setup and approved three policy choices and independent clipboard privacy controls. [Report](research/PHASE_13_RELEASE_REPORT.md) and [release matrix](research/phase_13/MATRIX.md). Keep private build history separate. Do not start a subsequent milestone.
+
 This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Implementation requires separate authorization. Each exit requires reviewed deliverables, actual test evidence, stated gaps and a decision to proceed. Preserve [performance objectives](PERFORMANCE.md) throughout. A missed objective requires analysis and owner review before any weakening.
 
 Windows-first delivery includes a Linux compatibility review for each significant design decision starting now. [ADR 0002](adr/0002-platform-strategy.md) approves the targets. The Linux start point may be revisited with the owner as architecture readiness and priorities change.
