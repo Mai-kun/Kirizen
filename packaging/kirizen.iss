@@ -280,6 +280,26 @@ begin
   if Result <> '' then Log(Result);
 end;
 
+{ The shell may still have the newly created link open. Do not retry
+  against a changed link or lose the user's replacement. }
+function RemoveOwnLink(Index: Integer): Boolean;
+var
+  Attempt, Error: Integer;
+begin
+  Result := False;
+  for Attempt := 1 to 30 do begin
+    if not OwnLink(Index) then Exit;
+    if DeleteFile(LinkPath(Index)) then begin
+      Result := True;
+      Exit;
+    end;
+    Error := DLLGetLastError;
+    Log(Format('Shortcut %d removal error %d', [Index, Error]));
+    if (Error <> 5) and (Error <> 32) and (Error <> 33) then Exit;
+    Sleep(100);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   I: Integer;
@@ -287,7 +307,7 @@ begin
   if CurStep <> ssPostInstall then Exit;
   for I := 0 to DesktopIndex do begin
     if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then begin
-      if OwnLink(I) and not DeleteFile(LinkPath(I)) then
+      if OwnLink(I) and not RemoveOwnLink(I) then
         SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK)
       else RegDeleteValue(HKA, UninstallKey, LinkKey(I));
     end else if not RegWriteStringValue(HKA, UninstallKey, LinkKey(I),
@@ -383,7 +403,7 @@ begin
   if CurUninstallStep <> usUninstall then Exit;
   Kept := False;
   for I := 0 to DesktopIndex do
-    if OwnLink(I) and not DeleteFile(LinkPath(I)) then Kept := True;
+    if OwnLink(I) and not RemoveOwnLink(I) then Kept := True;
   if SafeFolder(ExpandConstant('{#Menu}')) then RemoveDir(ExpandConstant('{#Menu}'));
 
   if not IsAdminInstallMode then begin
