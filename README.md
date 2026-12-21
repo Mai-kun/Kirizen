@@ -1,22 +1,27 @@
 # Kirizen
 
-**v0.1.0 downloads** · [Windows portable](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.0/kirizen-0.1.0-windows-x64-portable.zip) · [Experimental Linux screenshots and editor, no recorder](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.0/kirizen-0.1.0-experimental-linux-x86_64.tar.xz) · [Verify authenticity](docs/DISTRIBUTION.md#trust). Setup and AppImage are withheld.
-
 **English** · [Русский](README.ru.md)
 
-Kirizen is a free, open-source desktop app for screenshots and screen recording. Select part of the screen, mark it up, copy it or save it to a file. You can also recognize text, pick a color or record an MP4 or a short silent GIF. These tools work offline, without an account or telemetry.
+Kirizen is a free, open-source screenshot app. Select part of the screen, annotate it, copy it or save it to a file. You can also recognize text and pick colors. On Windows, record an MP4 or a short silent GIF. These tools work offline, without an account or telemetry.
 
-**v0.1.0 · Early access.** [Browse GitHub Releases](https://github.com/Mai-kun/Kirizen/releases) for downloads, release notes and verification files. Check the **Assets** list for each prerelease. A source archive contains code to build yourself. Only the application packages listed for that release are available to run.
+## Download v0.1.1 · Early access
+
+| Platform | Download | Get started |
+| --- | --- | --- |
+| Windows 11 x64 | **[Installer](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-windows-x64-setup.exe)** · Recommended | Install for your account and open **Kirizen Settings** from Start. |
+| Windows 11 x64 | [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-windows-x64-portable.zip) | Extract to a new private folder and run `kirizen-settings.exe`. |
+| Linux x86-64 · Experimental | [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-experimental-linux-x86_64.AppImage) | Make the file executable and run it with `--settings`. |
+| Linux x86-64 · Experimental | [Native archive](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-experimental-linux-x86_64.tar.xz) | Extract and run `./check-runtime.sh`, then `./kirizen --settings`. |
+
+[Release notes](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.1) · [Verify your download](docs/DISTRIBUTION.md#trust) · [Licenses and release metadata](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/release-metadata.zip)
 
 ## Get started
 
-**Windows 11 x64** is the primary platform. For the portable edition, look for `kirizen-0.1.0-windows-x64-portable.zip`. Verify the download using the release instructions. Extract into a fresh, writable local folder under your control. Keep the four programs and `kirizen.portable` together. Run `kirizen-settings.exe` for setup or `kirizen.exe` for an immediate capture.
-
 The Windows programs have **no Authenticode signature**. Follow Windows security warnings. Use a trusted source for the first download. A SHA-256 checksum alone cannot establish who published it.
 
-Windows needs the x64 Visual C++ runtime. Windows OCR requires local languages and can be unavailable without packaged app identity. The recorder also needs Media Foundation, even for GIF. Keep private 0.1.1 and 0.1.2 installations separate. See the [Windows installation and removal guide](docs/DISTRIBUTION.md) before switching packages.
+Windows needs the x64 Visual C++ runtime. Windows OCR requires local languages and can be unavailable without packaged app identity. The recorder also needs Media Foundation, even for GIF. In the portable edition, keep the four programs and `kirizen.portable` together. See the [installation and removal guide](docs/DISTRIBUTION.md) before switching packages.
 
-Installer and experimental Linux downloads may be absent from a prerelease. Linux x86-64 builds depend on [host libraries](linux/DEPENDENCIES.md). From a native build or extracted Linux archive, run `./kirizen --settings`. For an AppImage, make the verified file executable and pass `--settings`.
+**Upgrading from public v0.1.0?** Download v0.1.1 manually once. The older updater skips this version number because it was reserved for a private build. Save your work, stop the listener and close Kirizen. For Portable, extract to a fresh folder and copy your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` folder before first launch. Keep the original folder. Setup uses a separate Windows profile under `%LOCALAPPDATA%\Kirizen`. Linux stores preferences and history outside the package in your XDG directories. Keep historical private 0.1.1 and 0.1.2 builds separate.
 
 ## First steps on Windows
 
@@ -59,7 +64,7 @@ Choose a new local file. **Ctrl+Alt+F10** pauses or resumes and **Ctrl+Alt+F11**
 
 ## Experimental Linux
 
-Native desktop testing is still pending. Use `./kirizen --diagnose` to inspect available features. Run `./kirizen` for one capture, `./kirizen --record` for recording or `./kirizen --listen` for shortcuts. Where granted, **Ctrl+Shift+F8** captures and **Ctrl+Shift+F9** quits the listener. The optional tour is available in Settings.
+Both downloads include screenshot and editing tools and depend on [host libraries](linux/DEPENDENCIES.md). The Linux recorder is available only in a full source build. Native desktop testing is still pending. Use `./kirizen --diagnose` to inspect available features. Run `./kirizen` for one capture or `./kirizen --listen` for shortcuts. For AppImage, substitute its executable path for `./kirizen`. Where granted, **Ctrl+Shift+F8** captures and **Ctrl+Shift+F9** quits the listener.
 
 X11 captures visible desktop pixels. On Wayland the desktop controls permissions, sources and shortcuts. The portal may leave a screenshot outside Kirizen history. Paste while the clipboard window is open. Linux clipboard managers may retain or sync copies. See the [Linux guide](linux/USAGE.md).
 
@@ -76,7 +81,7 @@ In Kirizen Settings, open **About** on Windows or **General** on Linux. Updates 
 - **Automatic checks** look for updates when you reopen Settings. You decide whether to download and install.
 - **Unattended updates** require explicit opt-in. When you reopen Settings, Kirizen can download a verified update and install it on close without asking again. Select manual mode and save to turn automation off.
 
-In-app installation is limited to qualified portable packages. The updater checks the release manifest's Ed25519 signature against the built-in public key and verifies the package's SHA-256 before installation. Installer-based Windows copies, AppImages and unsupported layouts require manual installation.
+Windows Portable and the Linux native archive support in-app installation. Windows installer copies and AppImages require manual upgrades. The updater checks the Ed25519 signature on `update.json` against its built-in key and verifies the package's SHA-256. For independent verification, find `release-1.der` in [the source tree](src/release-1.der) or `release-metadata.zip`. Check the [fingerprint](docs/adr/0013-signed-delivery.md) through a trusted channel.
 
 **Before closing Settings to apply an update**, finish work, close all other Kirizen windows and stop the listener. If Kirizen is busy or lacks write access, correct the problem and retry. After an interruption, check the installed version. If the files may be incomplete, keep the old directory and extract a verified package to a new private folder. Transfer only your own settings, history and documents.
 

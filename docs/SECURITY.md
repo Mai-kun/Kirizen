@@ -1,6 +1,6 @@
 # Threat model and privacy defaults
 
-## v0.1.0 exceptions and limits
+## Early-access exceptions and limits
 
 [ADR 0012](adr/0012-early-access.md) supersedes previous blanket clipboard exclusion for image copies only on Windows and the earlier unconditional per-version confirmation rule. Strict defaults remain. See [ADR 0013](adr/0013-signed-delivery.md) for portable update trust and key recovery. Keep the original ancestry and the revision map offline. The [history amendment](research/PHASE_13_1_HISTORY.md) retains the development sequence in one sanitized branch. Inspect reachable and unreachable objects, reflogs, archive members and binary path strings separately. Never sign from an unattended local rehearsal. See the [privacy review](research/phase_13/PRIVACY.md).
 

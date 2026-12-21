@@ -1,10 +1,10 @@
 # Verification strategy
 
-## v0.1.0 release checks
+## v0.1.1 release checks
 
-The [publication record](research/PHASE_13_2_PUBLICATION.md) supersedes previous asset selections. Run Python 3.11+ and OpenSSL 3 with the native Rust gate. The portable replacement test calls python on Windows or python3 on Linux to generate a synthetic v0.2.0 without using production credentials. Run python -B packaging/test_manifest132.py and the existing privacy, update and integrity suites. Never substitute a live profile for the disposable installation or clipboard gate.
+The [publication record](research/release_0_1_1/VERIFICATION.md) supersedes previous asset selections. Run Python 3.11+ and OpenSSL 3 with the native Rust gate. The portable replacement test calls python on Windows or python3 on Linux to generate a synthetic v0.2.0 without using production credentials. Run python -B packaging/test_manifest132.py and the existing privacy, update and integrity suites. Never substitute a live profile for the disposable installation or clipboard gate.
 
-Use the [reproduction procedure](research/phase_13/REPRODUCE.md) and [coverage matrix](research/phase_13/MATRIX.md). Test installer state changes only in a dedicated guest. Never substitute host installation or an interactive clipboard for isolated checks. Authenticated synthetic fixtures cannot authorize production updates.
+Use the [reproduction procedure](research/phase_13/REPRODUCE.md) and [coverage matrix](research/phase_13/MATRIX.md). Prefer a disposable Windows 11 guest. A temporary per-user host test requires specific consent and isolation from existing data. Never use a personal clipboard. Authenticated synthetic fixtures cannot authorize production updates.
 
 Run the [focused Windows gate](research/phase_8_1/REPRODUCE.md) with the verified [Phase 8 control](research/PHASE_8_REPORT.md). Preserve earlier controls. Use only disposable portable preferences, synthetic windows and a vacant foreground. Use only generated audio and approved synthetic pixels for media checks. Never open a live microphone, sample private audio or publish the personal clipboard. Inspect decoded timing and media content. Use only isolated, non-default playback for real loopback. [Performance](PERFORMANCE.md) defines event letters, measurement conditions, sampling, distributions and shortfall handling. Follow the [security model](SECURITY.md) for all fixtures and traces.
 
@@ -206,7 +206,7 @@ Run from the root as an ordinary user with the [native prerequisites](../linux/D
 1. Run `bash linux/build.sh gate`. This checks Rust formatting, strict release library Clippy, locked tests, static linking, C warnings as errors, mixer and codec fixtures. Windows binaries are separate Cargo targets. The Linux build uses the library only.
 2. With KIRIZEN_CODEC_FIXTURE pointing to a fresh, absent child under a private temporary directory, run `cargo test --locked --release --lib -- --ignored --test-threads=1` through the manager. Remove only the synthetic fixtures. Inspect both ELF files with file, readelf and ldd.
 3. Run `bash linux/smoke.sh /absolute/path/to/release` on these prebuilt files. This needs Xvfb, xauth, xdotool, dbus-run-session, Python 3 and Xlib. Use the wrapper to isolate the display, clipboard, home, session bus and audio. Never aim smoke.py at a personal desktop.
-4. Provide absolute APPIMAGETOOL and APPIMAGE_RUNTIME paths for local reviewed tools. Run `bash linux/package.sh /absolute/path/to/release /fresh/output` through the manager, then `bash linux/check-package.sh /absolute/path/to/release /fresh/output` for the locally built packages. Check against a separately retained manifest. The test extracts and runs unprivileged. FUSE and desktop integration remain unqualified.
+4. Use squashfs-tools and the [pinned APPIMAGE_RUNTIME](APPIMAGE.md) with its adjacent license file. Set KIRIZEN_STILLS=1 throughout for public packages. Run `bash linux/package.sh /absolute/path/to/release /fresh/output` through the manager, then `bash linux/check-package.sh /absolute/path/to/release /fresh/output` for the locally built packages. Check against a separately retained manifest. The test extracts and runs unprivileged. FUSE and desktop integration remain unqualified.
 
 [Gate evidence](research/PHASE_9_11_REPORT.md) records Windows frozen builds and applicable profiles. Desktop testing deferred in the current authorization includes the native Wayland and X11 checks described above.
 

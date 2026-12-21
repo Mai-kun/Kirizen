@@ -21,3 +21,6 @@ docs/research/phase_13_2/*.json text eol=lf
 docs/research/phase_13_2/SHA256SUMS* text eol=lf
 docs/research/phase_13_2/*.sig binary
 docs/research/phase_13_2/RELEASE.md text eol=lf
+docs/research/release_0_1_1/* text eol=lf
+docs/research/release_0_1_1/*.sig binary
+docs/APPIMAGE.md text eol=lf

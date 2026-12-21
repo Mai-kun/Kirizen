@@ -1,6 +1,6 @@
 # Development roadmap
 
-**Current · Phase 13.2** publishes the sanitized branch and independently qualified early-access assets. See the [publication record](research/PHASE_13_2_PUBLICATION.md). Installer and AppImage decisions remain independent. Stop at this milestone.
+**v0.1.1** · Four early-access formats and a consolidated metadata archive. See [distribution qualification](research/release_0_1_1/VERIFICATION.md). Preserve v0.1.0 and the one-time manual migration. No expansion of native Linux qualification.
 
 This sequence is revisable. [Requirements](REQUIREMENTS.md) determine scope. Implementation requires separate authorization. Each exit requires reviewed deliverables, actual test evidence, stated gaps and a decision to proceed. Preserve [performance objectives](PERFORMANCE.md) throughout. A missed objective requires analysis and owner review before any weakening.
 

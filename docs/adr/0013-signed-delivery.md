@@ -1,6 +1,8 @@
 # ADR 0013 · Per-format release gates and signed portable delivery
 
-**Decision for v0.1.0 early access.** This supersedes the discovery-only boundary in [0012](0012-early-access.md). Windows portable and experimental Linux screenshot archives have distinct payload lists. Setup and AppImage have no enabled installer. Reconsider them only after a guest lifecycle test and runtime provenance review respectively.
+**0.1.1 amendment.** The four early-access downloads now share one signed catalog. The Windows per-user installer passed its lifecycle checks and the [AppImage runtime](../APPIMAGE.md) was rebuilt from pinned sources. Installation from within Settings stays limited to qualified portable formats. Public keys are embedded and accompany the metadata ZIP. No client needs a separate DER download. The 0.1.0 client rejects the former private number 0.1.1 even with a valid signature. Migrate once manually. The new client reserves only 0.1.2 and still requires a strictly newer signed public release. Preserve private installations and their data separately.
+
+**Original decision for v0.1.0 early access.** This supersedes the discovery-only boundary in [0012](0012-early-access.md). Windows portable and experimental Linux screenshot archives have distinct payload lists. Setup and AppImage have no enabled installer. Reconsider them only after a guest lifecycle test and runtime provenance review respectively.
 
 ## Trust and limits
 

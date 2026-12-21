@@ -1,0 +1,19 @@
+{
+  "version": "0.1.1",
+  "platform": "Windows x64",
+  "signed": false,
+  "public": false,
+  "payload": {
+    "kirizen.exe": "777122fdd24b1dd04bce49cdf0fd41e4d0a02489296712c20aa0190a2d96e40a",
+    "kirizen-settings.exe": "97b1d92a909654309eb75f1931befb807b9445d15fd3f21d5574810fe38f08c4",
+    "kirizen-listener.exe": "ebb7057e13e74400f0bf663c0a8f26bde70bdb2b9762fad5796acff726ab0763",
+    "kirizen-recorder.exe": "d3fb9e87461788d4fd4d6eeab2e9120a181c30d0f762be846f01d270a0c527fc",
+    "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+    "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+    "USAGE.md": "fd7ad91b17f0a6789bfceff082a9c50ac621886914793934b3278236dccc3529"
+  },
+  "artifacts": {
+    "kirizen-0.1.1-windows-x64-portable.zip": "650521ef286aa5992317d484565e2e1535efbd566d02e3fcda3bb7eb34f639d8",
+    "kirizen-0.1.1-windows-x64-setup.exe": "531bf1fd8a6fd100ca1066d875186d601fdb163aa92ed8e6b50bf3a5f5968825"
+  }
+}

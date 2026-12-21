@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1 · Distribution and updates
+
+- Windows 11 x64 users can choose the recommended per-user Inno Setup installer or the portable ZIP. Windows programs remain unsigned by Authenticode.
+- Experimental Linux x86-64 downloads offer AppImage and tar.xz. Both include screenshot and editing tools. Recording remains a full source build option on Linux.
+- [Release notes and downloads](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.1) are together. Additional notices, the public key and dependency inventory are in `release-metadata.zip`. Checksums, the update manifest and its Ed25519 signature remain separate.
+- **Upgrade from public v0.1.0 manually.** Its updater skips version 0.1.1 because that number was historically private. See the [migration instructions](README.md#get-started) before switching. Keep private 0.1.1 and 0.1.2 installations separate. Windows Portable and the Linux native archive retain manual checks, automatic checks with confirmation and optional unattended updates. Installer and AppImage users install upgrades manually.
+
 ## v0.1.0 · Early access
 
 Kirizen captures and annotates screenshots, recognizes text with local language

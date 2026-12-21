@@ -1,0 +1,47 @@
+{
+  "assets": {
+    "kirizen-0.1.1-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "32b59b72a5e3363e65084a34507d02cf465a8b401e9d20c6f1d68878089e5f32",
+      "size": 1655424
+    },
+    "kirizen-0.1.1-experimental-linux-x86_64.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "516f26453a56f1a2fdde9c1f4f8689faf6e8f9c9679c53146ff2623e5865c2d6",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "64f4018e1ddb6e0bb7a12484114468a03227c5d817ee00f97eb0dd4d12950ece",
+        "check-runtime.sh": "0a6540becdd0e2f2442844810eb9db068c28d3cfc2cc2712f9337d0dca52b085",
+        "kirizen": "f2fb06fb8b99e53cb9e546c8f87a2413ecc89639bdb5d902701adb9c50ebf06f"
+      },
+      "sha256": "6770e693f88d6a3a6ed2835b71ca329712d735a74ad0ed5438c2d7a9c1f9ce53",
+      "size": 1287396
+    },
+    "kirizen-0.1.1-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "fd7ad91b17f0a6789bfceff082a9c50ac621886914793934b3278236dccc3529",
+        "kirizen-listener.exe": "ebb7057e13e74400f0bf663c0a8f26bde70bdb2b9762fad5796acff726ab0763",
+        "kirizen-recorder.exe": "d3fb9e87461788d4fd4d6eeab2e9120a181c30d0f762be846f01d270a0c527fc",
+        "kirizen-settings.exe": "97b1d92a909654309eb75f1931befb807b9445d15fd3f21d5574810fe38f08c4",
+        "kirizen.exe": "777122fdd24b1dd04bce49cdf0fd41e4d0a02489296712c20aa0190a2d96e40a",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "650521ef286aa5992317d484565e2e1535efbd566d02e3fcda3bb7eb34f639d8",
+      "size": 2292770
+    },
+    "kirizen-0.1.1-windows-x64-setup.exe": {
+      "files": {},
+      "sha256": "531bf1fd8a6fd100ca1066d875186d601fdb163aa92ed8e6b50bf3a5f5968825",
+      "size": 4448563
+    }
+  },
+  "channel": "early-access",
+  "expires": 1813376067,
+  "issued": 1797824067,
+  "notes": "| Download · Скачать | Platform · Платформа |\n| --- | --- |\n| [Windows installer · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-windows-x64-setup.exe) | **Recommended · Рекомендуется** · Windows 11 x64 |\n| [Windows Portable · ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-windows-x64-portable.zip) | Windows 11 x64 |\n| [Linux AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-experimental-linux-x86_64.AppImage) | x86-64 · Experimental · Экспериментальная версия |\n| [Linux native · tar.xz](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.1/kirizen-0.1.1-experimental-linux-x86_64.tar.xz) | x86-64 · Experimental · Экспериментальная версия |\n\n### Install\n\n- **Windows** — Run Setup for your account or extract the ZIP into a new private folder. Open Kirizen Settings. Windows executables have no Authenticode signature. Respect SmartScreen and your system's security policy.\n- **Linux** — Make the AppImage executable with `chmod +x` and launch it with `--settings`, or extract the archive and run `./check-runtime.sh` then `./kirizen --settings`. Both need [host libraries](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/linux/DEPENDENCIES.md) and include screenshot and editing tools only. The AppImage also needs libfuse3. Use the archive if mounting fails.\n- **Updating from 0.1.0** — Download manually once. The older updater reserves this version number for a former private build. Close all Kirizen windows and the listener. Keep your previous folder for rollback. For Windows Portable copy your settings.ini, recorder.ini and history folder into the new portable folder. Linux keeps XDG data separately. Keep historical private builds separate.\n\n### Установка\n\n- **Windows** — Запустите установщик для текущего пользователя или распакуйте ZIP в новую личную папку. Откройте настройки Kirizen. У программ нет подписи Authenticode. Соблюдайте предупреждения SmartScreen и требования безопасности вашей системы.\n- **Linux** — Разрешите запуск AppImage командой `chmod +x` и откройте файл с параметром `--settings`. Для архива распакуйте файлы, запустите `./check-runtime.sh`, затем `./kirizen --settings`. Обе сборки требуют системных библиотек и содержат только инструменты для снимков экрана и редактирования. Для AppImage нужна libfuse3. Если образ не монтируется, используйте архив.\n- **Переход с 0.1.0** — Один раз скачайте обновление вручную. В старой версии этот номер зарезервирован для частной сборки. Закройте Kirizen и завершите работу фонового процесса. Сохраните прежнюю папку для отката. Для Windows Portable перенесите свои settings.ini, recorder.ini и папку истории в новую папку. В Linux данные XDG хранятся отдельно. Не заменяйте старые частные сборки.\n\n### Early access · Ранний доступ\n\nWindows recording can stall with Auto. Try software encoding. Audio, multi-monitor cursor exclusion and reserved shortcuts depend on the system. The activation latency goals remain open. Linux desktop qualification is pending. See [limitations and setup](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/README.md) · [Инструкции и ограничения](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/README.ru.md).\n\n### Verification · Проверка\n\n[Verification instructions](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/docs/DISTRIBUTION.md#trust) · **update.json** and **update.json.sig** authenticate all four packages using the pinned Ed25519 key. **SHA256SUMS.txt** checks file integrity. **release-metadata.zip** contains the public key, dependency inventory and notices. Setup and AppImage upgrades are manual. Automatic installation is off by default.\n",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.1.1"
+}
