@@ -23,3 +23,6 @@ recorder.tmp-*
 *.hdmp
 Thumbs.db
 Desktop.ini
+
+# An untracked local archive may contain pre-sanitization history.
+/archive.zip
