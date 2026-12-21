@@ -132,6 +132,9 @@ fn request() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    if !kirizen::updates::lease() {
+        return ExitCode::FAILURE;
+    }
     mark("main");
     set_language(config::Language::System);
     let result = request();

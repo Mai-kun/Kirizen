@@ -537,6 +537,9 @@ fn cancel_selection(child: &Child) {
 }
 
 fn main() -> ExitCode {
+    if !kirizen::updates::lease() {
+        return ExitCode::FAILURE;
+    }
     if let Some(result) = menu_mode() {
         return result;
     }

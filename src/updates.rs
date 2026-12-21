@@ -1,5 +1,15 @@
-//! Settings-only discovery. GitHub descriptions are untrusted plain text.
-//! There is deliberately no executable URL, installation or shell action here.
+//! GitHub discovery and authenticated portable delivery. Only Settings checks.
+mod archive;
+mod delivery;
+#[cfg(windows)]
+mod helper;
+mod transaction;
+use delivery::check;
+#[cfg(windows)]
+pub use delivery::commit;
+pub use delivery::lease;
+#[cfg(windows)]
+pub use helper::dispatch;
 use semver::Version;
 use serde_json::Value;
 use std::{
@@ -115,18 +125,48 @@ fn client() -> Option<(PathBuf, &'static str)> {
 }
 
 fn fetch() -> Result<Option<(Version, String)>, ()> {
-    let (path, suffix) = client().ok_or(())?;
+    let (_, suffix) = client().ok_or(())?;
+    resolve(&get(API, LIMIT, false)?, true, suffix)
+}
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static RECEIVED: AtomicUsize = AtomicUsize::new(0);
+static CURL: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+// Settings serializes jobs. A caller can cancel only the child it launched.
+#[cfg_attr(target_os = "linux", unsafe(no_mangle))]
+extern "C" fn kz_transfer(cancel: i32) -> usize {
+    if cancel > 0 {
+        CANCEL.store(true, Ordering::Release);
+        if let Ok(mut slot) = CURL.lock()
+            && let Some(proc) = slot.as_mut()
+        {
+            let _ = proc.kill();
+        }
+    } else if cancel < 0 {
+        CANCEL.store(false, Ordering::Release);
+        RECEIVED.store(0, Ordering::Release);
+    }
+    RECEIVED.load(Ordering::Acquire)
+}
+fn get(url: &str, limit: usize, redirect: bool) -> Result<Vec<u8>, ()> {
+    if CANCEL.load(Ordering::Acquire) {
+        return Err(());
+    }
+    let (path, _) = client().ok_or(())?;
     let mut cmd = Command::new(path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    // No curlrc, credentials, redirects, file protocols or URL from a response.
+    // Only GitHub assets may redirect over HTTPS. No curlrc or shell.
+    cmd.arg("-q");
+    if redirect {
+        cmd.args(["--location", "--max-redirs", "3", "--proto-redir", "=https"]);
+    }
     let mut child = cmd
         .env_remove("SSLKEYLOGFILE")
         .args([
-            "-q",
             "--silent",
             "--fail",
             "--proto",
@@ -134,12 +174,12 @@ fn fetch() -> Result<Option<(Version, String)>, ()> {
             "--connect-timeout",
             "4",
             "--max-time",
-            "10",
+            if redirect { "90" } else { "10" },
             "--max-filesize",
-            &LIMIT.to_string(),
+            &limit.to_string(),
             "--write-out",
             "%{http_code}",
-            API,
+            url,
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -147,20 +187,32 @@ fn fetch() -> Result<Option<(Version, String)>, ()> {
         .spawn()
         .map_err(|_| ())?;
     let mut bytes = Vec::new();
-    let read = child.stdout.take().ok_or(()).and_then(|out| {
-        out.take((LIMIT + 4) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ())
-    });
-    if read.is_err() || bytes.len() > LIMIT + 3 {
+    let mut pipe = child.stdout.take().ok_or(())?;
+    *CURL.lock().map_err(|_| ())? = Some(child);
+    let read = (|| {
+        let mut buf = [0; 16384];
+        while bytes.len() <= limit + 3 && !CANCEL.load(Ordering::Acquire) {
+            let n = pipe.read(&mut buf).map_err(|_| ())?;
+            if n == 0 {
+                return Ok(());
+            }
+            RECEIVED.fetch_add(n, Ordering::Relaxed);
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        Err(())
+    })();
+    drop(pipe);
+    let mut child = CURL.lock().map_err(|_| ())?.take().ok_or(())?;
+    if read.is_err() || bytes.len() > limit + 3 {
         let _ = child.kill();
     }
     if !child.wait().map_err(|_| ())?.success() {
         return Err(());
     }
     read?;
-    response(&bytes, suffix)
+    bytes.strip_suffix(b"200").map(|v| v.to_vec()).ok_or(())
 }
+#[cfg(test)]
 fn response(bytes: &[u8], suffix: &str) -> Result<Option<(Version, String)>, ()> {
     resolve(bytes.strip_suffix(b"200").ok_or(())?, true, suffix)
 }
@@ -172,55 +224,45 @@ fn only_complete_http_responses() {
     assert_eq!(response(b"[]200", "test"), Ok(None));
 }
 
-fn check(ru: bool, automatic: bool) -> String {
-    let tr = |en, rus| if ru { rus } else { en };
-    let info=match fetch(){
-        Err(())=>tr("Could not check GitHub. Check your connection and system curl, then retry from Settings.","Не удалось проверить GitHub. Проверьте соединение и curl, повторите из настроек.").to_string(),
-        Ok(None) if automatic=>return String::new(),
-        Ok(None)=>tr("No newer early-access package found.","Новых пакетов раннего доступа нет.").to_string(),
-        Ok(Some((v,notes)))=>format!("{} {v}\n{}\n\n{} {notes}",tr("Available","Доступна"),
-         tr("Publisher unverified. Installation disabled.","Издатель не проверен. Установка отключена."),tr("GitHub notes (excerpt):","Описание на GitHub (фрагмент):"))
-    };
-    format!(
-        "Kirizen {CURRENT} · {}\n\n{info}",
-        tr("Early access", "Ранний доступ")
-    )
-}
-
 #[cfg(windows)]
 mod dialog {
     use super::*;
     use std::sync::Mutex;
     use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
     pub const DONE: u32 = WM_APP + 28;
-    static JOB: Mutex<Option<std::thread::JoinHandle<String>>> = Mutex::new(None);
-    fn start(owner: HWND, ru: bool, auto: bool) {
+    type Job = (usize, bool, u8, std::thread::JoinHandle<String>);
+    static JOB: Mutex<Option<Job>> = Mutex::new(None);
+    fn start(owner: HWND, ru: bool, mode: u8) {
         let addr = owner as usize;
         let mut job = JOB.lock().unwrap();
         if job.is_some() {
             drop(job);
-            if !auto {
-                crate::notice::show(
-                    if ru {
-                        "Проверка уже выполняется."
-                    } else {
-                        "Already checking GitHub."
-                    },
-                    MB_OK,
-                );
+            if mode == 0 {
+                let kb = kz_transfer(0) / 1024;
+                let msg = if ru {
+                    format!("Получено {kb} КиБ. Отменить обновление?")
+                } else {
+                    format!("Received {kb} KiB. Cancel this update?")
+                };
+                if crate::notice::show(&msg, MB_YESNO | MB_DEFBUTTON2) == IDYES {
+                    kz_transfer(1);
+                    delivery::discard();
+                }
             }
             return;
         }
+        kz_transfer(-1);
         *job = std::thread::Builder::new()
             .spawn(move || {
-                let result = check(ru, auto);
+                let result = check(ru, mode);
                 // SAFETY: post a wakeup only, never pass pointers through the message.
                 unsafe {
                     PostMessageW(addr as HWND, DONE, 0, 0);
                 }
                 result
             })
-            .ok();
+            .ok()
+            .map(|task| (addr, ru, mode, task));
         if job.is_none() {
             drop(job);
             crate::notice::show(
@@ -234,21 +276,27 @@ mod dialog {
         }
     }
     pub fn show(owner: HWND, ru: bool) {
-        start(owner, ru, false)
+        start(owner, ru, 0)
     }
     pub fn opportunistic(owner: HWND, ru: bool, policy: u8) {
         if matches!(policy, 1 | 2) {
-            start(owner, ru, true)
+            start(owner, ru, policy)
         }
     }
     pub fn finish(display: bool) {
         let job = JOB.lock().unwrap().take();
-        if let Some(task) = job
+        if let Some((addr, ru, mode, task)) = job
             && let Ok(message) = task.join()
-            && display
+            && (display || mode >= 2)
             && !message.is_empty()
         {
-            crate::notice::show(&message, MB_OK);
+            if let Some(prompt) = message.strip_prefix('+') {
+                if crate::notice::show(prompt, MB_YESNO | MB_DEFBUTTON2) == IDYES {
+                    start(addr as HWND, ru, 3)
+                }
+            } else {
+                crate::notice::show(&message, MB_OK);
+            }
         }
     }
 }
@@ -260,7 +308,8 @@ pub use dialog::*;
 /// # Safety
 /// Caller must supply a writable, exclusive 2048-byte output for this call.
 unsafe extern "C" fn kz_update_check(ru: i32, auto: i32, out: *mut u8) {
-    let text = std::panic::catch_unwind(|| check(ru != 0, auto != 0)).unwrap_or_default();
+    let text = std::panic::catch_unwind(|| check(ru != 0, u8::try_from(auto).unwrap_or(0)))
+        .unwrap_or_default();
     let bytes = if text.len() < 2048 {
         text.as_bytes()
     } else {

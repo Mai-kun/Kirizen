@@ -40,7 +40,7 @@ def inventory():
     packages = tomllib.loads((ROOT/'Cargo.lock').read_text('utf8'))['package']
     locked = {(p['name'],p['version']) for p in packages if 'source' in p}
     text = (ROOT/'THIRD_PARTY_NOTICES.txt').read_text('utf8')
-    listed = set(re.findall(r'^([\w-]+) ([\d.]+) \(',text,re.M))
+    listed = set(re.findall(r'^([\w-]+) (\d[\w.+-]*) \(',text,re.M))
     if locked != listed:
         raise ValueError(f'Update license inventory for {locked ^ listed}')
     if 'Copyright (c) 2026 Mai-kun' not in (ROOT/'LICENSE').read_text('utf8'):

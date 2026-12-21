@@ -36,6 +36,9 @@ use windows_sys::{
 };
 
 fn main() {
+    if !kirizen::updates::lease() {
+        return;
+    }
     // SAFETY: set once, before creating any windows or acquisition threads.
     if unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } == 0 {
         error("Kirizen · DPI");

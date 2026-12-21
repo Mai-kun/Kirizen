@@ -23,6 +23,8 @@ jobs:
       - run: rustc --version --verbose
       - name: Fetch locked dependencies for the frozen gate
         run: cargo fetch --locked
+      - name: Verify signed fixture catalogs
+        run: python -B packaging/test_manifest132.py
       - name: Check notices, formatting, Clippy, tests and release binaries
         run: python -B packaging/candidate.py gate target/ci
 
@@ -47,6 +49,8 @@ jobs:
         run: python3 -B packaging/test_privacy.py
       - name: Rehearse offline updates with synthetic packages and disposable keys
         run: python3 -B packaging/test_update.py
+      - name: Verify signed fixture catalogs
+        run: python3 -B packaging/test_manifest132.py
       - name: Check Rust and native builds, unit tests and media fixtures
         run: bash linux/build.sh gate
       - name: Run isolated Xvfb desktop and recorder fixtures

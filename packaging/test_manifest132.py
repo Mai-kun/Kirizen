@@ -1,0 +1,136 @@
+"""Run with python -B packaging/test_manifest132.py. No production signing."""
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+import candidate
+import manifest132 as release
+import rehearse_update as recipes
+from test_update import make_release, snapshot
+
+
+VERSION = '0.2.0'
+ALL = list(recipes.targets(VERSION))
+NOTES = 'Test only.\nПроверка обновления.'
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.out = self.root / 'Проверка release'
+        self.files = make_release(self.out, VERSION)
+
+    def signer(self):
+        public, sign = self.enterContext(recipes.test_signer())
+        (self.root / 'public.pem').write_bytes(public)
+        recipes.openssl(self.root, 'pkey', '-pubin', '-in', 'public.pem',
+                        '-outform', 'DER', '-out', 'public.der')
+        self.enterContext(patch.object(release, 'KEY', self.root / 'public.der'))
+        return sign
+
+    def test_signed_inventory(self):
+        release.create(self.out, VERSION, ALL, NOTES)
+        path = self.out / release.JSON
+        raw = path.read_bytes()
+        doc = json.loads(raw)
+        self.assertEqual(doc['notes'], NOTES)
+        self.assertEqual(doc['expires'] - doc['issued'], 180 * 86400)
+        for kind, members in [('native', recipes.NATIVE),
+                              ('portable', set(candidate.FILES) | {candidate.MARKER}),
+                              ('inno', set()), ('appimage', set())]:
+            self.assertEqual(set(doc['assets'][self.files[kind].name]['files']), members)
+        with self.assertRaises((ValueError, FileExistsError)):
+            release.create(self.out, VERSION, ALL, 'other')
+        self.assertEqual(raw, path.read_bytes())
+        sig = self.out / release.SIG
+        sign = self.signer()
+        sig.write_bytes(sign(raw))
+        before = snapshot(self.out)
+        release.verify(self.out, VERSION, ALL)
+        self.assertEqual(before, snapshot(self.out))
+        for artifact in self.files.values():
+            with self.subTest(artifact=artifact.name):
+                artifact.write_bytes(before[artifact.name] + b'x')
+                self.rejected()
+                artifact.unlink()
+                self.rejected()
+                artifact.write_bytes(before[artifact.name])
+        extra = self.out / 'other'
+        extra.write_bytes(b'unknown')
+        self.rejected()
+        extra.unlink()
+        self.rejected(version='0.3.0')
+        self.rejected(formats=['inno'])
+        sig.write_bytes(bytes(64))
+        self.rejected(subprocess.CalledProcessError)
+        sig.write_bytes(before[release.SIG])
+        path.write_bytes(raw + b'\n')
+        self.rejected(subprocess.CalledProcessError)
+        for changes in [{'schema': True}, {'channel': 'stable'}, {'assets': {}},
+                        {'issued': 1}, {'issued': int(time.time()) + 3600},
+                        {'expires': doc['expires'] + 1}, {'extra': 1}]:
+            modified = json.dumps(doc | changes, sort_keys=True, ensure_ascii=False, indent=2)
+            path.write_bytes((modified + '\n').encode())
+            sig.write_bytes(sign(path.read_bytes()))
+            self.rejected()
+
+    def rejected(self, error=ValueError, *, version=VERSION, formats=ALL):
+        before = snapshot(self.out)
+        with self.assertRaises(error):
+            release.verify(self.out, version, formats)
+        self.assertEqual(before, snapshot(self.out))
+
+    def test_independent_format_clearance(self):
+        for kind, path in self.files.items():
+            if kind != 'portable':
+                path.unlink()
+        for version, formats in [('0.1.1', ['portable']), ('0.1.2', ['portable']),
+                                 ('../0.2.0', ['portable']), (VERSION, ['portable'] * 2),
+                                 (VERSION, ['unknown']), (VERSION, [])]:
+            with self.assertRaises(ValueError):
+                release.create(self.out, version, formats, NOTES)
+        release.create(self.out, VERSION, ['portable'], NOTES)
+        sign = self.signer()
+        (self.out / release.SIG).write_bytes(sign((self.out / release.JSON).read_bytes()))
+        release.verify(self.out, VERSION, ['portable'])
+
+    def test_explicit_stills_variant(self):
+        approved = ['stills' if kind == 'native' else kind for kind in ALL]
+        for invalid in [approved, ALL + ['stills'], ['stills'] + ALL]:
+            with self.assertRaises(ValueError):
+                release.create(self.out, VERSION, invalid, NOTES)
+        expected = recipes.NATIVE - {'kirizen-recorder'}
+        with patch.object(recipes, 'NATIVE', expected):
+            self.files = make_release(self.root / 'stills', VERSION)
+        self.out = self.root / 'stills'
+        with self.assertRaises(ValueError):
+            release.create(self.out, VERSION, ALL, NOTES)
+        release.create(self.out, VERSION, approved, NOTES)
+        raw = (self.out / release.JSON).read_bytes()
+        self.assertEqual(set(json.loads(raw)['assets'][self.files['native'].name]['files']), expected)
+        (self.out / release.SIG).write_bytes(self.signer()(raw))
+        release.verify(self.out, VERSION, approved)
+        self.rejected(formats=ALL)
+        self.rejected(formats=approved + ['native'])
+
+    def test_reject_unsafe_members_before_signing(self):
+        for i, options in enumerate([{'zip_link': True}, {'escape': True},
+                                     {'tar_type': tarfile.SYMTYPE}, {'tar_type': tarfile.LNKTYPE}]):
+            folder = self.root / str(i)
+            paths = make_release(folder, VERSION, **options)
+            with self.assertRaises(ValueError):
+                release.create(folder, VERSION, ALL, NOTES)
+            self.assertFalse((folder / release.JSON).exists())
+            if 'escape' in options:
+                root = paths['native'].name.removesuffix('.tar.xz')
+                with self.assertRaises(ValueError):
+                    release.native(paths['native'].read_bytes(), root)
+
+
+if __name__ == '__main__':
+    unittest.main()

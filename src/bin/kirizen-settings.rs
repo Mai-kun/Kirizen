@@ -135,7 +135,7 @@ fn update_labels() -> [&'static str; 3] {
     [
         tr(("Manual checks only", "Только вручную")),
         tr(("Check automatically", "Автопроверка")),
-        tr(("Auto-install (blocked)", "Автоустановка (заблокирована)")),
+        tr(("Auto-install", "Автоустановка")),
     ]
 }
 
@@ -980,8 +980,8 @@ impl Form {
             cfg.clipboard_cloud,
         )?;
         self.text(page, HELP, tr((
-            "Off requests exclusion. Windows controls retention and cloud sync. Other apps can read the clipboard. Text is excluded.",
-            "При отключении запрашиваем исключение. Хранением и облачной синхронизацией управляет Windows. Буфер доступен другим приложениям. Текст исключён.",
+            "Off requests exclusion. Windows controls retention and cloud sync. Other apps can read the clipboard. Kirizen requests exclusion for text.",
+            "При отключении запрашиваем исключение. Хранением и облачной синхронизацией управляет Windows. Буфер доступен другим приложениям. Для текста просим исключение.",
         )), top+103, 80)
     }
 
@@ -996,8 +996,8 @@ impl Form {
             top + 28,
         )?;
         self.text(page, HELP, tr((
-            "Both automatic modes check GitHub Releases when Settings opens. Your preference is saved. Automatic installation is unavailable until the publisher can be verified.",
-            "Оба авторежима проверяют GitHub Releases при открытии настроек. Выбор сохраняется. Автоустановка недоступна до проверки издателя.",
+            "Automatic modes check GitHub when Settings opens. Portable updates apply on close if all other Kirizen processes have exited. Setup requires manual installation.",
+            "Автопроверка при открытии настроек. Portable обновляется при закрытии, если другие процессы Kirizen завершены. Setup обновляется вручную.",
         )), top+72, 81)
     }
 
@@ -1605,8 +1605,8 @@ impl Form {
             && !ask(
                 self.hwnd,
                 tr((
-                    "Try Print Screen when the listener runs? First turn off its screen snipping option in Windows Accessibility → Keyboard. Windows may still intercept this key. Kirizen will not change Windows settings.",
-                    "Пробовать Print Screen в фоновом режиме? Сначала отключите запуск «Ножниц» в параметрах Windows → Специальные возможности → Клавиатура. Windows может перехватить клавишу. Kirizen не меняет параметры Windows.",
+                    "Try Print Screen when the listener runs? First turn off its screen snipping option in Windows Accessibility → Keyboard. Windows may still copy the entire screen. Kirizen will not change Windows settings.",
+                    "Пробовать Print Screen в фоновом режиме? Сначала отключите запуск «Ножниц» в параметрах Windows → Специальные возможности → Клавиатура. Windows может скопировать весь экран. Kirizen не меняет параметры Windows.",
                 )),
             )
         {
@@ -1617,8 +1617,8 @@ impl Form {
             && !ask(
                 self.hwnd,
                 tr((
-                    "Allow future verified downloads and installation when Kirizen is idle without asking again? Only checks are available in this build. You can change this in About.",
-                    "Разрешить в будущем загружать и устанавливать проверенные обновления во время простоя без новых запросов? Сейчас доступна только проверка. Выбор можно изменить в разделе «О программе».",
+                    "Allow verified portable downloads and installation on closing Settings without asking again? Change this in About. Installed copies require manual updates.",
+                    "Загружать и устанавливать проверенные обновления Portable без запроса при закрытии настроек? Изменить выбор можно в разделе «О программе». Для Setup нужна ручная установка.",
                 )),
             )
         {
@@ -1920,8 +1920,20 @@ fn settings() -> Result<(), ()> {
 }
 
 fn main() {
+    if kirizen::updates::dispatch() {
+        return;
+    }
+    if !kirizen::updates::lease() {
+        return;
+    }
     let result = settings();
     kirizen::updates::finish(false);
+    if result.is_ok() && kirizen::updates::commit().is_err() {
+        error(tr((
+            "Could not start the updater. Check folder permissions and try again.",
+            "Не удалось запустить обновление. Проверьте права на папку и повторите попытку.",
+        )));
+    }
     if result.is_err() {
         error(tr(key::CANNOT_OPEN_SETTINGS_CHECK_THE));
     }
