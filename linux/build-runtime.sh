@@ -43,6 +43,20 @@ CONFIG
 # Drop upstream's static marker and describe actual dynamic linkage in help.
 sed '1,/INSERT AFTER .interp;/d' data_sections.ld > "$work/loader.ld"
 sed '
+    /^int main(int argc/i\
+static void kirizen_pin(const char *path, int flags, int slot) {\
+    int fd = open(path, O_RDONLY | flags);\
+    if (fd < 0 || dup2(fd, slot) != slot) exit(EXIT_FAILURE);\
+    if (fd != slot) close(fd);\
+}\
+static void kirizen_launch(const char *root) {\
+    kirizen_pin("/proc/self/exe", 0, 6);\
+    kirizen_pin(root, O_DIRECTORY | O_NOFOLLOW, 7);\
+    if (setenv("KIRIZEN_APPIMAGE_PINNED", "1", 1)) exit(EXIT_FAILURE);\
+}
+    /execv(apprun_path, new_argv);/i\            kirizen_launch(prefix);
+    /execv(filename, real_argv);/i\        kirizen_launch(mount_dir); close(1023);
+    s/child_argv\[3\] = dir;/child_argv[3] = appimage_path;/
     /char argv0_path\[PATH_MAX\];/a\    if (getenv("TARGET_APPIMAGE") || !argv[0] || strlen(argv[0]) >= PATH_MAX) exit(EXIT_FAILURE);
     /fullpath\[len\] =/i\        if ((size_t)len > sizeof(fullpath)-8) exit(EXIT_FAILURE);
     /strcpy(portable_home_dir, basepath);/i\    if (strlen(basepath) > sizeof(portable_config_dir)-8) exit(EXIT_FAILURE);

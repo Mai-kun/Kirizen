@@ -4,7 +4,6 @@ use crate::{
     audio,
     engine::{self, Control, PAUSE, Plan, STOP},
     file::failed,
-    mp4,
     prefs::{Preferences, Store},
     select,
 };
@@ -45,8 +44,61 @@ const END: i32 = 102;
 const STATUS: i32 = 103;
 const EVENT: u32 = WM_APP + 10;
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-const WIDTH: i32 = 626;
+const WIDTH: i32 = 746;
 const HEIGHT: i32 = 528;
+const ROW: i32 = 56;
+const GROUP_GAP: i32 = 12;
+const AUDIO_HEIGHT: i32 = 2 * ROW + GROUP_GAP;
+const FOOTER: i32 = 98;
+
+// Each pair shares a row. GIF omits the entire audio section, including
+// its heading and inter-section gap, without destroying the MP4 choices.
+fn field_top(i: i32, gif: bool) -> Option<i32> {
+    let y = 12 + i / 2 * ROW;
+    match i {
+        0..=5 => Some(y),
+        6..=9 if !gif => Some(y + GROUP_GAP),
+        10..=13 => Some(y + 2 * GROUP_GAP - if gif { AUDIO_HEIGHT } else { 0 }),
+        _ => None,
+    }
+}
+
+fn work_area(h: HWND) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    // SAFETY: the recorder owns this live window. The monitor handle is
+    // borrowed and Windows writes only the supplied MONITORINFO.
+    unsafe {
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.rcWork)
+    }
+}
+
+fn fit_dpi(dpi: u32, available_width: i32, available_height: i32) -> u32 {
+    // Use the full MP4 size for both formats so switching never changes
+    // the text scale. Keep at least the 100% font on tiny desktops.
+    let fit = (available_width * 96 / WIDTH).min(available_height * 96 / HEIGHT);
+    dpi.min(fit.max(96) as u32)
+}
+
+// Use the already active UI timer. Allow the writer's startup/finalization
+// deadlines to report first. Only an acknowledged pause suspends this limit.
+struct Watchdog {
+    millis: u64,
+    changed: Instant,
+}
+
+impl Watchdog {
+    fn stalled(&mut self, millis: u64, mode: u8, now: Instant) -> bool {
+        if self.millis != millis || mode == engine::PAUSED {
+            self.millis = millis;
+            self.changed = now;
+        }
+        now.duration_since(self.changed).as_secs() >= 35
+    }
+}
 thread_local! {static THEME:Cell<Option<(Palette,HBRUSH)>>=const{Cell::new(None)};}
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -104,7 +156,13 @@ unsafe extern "system" fn combo(
                         px(7),
                         p.surface,
                         if focused { ink } else { p.muted },
-                        if focused { px(2) } else { 0 },
+                        if focused {
+                            px(2)
+                        } else if p.surface == p.background {
+                            px(1)
+                        } else {
+                            0
+                        },
                     );
                     let x = r.right - px(16);
                     let y = r.bottom / 2;
@@ -195,32 +253,34 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: usize, lp: isize) -> isize
                     let dpi = GetDpiForWindow(h);
                     let px = |v| scale(v, dpi);
                     FillRect(dc, &r, brush);
-                    let fill = if selected { p.accent } else { p.surface };
-                    round(
-                        dc,
-                        r,
-                        px(6),
-                        fill,
-                        p.accent,
-                        if focus {
-                            px(3)
-                        } else if id == START {
-                            px(2)
-                        } else {
-                            0
-                        },
-                    );
-                    let ink = if selected {
+                    let primary = id == START && !disabled;
+                    let fill = if selected || primary {
+                        p.accent
+                    } else {
+                        p.surface
+                    };
+                    let ink = if selected || primary {
                         kirizen::theme::ink(fill)
                     } else if disabled {
                         p.muted
                     } else {
                         p.text
                     };
+                    let stroke = if focus {
+                        px(2)
+                    } else if id >= START && fill == p.background {
+                        px(1)
+                    } else {
+                        0
+                    };
+                    round(dc, r, px(6), fill, ink, stroke);
                     SetTextColor(dc, ink);
                     SetBkMode(dc, TRANSPARENT as _);
                     r.left += px(7);
                     r.right -= px(7);
+                    if selected && id >= START {
+                        r.top += px(2);
+                    }
                     DrawTextW(
                         dc,
                         caption.as_ptr(),
@@ -269,6 +329,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: usize, lp: isize) -> isize
     }
 }
 
+#[cfg_attr(all(test, feature = "timing"), allow(dead_code))]
 fn save(
     h: HWND,
     settings: &Settings,
@@ -368,11 +429,28 @@ fn audio_status(enabled: u8, receiving: u8, signal: u8, live: bool) -> String {
     )
 }
 
+fn format_hint(gif: bool) -> &'static str {
+    if gif {
+        tr((
+            "GIF records without sound. Recording stops at the selected time limit.",
+            "GIF записывается без звука. Запись остановится через выбранное время.",
+        ))
+    } else {
+        tr((
+            "Auto lets Windows choose hardware or software H.264. Review audio devices before starting.",
+            "В режиме «Авто» Windows выбирает аппаратный или программный H.264. Проверьте источники звука.",
+        ))
+    }
+}
+
 struct Console {
     h: HWND,
     brush: HBRUSH,
     font: HFONT,
+    heading: HFONT,
+    panel_dpi: u32,
     desk: Desktop,
+    #[cfg(not(all(test, feature = "timing")))]
     settings: Settings,
     store: Option<Store>,
     prefs: Preferences,
@@ -386,6 +464,7 @@ impl Drop for Console {
             DestroyWindow(self.h);
             THEME.set(None);
             DeleteObject(self.font);
+            DeleteObject(self.heading);
             DeleteObject(self.brush);
         }
     }
@@ -465,48 +544,54 @@ impl Console {
         // borrows the new font until replacement or window teardown.
         unsafe {
             let dpi = GetDpiForWindow(self.h);
-            let px = |v| scale(v, dpi);
-            let font = CreateFontW(
-                -px(15),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                CLEARTYPE_QUALITY as _,
-                0,
-                w!("Segoe UI"),
-            );
+            self.panel_dpi = work_area(self.h).map_or(dpi, |area| {
+                let mut frame = RECT::default();
+                AdjustWindowRectExForDpi(&mut frame, STYLE, 0, 0, dpi);
+                fit_dpi(
+                    dpi,
+                    area.right - area.left - (frame.right - frame.left),
+                    area.bottom - area.top - (frame.bottom - frame.top),
+                )
+            });
+            let make_font = |size, weight| {
+                CreateFontW(
+                    -scale(size, self.panel_dpi),
+                    0,
+                    0,
+                    0,
+                    weight,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as _,
+                    0,
+                    w!("Segoe UI"),
+                )
+            };
+            let font = make_font(15, 400);
             if font.is_null() {
                 return Err(fail());
             }
-            let place = |id, x, y, w, height| {
-                let h = self.child(id);
-                SendMessageW(h, WM_SETFONT, font as _, 1);
-                MoveWindow(h, px(x), px(y), px(w), px(height), 1);
-            };
-            for i in 0..14 {
-                let x = 20 + (i % 2) * 300;
-                let y = 12 + (i / 2) * 58;
-                place(50 + i, x, y, 284, 21);
-                place(10 + i, x, y + 21, 284, 238);
-                for which in [usize::MAX, 0] {
-                    SendMessageW(self.child(10 + i), CB_SETITEMHEIGHT, which, px(25) as _);
-                }
+            let heading = make_font(16, 600);
+            if heading.is_null() {
+                DeleteObject(font);
+                return Err(fail());
             }
-            place(STATUS, 20, 423, 584, 49);
-            place(START, 20, 476, 278, 36);
-            place(PAUSE_ID, 319, 476, 142, 36);
-            place(END, 471, 476, 135, 36);
+            for id in (10..24).chain(50..64).chain(START..=STATUS) {
+                SendMessageW(self.child(id), WM_SETFONT, font as _, 1);
+            }
+            for id in 70..=72 {
+                SendMessageW(self.child(id), WM_SETFONT, heading as _, 1);
+            }
             if !self.font.is_null() {
                 DeleteObject(self.font);
+                DeleteObject(self.heading);
             }
             self.font = font;
+            self.heading = heading;
         }
         Ok(())
     }
@@ -542,6 +627,17 @@ impl Console {
     }
 
     fn persist(&mut self) {
+        if let Some(store) = &self.store
+            && store.restore_conflicting_shortcuts(&mut self.prefs)
+        {
+            kirizen::notice::show(
+                tr((
+                    "Pause and stop use the same shortcut. The previous shortcuts will be kept.",
+                    "Для паузы и остановки выбрано одно сочетание клавиш. Прежние сочетания сохранятся.",
+                )),
+                MB_ICONWARNING,
+            );
+        }
         if let Some(store) = &mut self.store
             && store.save(&self.prefs).is_err()
         {
@@ -626,7 +722,16 @@ impl Console {
                 ],
                 palette,
             )?;
-            self.choices(15, &["5 s", "10 s", "20 s", "30 s"], duration)?;
+            self.choices(
+                15,
+                &[
+                    tr(("5 s", "5 с")),
+                    tr(("10 s", "10 с")),
+                    tr(("20 s", "20 с")),
+                    tr(("30 s", "30 с")),
+                ],
+                duration,
+            )?;
         } else {
             let [fps, size, bitrate, encoder] = self.prefs.mp4;
             self.choices(12, &["30 FPS", "60 FPS"], fps)?;
@@ -639,7 +744,16 @@ impl Console {
                 ],
                 size,
             )?;
-            self.choices(14, &["4 Mbps", "8 Mbps", "16 Mbps", "32 Mbps"], bitrate)?;
+            self.choices(
+                14,
+                &[
+                    tr(("4 Mbps", "4 Мбит/с")),
+                    tr(("8 Mbps", "8 Мбит/с")),
+                    tr(("16 Mbps", "16 Мбит/с")),
+                    tr(("32 Mbps", "32 Мбит/с")),
+                ],
+                bitrate,
+            )?;
             self.choices(
                 15,
                 &[
@@ -665,16 +779,23 @@ impl Console {
                 tr(("Encoder", "Кодировщик"))
             },
         );
+        self.compact(false);
         self.enable(false);
+        // Refresh on both draft restore and a live format switch. Leave the
+        // persistent configuration warning intact when saving is unavailable.
+        if self.store.is_some() {
+            self.text(STATUS, format_hint(gif));
+        }
         Ok(())
     }
     fn enable(&self, active: bool) {
+        let gif = self.prefs.format == 1;
         // SAFETY: these are existing local controls only.
         unsafe {
             for id in 10..24 {
                 EnableWindow(
                     self.child(id),
-                    (!active && (!matches!(id, 16..=19) || self.index(11) == 0)) as i32,
+                    (!active && field_top(id - 10, gif).is_some()) as i32,
                 );
             }
             EnableWindow(self.child(START), (!active) as i32);
@@ -685,27 +806,33 @@ impl Console {
 
     fn init(&mut self) -> Result<(), String> {
         for (i, key) in [
-            ("Visible source", "Видимый источник"),
+            ("Capture area", "Область записи"),
             ("Format", "Формат"),
             ("Frame rate", "Частота кадров"),
-            ("Resolution limit", "Предел разрешения"),
+            ("Resolution limit", "Максимальное разрешение"),
             ("Video bitrate", "Битрейт видео"),
             ("Encoder", "Кодировщик"),
             ("System audio", "Системный звук"),
-            ("Playback gain", "Громкость звука"),
+            ("Playback gain", "Громкость системного звука"),
             (
                 "Microphone · this recording only",
                 "Микрофон · на одну запись",
             ),
             ("Microphone gain", "Громкость микрофона"),
             ("Cursor", "Курсор"),
-            ("Countdown", "Отсчёт"),
+            ("Countdown", "Обратный отсчёт"),
             ("Pause / Resume", "Пауза / Продолжить"),
             ("Stop", "Стоп"),
         ]
         .into_iter()
         .enumerate()
         {
+            match i {
+                0 => self.add(70, tr(("Output", "Результат")))?,
+                6 => self.add(71, tr(("Audio", "Звук")))?,
+                10 => self.add(72, tr(("Controls", "Управление")))?,
+                _ => {}
+            }
             self.add(50 + i as i32, tr(key))?;
             self.add(10 + i as i32, "")?;
         }
@@ -748,7 +875,11 @@ impl Console {
             ],
             self.prefs.cursor,
         )?;
-        self.choices(21, &["0 s", "3 s", "5 s"], self.prefs.countdown)?;
+        self.choices(
+            21,
+            &[tr(("0 s", "0 с")), tr(("3 s", "3 с")), tr(("5 s", "5 с"))],
+            self.prefs.countdown,
+        )?;
         for (id, chord) in [(22, self.prefs.pause), (23, self.prefs.stop)] {
             self.choices(
                 id,
@@ -764,31 +895,14 @@ impl Console {
         }
         self.layout()?;
         self.format()?;
-        let names = mp4::hardware().unwrap_or_default();
-        let msg = if self.store.is_none() {
-            tr((
+        if self.store.is_none() {
+            self.text(STATUS, tr((
                 "Cannot read recorder.ini. Using defaults without saving changes.",
                 "Не удалось прочитать recorder.ini. Используются исходные настройки без сохранения изменений.",
-            )).into()
+            )));
         } else if let Some(message) = unavailable {
-            message.to_owned()
-        } else if names.is_empty() {
-            tr((
-                "No hardware H.264 reported. Review audio devices before starting.",
-                "Аппаратный H.264 не обнаружен. Перед началом проверьте источники звука.",
-            ))
-            .into()
-        } else {
-            format!(
-                "{} {}",
-                tr((
-                    "Registered H.264 candidates ·",
-                    "Доступные кодировщики H.264 ·"
-                )),
-                names.join(", ")
-            )
-        };
-        self.text(STATUS, &msg);
+            self.text(STATUS, message);
+        }
         Ok(())
     }
     fn plan(&mut self) -> Result<Option<Plan>, String> {
@@ -803,7 +917,7 @@ impl Console {
     }
 
     fn choose_destination(&self) -> Result<Option<Plan>, String> {
-        if self.prefs.pause != 0 && self.prefs.pause == self.prefs.stop {
+        if self.prefs.shortcut_conflict() {
             return Err(tr((
                 "Choose different pause and stop shortcuts.",
                 "Выберите разные сочетания клавиш для паузы и остановки.",
@@ -859,6 +973,29 @@ impl Console {
             [720, 1080, 2160]
         }[self.index(13)];
         let (width, height) = engine::size(rect, limit, gif)?;
+        #[cfg(all(test, feature = "timing"))]
+        let path = {
+            let output = std::env::var_os("KIRIZEN_RECORD_PATH").ok_or_else(fail)?;
+            let (x, y) = desk.origin();
+            let target = std::env::current_exe()
+                .map_err(|_| fail())?
+                .with_file_name("fixture.gif");
+            if output != target.as_os_str()
+                || target.exists()
+                || !gif
+                || (width, height, fps) != (480, 272, 10)
+                || rect != [x, y, x + 480, y + 272]
+                || self.index(20) != 1
+                || system.is_some()
+                || mic.is_some()
+                || self.prefs.pause != 0
+                || self.prefs.stop != 0
+            {
+                return Err(fail());
+            }
+            target
+        };
+        #[cfg(not(all(test, feature = "timing")))]
         let Some(path) = save(self.h, &self.settings, (width, height), gif)? else {
             return Ok(None);
         };
@@ -888,10 +1025,10 @@ impl Console {
             system: source(16, system),
             mic: source(18, mic),
             path,
-            #[cfg(feature = "timing")]
+            #[cfg(all(feature = "timing", test))]
             pattern: false,
-            #[cfg(feature = "timing")]
-            check_scene: false,
+            #[cfg(test)]
+            check_scene: true,
         }))
     }
     fn compact(&self, active: bool) {
@@ -899,20 +1036,42 @@ impl Console {
         // While recording keep the indicator and commands visible above normal windows.
         unsafe {
             let dpi = GetDpiForWindow(self.h);
-            let px = |v| scale(v, dpi);
+            let px = |v| scale(v, self.panel_dpi);
+            let gif = self.prefs.format == 1;
+            let height = HEIGHT - if gif { AUDIO_HEIGHT } else { 0 };
             let mut r = RECT {
                 left: 0,
                 top: 0,
-                right: px(WIDTH),
-                bottom: px(if active { 74 } else { HEIGHT }),
+                right: px(if active { 626 } else { WIDTH }),
+                bottom: px(if active { 74 } else { height }),
             };
             AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, dpi);
+            let place = |id, x, y: Option<i32>, w, h| {
+                let control = self.child(id);
+                if let Some(y) = y {
+                    MoveWindow(control, px(x), px(y), px(w), px(h), 1);
+                    ShowWindow(control, SW_SHOW);
+                } else {
+                    ShowWindow(control, SW_HIDE);
+                }
+            };
+            let top = |i| field_top(i, gif).filter(|_| !active);
+            for (id, first) in [(70, 0), (71, 6), (72, 10)] {
+                place(id, 20, top(first), 112, 24);
+            }
             for i in 0..14 {
-                for id in [10 + i, 50 + i] {
-                    ShowWindow(self.child(id), if active { SW_HIDE } else { SW_SHOW });
+                let x = 140 + (i % 2) * 302;
+                let y = top(i);
+                place(50 + i, x, y, 284, 21);
+                place(10 + i, x, y.map(|v| v + 21), 284, 238);
+                if y.is_some() {
+                    for which in [usize::MAX, 0] {
+                        SendMessageW(self.child(10 + i), CB_SETITEMHEIGHT, which, px(25) as _);
+                    }
                 }
             }
-            ShowWindow(self.child(START), if active { SW_HIDE } else { SW_SHOW });
+            let buttons = height - 52;
+            place(START, 20, (!active).then_some(buttons), 404, 36);
             for (id, x, y, w, height) in if active {
                 [
                     (STATUS, 15, 12, 324, 54),
@@ -921,21 +1080,38 @@ impl Console {
                 ]
             } else {
                 [
-                    (STATUS, 20, 423, 584, 49),
-                    (PAUSE_ID, 319, 476, 142, 36),
-                    (END, 471, 476, 135, 36),
+                    (STATUS, 20, height - FOOTER, WIDTH - 40, 44),
+                    (PAUSE_ID, 442, buttons, 137, 36),
+                    (END, 589, buttons, 137, 36),
                 ]
             } {
                 MoveWindow(self.child(id), px(x), px(y), px(w), px(height), 1);
             }
+            // The smaller strip or GIF panel may have been moved against
+            // a screen edge. Keep Start reachable after expanding again.
+            let width = r.right - r.left;
+            let height = r.bottom - r.top;
+            let mut pos = RECT::default();
+            let mut flags = SWP_NOACTIVATE | SWP_NOMOVE;
+            if let Some(area) = work_area(self.h)
+                && GetWindowRect(self.h, &mut pos) != 0
+            {
+                pos.left = pos
+                    .left
+                    .clamp(area.left, (area.right - width).max(area.left));
+                pos.top = pos
+                    .top
+                    .clamp(area.top, (area.bottom - height).max(area.top));
+                flags = SWP_NOACTIVATE;
+            }
             SetWindowPos(
                 self.h,
                 if active { HWND_TOPMOST } else { HWND_NOTOPMOST },
-                0,
-                0,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOMOVE | SWP_NOACTIVATE,
+                pos.left,
+                pos.top,
+                width,
+                height,
+                flags,
             );
             InvalidateRect(self.h, null_mut(), 1);
         }
@@ -952,6 +1128,12 @@ impl Console {
         self.compact(false);
         self.text(PAUSE_ID, tr(("Pause", "Пауза")));
         self.enable(false);
+        // SAFETY: restore keyboard navigation only while we own foreground.
+        unsafe {
+            if GetForegroundWindow() == self.h {
+                SetFocus(self.child(START));
+            }
+        }
     }
     fn arm(&self) -> Result<(), String> {
         // SAFETY: registration and capture exclusion target only the recorder HWND.
@@ -981,9 +1163,9 @@ impl Console {
                 .into());
             }
             self.compact(true);
+            self.enable(true);
             SetFocus(self.child(END));
         }
-        self.enable(true);
         Ok(())
     }
     fn events(&mut self) -> Result<(), String> {
@@ -991,6 +1173,10 @@ impl Console {
         let mut job: Option<std::thread::JoinHandle<Result<engine::Stats, String>>> = None;
         let mut waiting = None;
         let mut control = Arc::new(Control::default());
+        let mut watchdog = Watchdog {
+            millis: 0,
+            changed: Instant::now(),
+        };
         let mut closing = false;
         let mut label = String::new();
         let mut enabled_audio = 0;
@@ -999,13 +1185,26 @@ impl Console {
             // SAFETY: synchronous pump on owning thread. EVENT data are scalar IDs.
             unsafe {
                 if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
-                    control.mode.store(STOP, Relaxed);
-                    if let Some(j) = job.take() {
-                        let _ = j.join();
+                    if job.is_some() {
+                        return Err(control.abort_stalled_job());
                     }
                     return Err(fail());
                 }
                 if msg.hwnd != h || !matches!(msg.message, WM_TIMER | EVENT) {
+                    // Enter follows the focused owner-drawn button only.
+                    // Leave open lists and native Space handling to Windows.
+                    if msg.message == WM_KEYDOWN
+                        && msg.wParam == VK_RETURN as usize
+                        && !msg.hwnd.is_null()
+                        && GetFocus() == msg.hwnd
+                        && GetParent(msg.hwnd) == h
+                        && matches!(GetDlgCtrlID(msg.hwnd), START..=END)
+                    {
+                        if msg.lParam & (1 << 30) == 0 {
+                            SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+                        }
+                        continue;
+                    }
                     if IsDialogMessageW(h, &msg) == 0 {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
@@ -1021,9 +1220,8 @@ impl Console {
             match id {
                 300 => {
                     if let Err(e) = self.layout() {
-                        control.mode.store(STOP, Relaxed);
-                        if let Some(j) = job.take() {
-                            let _ = j.join();
+                        if job.is_some() {
+                            return Err(control.abort_stalled_job());
                         }
                         return Err(e);
                     }
@@ -1126,7 +1324,21 @@ impl Console {
                         continue;
                     }
                     let c = control.clone();
-                    job = Some(std::thread::spawn(move || engine::run(plan, c)));
+                    watchdog = Watchdog {
+                        millis: 0,
+                        changed: Instant::now(),
+                    };
+                    match std::thread::Builder::new().spawn(move || engine::run(plan, c)) {
+                        Ok(worker) => job = Some(worker),
+                        Err(_) => {
+                            self.disarm();
+                            error(tr((
+                                "Could not start the recording worker.",
+                                "Не удалось запустить поток записи.",
+                            )));
+                            continue;
+                        }
+                    }
                 }
             }
             if job.as_ref().is_some_and(|j| j.is_finished())
@@ -1136,8 +1348,9 @@ impl Console {
                 match j.join().unwrap_or_else(|_| Err(fail())) {
                     Ok(s) => {
                         let summary = format!(
-                            "{} · {:.2} s · {} {} · {} {} · {} {} ms",
+                            "{} · {} · {:.2} s · {} {} · {} {} · {} {} ms",
                             tr(("Saved", "Сохранено")),
+                            control.encoder.get().copied().unwrap_or("—"),
                             s.duration_ms as f64 / 1000.,
                             s.dropped,
                             tr(("dropped", "пропущено")),
@@ -1158,7 +1371,7 @@ impl Console {
                         }
                     }
                     Err(mut e) => {
-                        if enabled_audio != 0 {
+                        if enabled_audio != 0 && control.publish.load(Relaxed) != 2 {
                             // Refresh after the acquisition thread has released
                             // its clients. Never move a request to another ID.
                             self.system = audio::devices(false).unwrap_or_default();
@@ -1184,10 +1397,22 @@ impl Console {
                 }
             } else if job.is_some() {
                 let mode = control.mode.load(Relaxed);
+                if watchdog.stalled(control.millis.load(Relaxed), mode, Instant::now()) {
+                    // Keep the indicator visible until acknowledgement. Exit
+                    // this recorder process instead of waiting on a stuck join.
+                    error(&control.abort_stalled_job());
+                    return Ok(());
+                }
                 let state = match mode {
                     STOP => tr(("Finishing…", "Завершение…")),
                     PAUSE => tr(("Pausing…", "Пауза…")),
                     engine::PAUSED => tr(("Ⅱ Paused", "Ⅱ Пауза")),
+                    _ if control.encoder.get().is_none() => {
+                        tr(("Starting encoder…", "Запуск кодировщика…"))
+                    }
+                    _ if control.millis.load(Relaxed) == 0 => {
+                        tr(("Starting capture…", "Начало захвата…"))
+                    }
                     _ => tr(("● Recording", "● Запись")),
                 };
                 self.text(
@@ -1197,7 +1422,7 @@ impl Console {
                         state,
                         control.millis.load(Relaxed) / 60000,
                         (control.millis.load(Relaxed) / 1000) % 60,
-                        label,
+                        control.encoder.get().copied().unwrap_or(&label),
                         audio_status(
                             enabled_audio,
                             control.receiving.load(Relaxed),
@@ -1232,6 +1457,21 @@ pub fn run(settings: Settings) -> Result<(), String> {
         }
     }
     let _sta = Sta;
+    // windows-rs caches agile WinRT factories across requests. Keep MTA
+    // support active between workers without changing this UI thread's STA.
+    struct MtaLifetime(windows::Win32::System::Com::CO_MTA_USAGE_COOKIE);
+    impl Drop for MtaLifetime {
+        fn drop(&mut self) {
+            // SAFETY: balance exactly one successful increment before teardown.
+            unsafe {
+                let _ = windows::Win32::System::Com::CoDecrementMTAUsage(self.0);
+            }
+        }
+    }
+    // SAFETY: the STA has been initialized and no worker has started.
+    let _mta = MtaLifetime(
+        unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.map_err(|_| fail())?,
+    );
     let colors = palette(settings.theme, settings.accent);
     let store = Store::load().ok();
     let prefs = store.as_ref().map(Store::preferences).unwrap_or_default();
@@ -1292,7 +1532,10 @@ pub fn run(settings: Settings) -> Result<(), String> {
             h,
             brush,
             font: null_mut(),
+            heading: null_mut(),
+            panel_dpi: dpi,
             desk,
+            #[cfg(not(all(test, feature = "timing")))]
             settings,
             prefs,
             store,
@@ -1311,7 +1554,68 @@ pub fn run(settings: Settings) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn format_guidance_tracks_audio_support() {
+        assert!(super::format_hint(true).contains("GIF"));
+        assert!(!super::format_hint(true).contains("H.264"));
+        assert!(super::format_hint(false).contains("H.264"));
+    }
+
     use super::*;
+
+    #[test]
+    fn gif_collapses_only_audio_and_preserves_group_spacing() {
+        for i in 0..6 {
+            assert_eq!(field_top(i, false), field_top(i, true));
+        }
+        for i in 6..10 {
+            assert!(field_top(i, false).is_some());
+            assert_eq!(field_top(i, true), None);
+        }
+        for i in 10..14 {
+            assert_eq!(field_top(i, true), field_top(i - 4, false));
+            assert_eq!(
+                field_top(i, true).unwrap() + AUDIO_HEIGHT,
+                field_top(i, false).unwrap()
+            );
+        }
+        for gif in [false, true] {
+            let status = HEIGHT - FOOTER - if gif { AUDIO_HEIGHT } else { 0 };
+            assert!(field_top(13, gif).unwrap() + ROW < status);
+        }
+    }
+
+    #[test]
+    fn recorder_keeps_requested_scale_unless_the_work_area_is_smaller() {
+        for dpi in [96, 120, 144, 192] {
+            assert_eq!(fit_dpi(dpi, 1920, 1080), dpi);
+            for (width, height) in [(1280, 630), (980, 900), (1890, 920)] {
+                let fit = fit_dpi(dpi, width, height);
+                assert!((96..=dpi).contains(&fit));
+                assert!(scale(WIDTH, fit) <= width);
+                assert!(scale(HEIGHT, fit) <= height);
+            }
+        }
+        assert_eq!(fit_dpi(192, 640, 480), 96);
+    }
+
+    #[test]
+    fn watchdog_tracks_media_and_ignores_only_acknowledged_pauses() {
+        use std::time::Duration;
+        let start = Instant::now();
+        let mut watch = Watchdog {
+            millis: 0,
+            changed: start,
+        };
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!watch.stalled(0, 0, at(34)));
+        assert!(!watch.stalled(1000, 0, at(35)));
+        assert!(!watch.stalled(1000, PAUSE, at(69)));
+        assert!(watch.stalled(1000, PAUSE, at(70)));
+        assert!(!watch.stalled(1000, engine::PAUSED, at(120)));
+        assert!(!watch.stalled(1000, STOP, at(154)));
+        assert!(watch.stalled(1000, STOP, at(155)));
+    }
 
     #[test]
     fn exact_id_restore_never_arms_the_mic_or_substitutes_a_device() {

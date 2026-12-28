@@ -1,18 +1,21 @@
 """Prepare or independently verify the signed early-access update catalog.
 
 Use an exclusive local staging directory containing ONLY the approved packages.
-Example for four independently cleared formats (Python 3.11+, OpenSSL 3):
+Example for the four independently cleared 0.1.6 formats
+(Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.1.1 --approve portable inno stills appimage --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.1.6 --approve portable inno full appimage --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.1.1 --approve portable inno stills appimage
+  python -B packaging/manifest132.py verify DIR --version 0.1.6 --approve portable inno full appimage
 
-For the original v0.1.0 public catalog, verify its two packages with
---version 0.1.0 --approve portable stills. Never regenerate that release.
+Verify v0.1.1 with --version 0.1.1 --approve portable inno stills appimage.
+For v0.1.0 use --version 0.1.0 --approve portable stills.
+Never regenerate either release.
 
-Use "stills" instead of "native" for a Linux archive omitting kirizen-recorder.
-The two payloads share a filename and cannot both be approved.
+"stills" is the six-file archive recognized by v0.1.1. "full" adds a separate
+recorder under the -full archive stem. Reserve "native" for old fixtures that
+put seven files under the original stem.
 
 The verifier pins the project's DER public key from a trusted checkout. Keep
 SHA256SUMS.txt and release-metadata.zip outside DIR. Recheck the downloaded set
@@ -139,12 +142,19 @@ def native(data, root, *, stills=False):
     return result
 
 
-def inventory(directory, version, approved, signed=None):
-    recipes.version_tuple(version)
+def targets(version):
     available = recipes.targets(version)
     available['stills'] = available['native']
-    if 'stills' in approved and 'native' in approved:
-        raise ValueError('Choose exactly one Linux archive variant')
+    platform, arch, name = available['native']
+    available['full'] = (platform, arch, name.removesuffix('.tar.xz') + '-full.tar.xz')
+    return available
+
+
+def inventory(directory, version, approved, signed=None):
+    recipes.version_tuple(version)
+    available = targets(version)
+    if 'native' in approved and ('stills' in approved or 'full' in approved):
+        raise ValueError('Cannot combine the legacy native fixture with Linux release archives')
     # Public 0.1.1 is identified by the signed early-access catalog. A
     # historical private package name or version cannot authenticate it.
     if (version == '0.1.2' or not approved or len(set(approved)) != len(approved)
@@ -167,7 +177,7 @@ def inventory(directory, version, approved, signed=None):
         files = {}
         if kind == 'portable':
             files = portable(data)
-        elif kind in ('native', 'stills'):
+        elif kind in ('native', 'stills', 'full'):
             files = native(data, name.removesuffix('.tar.xz'), stills=kind == 'stills')
         elif kind == 'inno':
             recipes.check_pe(data)
@@ -178,6 +188,11 @@ def inventory(directory, version, approved, signed=None):
         else:
             raise ValueError('Unknown format')
         assets[name] = dict(size=len(data), sha256=digest, files=files)
+    if 'stills' in approved and 'full' in approved:
+        bridge = assets[available['stills'][2]]['files']
+        full = assets[available['full'][2]]['files']
+        if any(full[name] != digest for name, digest in bridge.items()):
+            raise ValueError('Migration and full archives differ on shared files')
     return assets
 
 
@@ -231,7 +246,7 @@ if __name__ == '__main__':
     parser.add_argument('action', choices=['create', 'verify'])
     parser.add_argument('directory', type=Path)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--approve', nargs='+', required=True, choices=[*recipes.targets(candidate.VERSION), 'stills'])
+    parser.add_argument('--approve', nargs='+', required=True, choices=list(targets(candidate.VERSION)))
     parser.add_argument('--notes-file', type=Path)
     args = parser.parse_args()
     if (args.action == 'create') != (args.notes_file is not None):

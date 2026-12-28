@@ -52,10 +52,12 @@ pub struct Output {
     pub adapter: i64,
     pub source_id: u32,
     pub target_id: u32,
+    pub rotation: DISPLAYCONFIG_ROTATION,
+    pub hdr: bool,
     pub bounds: [i32; 4],
 }
 
-/// Validated rectangular, unrotated, single-adapter SDR desktop at discovery time.
+/// Validated rectangular, single-adapter desktop at discovery time.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Desktop {
     origin: (i32, i32),
@@ -139,7 +141,14 @@ fn require_sdr(status: u32, flags: u32, mode: i32) -> Result<(), Error> {
     }
 }
 
-fn check_color(target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Result<(), Error> {
+fn classify_color(status: u32, flags: u32, mode: i32, allow_hdr: bool) -> Result<bool, Error> {
+    if allow_hdr && status == ERROR_SUCCESS && flags & 2 != 0 && mode == 2 {
+        return Ok(true);
+    }
+    require_sdr(status, flags, mode).map(|_| false)
+}
+
+fn check_color(target: &DISPLAYCONFIG_PATH_TARGET_INFO, allow_hdr: bool) -> Result<bool, Error> {
     let mut packet = ColorInfo {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: 15, // DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2
@@ -155,7 +164,7 @@ fn check_color(target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Result<(), Error> {
     // SAFETY: Pointer covers the whole writable C packet with header at
     // offset zero. The query completes synchronously and retains no references.
     let status = unsafe { DisplayConfigGetDeviceInfo(std::ptr::from_mut(&mut packet).cast()) };
-    require_sdr(status as u32, packet.flags, packet.active_mode)
+    classify_color(status as u32, packet.flags, packet.active_mode, allow_hdr)
 }
 
 fn adapter(id: LUID) -> i64 {
@@ -165,13 +174,20 @@ fn adapter(id: LUID) -> i64 {
 fn output(
     path: &DISPLAYCONFIG_PATH_INFO,
     modes: &[DISPLAYCONFIG_MODE_INFO],
+    allow_hdr: bool,
 ) -> Result<Output, Error> {
     let source = &path.sourceInfo;
     let target = &path.targetInfo;
     let id = adapter(source.adapterId);
     if path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0
         || target.targetAvailable == 0
-        || target.rotation != DISPLAYCONFIG_ROTATION_IDENTITY
+        || !matches!(
+            target.rotation,
+            DISPLAYCONFIG_ROTATION_IDENTITY
+                | DISPLAYCONFIG_ROTATION_ROTATE90
+                | DISPLAYCONFIG_ROTATION_ROTATE180
+                | DISPLAYCONFIG_ROTATION_ROTATE270
+        )
         || adapter(target.adapterId) != id
     {
         return Err(Error::UnsupportedLayout);
@@ -214,16 +230,30 @@ fn output(
     if [x, y, r, b] != [area.left, area.top, area.right, area.bottom] {
         return Err(Error::TopologyChanged);
     }
-    check_color(target)?;
+    // The source mode and GDI monitor rectangle describe the oriented desktop.
+    // BitBlt operates in those coordinates. Never rotate those pixels twice.
+    let hdr = check_color(target, allow_hdr)?;
     Ok(Output {
         adapter: id,
         source_id: source.id,
         target_id: target.id,
+        rotation: target.rotation,
+        hdr,
         bounds: [x, y, r, b],
     })
 }
 
 fn topology() -> Result<Desktop, Error> {
+    query_topology(false)
+}
+
+/// Source metadata for explicit floating-point WGC acquisition only.
+/// This does not grant HDR access through the ordinary SDR BitBlt path.
+pub fn discover_hdr() -> Result<Desktop, CaptureError> {
+    physical(|| query_topology(true))
+}
+
+fn query_topology(allow_hdr: bool) -> Result<Desktop, Error> {
     // Fixed metadata caps avoid unbounded allocation or retries during hotplug.
     let mut paths = [DISPLAYCONFIG_PATH_INFO::default(); 32];
     let mut modes = [DISPLAYCONFIG_MODE_INFO::default(); 96];
@@ -253,7 +283,7 @@ fn topology() -> Result<Desktop, Error> {
         .try_reserve_exact(paths.len())
         .map_err(|_| Error::Allocation)?;
     for path in paths {
-        outputs.push(output(path, modes)?);
+        outputs.push(output(path, modes, allow_hdr)?);
     }
     Desktop::validate(outputs)
 }
@@ -371,7 +401,7 @@ pub struct Frozen {
     source: Desktop,
     dib: Dib,
     #[cfg(feature = "timing")]
-    timings: [i64; 4],
+    timings: [(&'static str, i64); 11],
 }
 
 impl Frozen {
@@ -393,11 +423,16 @@ impl Frozen {
         self.dib.close()
     }
 
-    /// Regression instrumentation only. QPC at GDI start, before and after
-    /// BitBlt and after flush, detachment and DC release.
+    /// Regression instrumentation only. Timestamps on the acquiring thread.
+    #[cfg(feature = "timing")]
+    pub fn timing_events(&self) -> &[(&'static str, i64)] {
+        &self.timings
+    }
+
+    /// Keep the native SDR probe's original GDI, blit and detach boundaries.
     #[cfg(feature = "timing")]
     pub fn timings(&self) -> [i64; 4] {
-        self.timings
+        [1usize, 6, 7, 9].map(|i| self.timings[i].1)
     }
 }
 
@@ -436,6 +471,8 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
             }
         }};
     }
+    #[cfg(feature = "timing")]
+    let topology_begin = tick();
     let source = topology()?;
     let layout = source.layout;
     let (x, y) = source.origin;
@@ -456,7 +493,12 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
     let mut dib = Dib::default();
     let mut dc = Context::default();
     #[cfg(feature = "timing")]
-    let mut timings = [tick(), 0, 0, 0];
+    let mut timings = [("", 0); 11];
+    #[cfg(feature = "timing")]
+    {
+        timings[0] = ("topology_begin", topology_begin);
+        timings[1] = ("gdi_start", tick());
+    }
     // SAFETY: All DCs and bitmap are private to this operation and thread.
     // Each handle is checked before use. The validated dimensions fit i32.
     // The DIB header specifies packed DWORD-aligned rows and the exact checked
@@ -466,9 +508,17 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
         if dc.screen.is_null() {
             return Err(Error::ScreenDc);
         }
+        #[cfg(feature = "timing")]
+        {
+            timings[2] = ("screen_dc", tick());
+        }
         dc.memory = attempt!(Error::MemoryDc, CreateCompatibleDC(dc.screen));
         if dc.memory.is_null() {
             return Err(Error::MemoryDc);
+        }
+        #[cfg(feature = "timing")]
+        {
+            timings[3] = ("memory_dc", tick());
         }
         let mut bits = null_mut();
         dib.bitmap = attempt!(
@@ -479,14 +529,22 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
             return Err(Error::Dib);
         }
         dib.bits = bits.cast();
+        #[cfg(feature = "timing")]
+        {
+            timings[4] = ("dib_allocated", tick());
+        }
         dib.bits.write_bytes(0, layout.byte_len()); // initialize reserved X as well
+        #[cfg(feature = "timing")]
+        {
+            timings[5] = ("dib_zeroed", tick());
+        }
         dc.previous = attempt!(Error::Selection, SelectObject(dc.memory, dib.bitmap));
         if dc.previous.is_null() {
             return Err(Error::Selection);
         }
         #[cfg(feature = "timing")]
         {
-            timings[1] = tick();
+            timings[6] = ("blit", tick());
         }
         SetLastError(0);
         let copied = attempt!(
@@ -496,9 +554,13 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
         let code = if copied == 0 { GetLastError() } else { 0 };
         #[cfg(feature = "timing")]
         {
-            timings[2] = tick();
+            timings[7] = ("copied", tick());
         }
         let flushed = GdiFlush();
+        #[cfg(feature = "timing")]
+        {
+            timings[8] = ("flushed", tick());
+        }
         if copied == 0 {
             return Err(if code == ERROR_ACCESS_DENIED {
                 Error::AccessDenied
@@ -517,9 +579,13 @@ fn acquire(#[cfg(test)] fault: Option<Error>) -> Result<Frozen, Error> {
     dc.close()?;
     #[cfg(feature = "timing")]
     {
-        timings[3] = tick();
+        timings[9] = ("detached", tick());
     }
     let current = topology()?;
+    #[cfg(feature = "timing")]
+    {
+        timings[10] = ("topology_checked", tick());
+    }
     #[cfg(test)]
     let current = {
         let mut changed = current;
@@ -551,8 +617,26 @@ mod tests {
             adapter: 0,
             source_id: id,
             target_id: id,
+            rotation: DISPLAYCONFIG_ROTATION_IDENTITY,
+            hdr: false,
             bounds,
         }
+    }
+
+    #[test]
+    fn hdr_metadata_cannot_enable_sdr_capture() {
+        assert_eq!(classify_color(0, 2, 2, true), Ok(true));
+        assert_eq!(classify_color(0, 2, 2, false), Err(Error::AdvancedColor));
+        assert!(classify_color(0, 0, 2, true).is_err());
+        assert!(classify_color(0, 2, 1, true).is_err());
+        assert!(classify_color(5, 2, 2, true).is_err());
+        let source = || output(1, [-1080, 0, 0, 1920]);
+        let mut rotated = source();
+        rotated.rotation = DISPLAYCONFIG_ROTATION_ROTATE90;
+        assert_ne!(
+            Desktop::validate(vec![source()]).unwrap(),
+            Desktop::validate(vec![rotated]).unwrap()
+        );
     }
 
     #[test]

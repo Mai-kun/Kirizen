@@ -18,6 +18,7 @@ parser.add_argument("bin",type=Path)
 parser.add_argument("--setup-scale",action="store_true")
 parser.add_argument("--stills",action="store_true")
 parser.add_argument("--record-only",action="store_true")
+parser.add_argument("--portal-only",action="store_true")
 parser.add_argument("--screens",type=Path,help="new directory for synthetic UI screenshots")
 args=parser.parse_args()
 binary=args.bin.resolve()/"kirizen"
@@ -85,6 +86,29 @@ def pixels(p):
     return w,h,n,b"".join(rows)
 def read(path):
     return pixels(ffi(pix,"gdk_pixbuf_new_from_file",ptr,c.c_char_p,ptr)(os.fsencode(path),None))
+
+def clipboard_takeover(provider):
+    # A distinct X client owns the selection while Kirizen's paste window
+    # is still visible. Closing the old provider must leave the new one alone.
+    xid=c.c_ulong
+    atom=ffi(X,"XInternAtom",xid,ptr,c.c_char_p,num)(display,b"CLIPBOARD",1)
+    owner=ffi(X,"XGetSelectionOwner",xid,ptr,xid)
+    sync=ffi(X,"XSync",num,ptr,num)
+    assert atom and owner(display,atom)
+    window=ffi(X,"XCreateSimpleWindow",xid,ptr,xid,num,num,c.c_uint,c.c_uint,c.c_uint,xid,xid)(
+        display,root,0,0,1,1,0,0,0)
+    try:
+        ffi(X,"XSetSelectionOwner",num,ptr,xid,xid,xid)(display,atom,window,0)
+        sync(display,0)
+        assert owner(display,atom)==window
+        key("Escape")
+        finished(provider)
+        assert owner(display,atom)==window
+    finally:
+        ffi(X,"XDestroyWindow",num,ptr,xid)(display,window)
+        sync(display,0)
+    assert not owner(display,atom)
+    print("X11 owner displaced while pasting, successor preserved on close, selection released OK")
 
 def shot(w,name):
     # Only the named synthetic top-levels, never the desktop or a chooser.
@@ -259,6 +283,127 @@ def settings():
     saved(1)
     print("legacy settings, setup replay, review and Finish OK")
 
+    def edit_shortcut(fn):
+        p=start("--settings")
+        win("Settings")
+        key("alt+s")
+        win("Setup$")
+        for _ in range(3):  # Welcome, appearance, current mode.
+            key("Return")
+            time.sleep(.2)
+        key("alt+h","ctrl+a")
+        x("type","--delay",20,"<Control><Shift>"+fn)
+        for _ in range(4):  # Keys, output, privacy, updates.
+            key("Return")
+            time.sleep(.2)
+        return p  # Finish is focused on the review page.
+
+    # A running listener should adopt the finished setup's shortcut. Another
+    # profile must not be able to stop it via that profile's ordinary --quit.
+    listening=start("--listen")
+    try:
+        time.sleep(.6)
+        assert listening.poll() is None
+        denied=sp.run([binary,"--quit"],timeout=5,
+                      env=dict(os.environ,XDG_CONFIG_HOME=str(home/"unrelated")))
+        assert denied.returncode!=0 and listening.poll() is None
+        p=edit_shortcut("F6")
+        key("Return")
+        finished(p)
+        finished(listening)
+        saved(1)
+        assert "hotkey=<Control><Shift>F6" in config.read_text()
+        anchor=start("--settings")
+        win("Settings")
+        key("ctrl+shift+F6")
+        win("Select")
+        key("Escape")
+        win("Settings")
+        key("Escape")
+        finished(anchor)
+        run(binary,"--quit")
+        assert run(binary,"--quit",check=False).returncode!=0
+    finally:
+        run(binary,"--quit",check=False)
+    print("isolated listener, setup hotkey rebind, real X11 delivery and release OK")
+
+    # Replace the listener while review is open. The preferences can be
+    # committed, but the newer process must retain its live F6 binding.
+    listening=start("--listen")
+    try:
+        time.sleep(.6)
+        assert listening.poll() is None
+        stale=edit_shortcut("F7")
+        run(binary,"--quit")
+        finished(listening)
+        replacement=start("--listen")
+        time.sleep(.6)
+        assert replacement.poll() is None
+        key("Return")
+        win("^Kirizen$")  # Saved preferences, stale session warning.
+        key("Escape")
+        finished(stale)
+        assert "hotkey=<Control><Shift>F7" in config.read_text()
+        assert replacement.poll() is None
+        anchor=start("--settings")
+        win("Settings")
+        key("ctrl+shift+F6")
+        win("Select")
+        key("Escape")
+        win("Settings")
+        key("Escape")
+        finished(anchor)
+        # A fresh Settings window sees that the listener's grant differs
+        # from disk. Saving F7 unchanged should now retry the registration.
+        retry=edit_shortcut("F7")
+        key("Return")
+        finished(retry)
+        finished(replacement)
+        anchor=start("--settings")
+        win("Settings")
+        key("ctrl+shift+F7")
+        win("Select")
+        key("Escape")
+        win("Settings")
+        key("Escape")
+        finished(anchor)
+        run(binary,"--quit")
+    finally:
+        run(binary,"--quit",check=False)
+    print("stale Settings cannot stop a successor, fresh Settings reapplies saved F7 and delivers OK")
+
+    # Reserve the proposed capture key outside the application. Saving the
+    # new preference should produce a conflict alert and release the old grab.
+    code=ffi(X,"XKeysymToKeycode",c.c_ubyte,ptr,c.c_ulong)(display,0xffc5)  # F8
+    assert code
+    sync=ffi(X,"XSync",num,ptr,num)
+    ffi(X,"XGrabKey",num,ptr,num,c.c_uint,c.c_ulong,num,num,num)(display,code,5,root,0,1,1)
+    sync(display,0)
+    try:
+        listening=start("--listen")  # Saved F7.
+        time.sleep(.6)
+        assert listening.poll() is None
+        unchanged=edit_shortcut("F7")
+        key("Return")
+        finished(unchanged)
+        assert listening.poll() is None  # Confirmed grant, no restart.
+        p=edit_shortcut("F8")
+        key("Return")
+        finished(p)
+        finished(listening)
+        conflict=win("^Kirizen$")
+        shot(conflict,"shortcut-conflict")
+        # Even with its warning still open, the denied listener must no
+        # longer occupy the session address or appear active to Settings.
+        assert run(binary,"--quit",check=False).returncode!=0
+        key("Escape")
+        assert "hotkey=<Control><Shift>F8" in config.read_text()
+        assert run(binary,"--quit",check=False).returncode!=0
+    finally:
+        ffi(X,"XUngrabKey",num,ptr,num,c.c_uint,c.c_ulong)(display,code,5,root)
+        sync(display,0)
+    print("confirmed shortcut retained, conflicting rebind inactive before and after warning dismissal OK")
+
     prefs(0,1)
     with config.open("a") as out:out.write("onboarded=0\n")
     before=config.read_bytes()
@@ -268,6 +413,136 @@ def settings():
     finished(p)
     assert config.read_bytes()==before and not login.exists() and not history.exists()
     print("Russian setup cancellation preserves existing preferences OK")
+
+def portal_failures():
+    # Private session bus from smoke.sh, synthetic policy responses only.
+    # Keep GTK on Xvfb while routing Kirizen through its portal client.
+    from gi.repository import Gio, GLib
+    V=GLib.Variant
+    root_path="/org/freedesktop/portal/desktop"
+    service="org.freedesktop.portal.Desktop"
+    keys="org.freedesktop.portal.GlobalShortcuts"
+    shot_api="org.freedesktop.portal.Screenshot"
+    cast="org.freedesktop.portal.ScreenCast"
+    bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+    owner=bus.call_sync("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus",
+        "RequestName",V("(su)",(service,4)),None,Gio.DBusCallFlags.NONE,2000,None)
+    assert owner.unpack()==(1,)  # Never take over an existing service.
+    context=GLib.MainContext.default()
+    methods={keys:{"CreateSession":["a{sv}"],"ListShortcuts":["o","a{sv}"],
+                   "BindShortcuts":["o","a(sa{sv})","s","a{sv}"]},
+             shot_api:{"Screenshot":["s","a{sv}"]},
+             cast:{"CreateSession":["a{sv}"],"SelectSources":["o","a{sv}"]}}
+    calls=[]
+    session=None
+    def handle(conn,sender,path,iface,method,params,invocation):
+        nonlocal session
+        args=params.unpack()
+        options=args[-1]
+        peer=sender[1:].replace(".","_")
+        request=f"{root_path}/request/{peer}/{options['handle_token']}"
+        result={}
+        status=0
+        if method=="Screenshot":
+            assert options["interactive"] is True
+            if scenario=="cancel":
+                status=1
+            else:
+                # Successful reply with a forbidden nonlocal destination.
+                result["uri"]=V("s","file://remote.invalid/no-access.png")
+        elif method=="CreateSession":
+            session=f"{root_path}/session/{peer}/{options['session_handle_token']}"
+            result["session_handle"]=V("s",session)
+            if scenario=="deny":
+                status=2
+        elif method=="SelectSources":
+            assert args[0]==session and options["types"]==1 and not options["multiple"]
+            assert options["cursor_mode"] in (1,2)
+            status=2
+        elif method=="BindShortcuts":
+            assert args[0]==session and [pair[0] for pair in args[1]]==["capture","quit"]
+            result["shortcuts"]=V("a(sa{sv})",[(scenario,{"trigger_description":V("s","Ctrl+Alt+9")})])
+        else:
+            assert method=="ListShortcuts" and args[0]==session
+            result["shortcuts"]=V("a(sa{sv})",[])
+        calls.append(method)
+        invocation.return_value(V("(o)",(request,)))
+        conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",
+                         V("(ua{sv})",(status,result)))
+    def property_value(conn,sender,path,iface,name):
+        return V("u",{"version":2,"AvailableSourceTypes":1,"AvailableCursorModes":3}[name])
+    for api,spec in methods.items():
+        xml=f'<node><interface name="{api}"><property name="version" type="u" access="read"/>'
+        if api==cast:
+            for name in ("AvailableSourceTypes","AvailableCursorModes"):
+                xml+=f'<property name="{name}" type="u" access="read"/>'
+        for name,types in spec.items():
+            xml+=f'<method name="{name}">'
+            xml+="".join(f'<arg type="{t}" direction="in"/>' for t in types)
+            xml+='<arg type="o" direction="out"/></method>'
+        node=Gio.DBusNodeInfo.new_for_xml(xml+"</interface></node>")
+        assert bus.register_object(root_path,node.interfaces[0],handle,property_value,None)
+
+    def pump(until):
+        end=time.monotonic()+10
+        while not until():
+            assert time.monotonic()<end,(scenario,calls)
+            while context.iteration(False):pass
+            time.sleep(.01)
+    def client(arg):
+        calls.clear()
+        p=sp.Popen([binary,arg],cwd=home,env=dict(os.environ,XDG_SESSION_TYPE="wayland"),
+                   stdout=sp.PIPE,stderr=sp.PIPE,text=True)
+        children.append(p)
+        return p
+    prefs(0)
+    for scenario in ("deny","quit","capture"):
+        p=client("--listen")
+        if scenario=="capture":
+            pump(lambda:"BindShortcuts" in calls)
+            time.sleep(.35)
+            assert p.poll() is None
+            # The portal can revoke the sole usable binding later.
+            bus.emit_signal(None,root_path,keys,"ShortcutsChanged",V("(oa(sa{sv}))",(session,[])))
+        pump(lambda:p.poll() is not None)
+        out,err=p.communicate(timeout=3)
+        assert p.returncode==1 and calls==(["CreateSession"] if scenario=="deny" else
+                                          ["CreateSession","ListShortcuts","BindShortcuts"]),(out,err,calls)
+        if scenario=="capture":
+            assert "Capture = Ctrl+Alt+9" in out and "session ended" in err,(out,err)
+        else:
+            assert "Shortcut not active" in err,err
+    print("Private portal denial, quit-only refusal, capture-only grant and revocation OK")
+    for scenario in ("cancel","remote"):
+        p=client("--capture")
+        win("^Kirizen$")
+        key("alt+y")
+        pump(lambda:bool(calls))
+        if scenario=="remote":
+            win("^Kirizen$")
+            key("Escape")
+        pump(lambda:p.poll() is not None)
+        assert p.returncode==int(scenario=="remote") and calls==["Screenshot"]
+        assert not history.exists() and not list(home.glob("*.png"))
+    print("Private interactive Screenshot portal cancellation and nonlocal URI refusal, no output OK")
+    if not args.stills:
+        scenario="screencast"
+        p=client("--record")
+        win("Record$")
+        key("ctrl+Return")
+        win("Save a new file")
+        key("ctrl+a")
+        x("type","--delay",12,home/"blocked.mp4")
+        key("Return")
+        pump(lambda:"SelectSources" in calls)
+        win("^Kirizen$")
+        key("Escape")
+        win("Record$")
+        key("Escape")
+        finished(p)
+        assert calls==["CreateSession","SelectSources"]
+        assert not list(home.glob("*.mp4")) and not list(home.glob("Kirizen.incomplete.*"))
+        print("Private ScreenCast source denial before PipeWire or publication OK")
 
 def smoke():
     print(run(binary,"--diagnose").stdout.strip())
@@ -325,21 +600,59 @@ def smoke():
     assert ffi(gtk,"gtk_init_check",num,ptr,ptr)(None,None)
     cb=ffi(gtk,"gtk_clipboard_get",ptr,ptr)(ffi(gtk,"gdk_atom_intern_static_string",ptr,c.c_char_p)(b"CLIPBOARD"))
     w,h,n,data=pixels(ffi(gtk,"gtk_clipboard_wait_for_image",ptr,ptr)(cb))
-    assert (w,h)==(1280,800) and data[:3]==bytes.fromhex("2468ac")
-    key("Escape")
-    finished(p)
+    assert (w,h,n)==(1280,800,4) and data==bytes.fromhex("2468acff")*(w*h)
+    clipboard_takeover(p)
     files=list(history.glob("*.png"))
     assert len(files)==1 and read(files[0])[:2]==(1280,800)
     print("Xvfb isolated live clipboard, enabled history count retention OK")
     p=start()
     win("Select")
     prefs(0)
-    key("a","ctrl+c")
+    x("mousemove",100,80,"mousedown",1,"mousemove",259,199,"mouseup",1)
+    key("ctrl+c")
     win("Clipboard")
+    assert pixels(ffi(gtk,"gtk_clipboard_wait_for_image",ptr,ptr)(cb))==(
+        160,120,4,bytes.fromhex("2468acff")*(160*120))
     key("Escape")
     finished(p)
+    assert not ffi(gtk,"gtk_clipboard_wait_for_image",ptr,ptr)(cb)
+    print("X11 repeat copy after takeover, exact read and no manager after provider exit OK")
     assert list(history.glob("*.png"))==files
     print("history disabled during active selection, no new entry OK")
+    # Disabled retention keeps this older synthetic entry. After filtering,
+    # row zero must open it instead of the newest full-screen capture.
+    prefix,stamp=files[0].stem.rsplit("-",1)
+    older=history/f"{prefix}-{int(stamp)-1000000}.png"
+    with older.open("xb") as out:out.write(saved.read_bytes())
+    older.chmod(0o600)
+    p=start("--history")
+    win("History$")
+    key("ctrl+f")
+    x("type","--delay",20,"99999x99999")
+    key("Return")
+    assert not run("xdotool","search","--onlyvisible","--name","Editor$",check=False).stdout
+    key("ctrl+f")
+    x("type","--delay",20,"261x161")
+    key("alt+a")  # Filtered Clear all must not even prompt.
+    assert not run("xdotool","search","--onlyvisible","--name","^Kirizen$",check=False).stdout
+    key("ctrl+f","Return")
+    win("Editor$")
+    key("F6","ctrl+c")
+    win("Clipboard$")
+    w,h,n,data=pixels(ffi(gtk,"gtk_clipboard_wait_for_image",ptr,ptr)(cb))
+    assert (w,h)==(261,161) and data[:3]==bytes.fromhex("2468ac")
+    key("Escape")
+    win("Editor$")
+    key("Escape")
+    win("History$")
+    key("ctrl+f","Escape","alt+a")
+    win("^Kirizen$")  # Escape removed the filter and restored Clear all.
+    key("Escape")
+    win("History$")
+    key("Escape")
+    finished(p)
+    assert set(history.glob("*.png"))=={older,files[0]}
+    print("history filter, empty result, exact editor copy and guarded Clear all OK")
     prefs(0,1)
     p=start("--settings")
     win("Настройки")
@@ -399,6 +712,7 @@ try:
         key("Escape")
         finished(p)
         assert not config.exists()
+    elif args.portal_only:portal_failures()
     elif args.record_only:recording()
     else:smoke()
 finally:

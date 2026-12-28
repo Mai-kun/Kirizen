@@ -143,7 +143,16 @@ impl Stage {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn publish(&self, finalized: Finalized) -> Result<(), String> {
+        self.publish_if(finalized, || true)
+    }
+
+    pub fn publish_if(
+        &self,
+        finalized: Finalized,
+        permit: impl FnOnce() -> bool,
+    ) -> Result<(), String> {
         self.check()?;
         let f = match finalized {
             Finalized::Gif(file) => file,
@@ -166,6 +175,11 @@ impl Stage {
             return Err(failed());
         }
         f.sync_all().map_err(|_| failed())?;
+        // A timeout or missing audio during even a very slow flush must be
+        // able to veto publication until immediately before the final rename.
+        if !permit() {
+            return Err(failed());
+        }
         kirizen::export::publish_recording(f, &self.destination).map_err(|_| failed())
     }
 }
@@ -232,6 +246,17 @@ mod tests {
             assert_eq!(fs::read(&moved).unwrap(), b"one");
             fs::remove_file(stage.path()).unwrap();
             fs::remove_file(moved).unwrap();
+        });
+    }
+
+    #[test]
+    fn veto_keeps_the_complete_stage_private() {
+        fixture("veto.mp4", |stage| {
+            let finalized = staged(&stage, b"ready");
+            assert!(stage.publish_if(finalized, || false).is_err());
+            assert!(!stage.destination.exists());
+            assert_eq!(fs::read(stage.path()).unwrap(), b"ready");
+            fs::remove_file(stage.path()).unwrap();
         });
     }
 

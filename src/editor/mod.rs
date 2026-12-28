@@ -483,7 +483,13 @@ impl Editor<'_> {
                 match canvas(|s| {
                     crate::codecs::save(s.doc.view(), extension, self.settings.quality)
                 }) {
-                    Ok(true) => canvas(|s| s.feedback = tr(("Exported", "Экспортировано"))),
+                    Ok(true) => canvas(|s| {
+                        s.feedback = if id == 131 {
+                            tr(("JPEG exported", "Экспорт в JPEG выполнен"))
+                        } else {
+                            tr(("WebP exported", "Экспорт в WebP выполнен"))
+                        }
+                    }),
                     Ok(false) => {}
                     Err(message) => error(message),
                 }
@@ -665,6 +671,17 @@ impl Editor<'_> {
         if self.mouse {
             return Ok(true);
         }
+        if k == VK_RETURN
+            && !ctrl
+            && let Some(id) = self.toolbar.focused_button(m.hwnd)
+        {
+            // Owner-drawn buttons lack the default pushbutton behavior.
+            // Activate just the focused command, once per key press.
+            if m.lParam & (1 << 30) == 0 {
+                self.command(id)?;
+            }
+            return Ok(true);
+        }
         if field && !(ctrl && k == VK_S) && k != VK_F6 {
             return Ok(false);
         }
@@ -832,6 +849,7 @@ impl Editor<'_> {
             crate::mark("editor");
             let mut msg = MSG::default();
             loop {
+                self.toolbar.follow_focus();
                 match GetMessageW(&mut msg, null_mut(), 0, 0) {
                     -1 => return Err(()),
                     0 => return Ok(()),

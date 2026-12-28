@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 · Early access
+
+See the [bilingual release notes and migration steps](docs/research/release_0_1_6/RELEASE.md). This release adds full experimental Linux recording, revised Windows capture and editing, separate clipboard permissions and recoverable updates.
+
 ## v0.1.1 · Distribution and updates
 
 - Windows 11 x64 users can choose the recommended per-user Inno Setup installer or the portable ZIP. Windows programs remain unsigned by Authenticode.

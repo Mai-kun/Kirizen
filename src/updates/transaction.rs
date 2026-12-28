@@ -1,7 +1,7 @@
 //! Portable payload commit. The caller authenticates the bytes and holds an
 //! exclusive application lease in a trusted, local, user-owned installation.
 //! Each file is replaced whole. Put the update entry point last in the list.
-//! On interruption, reapply a verified package to finish a mixed tree. Never
+//! On interruption, launch replays the authenticated intent. Never
 //! promote or delete files found in a scratch directory from an earlier run.
 use std::{
     fs::{self, File},
@@ -11,7 +11,59 @@ use std::{
 
 const UNSAFE: &str = "unsafe update target";
 const FAILED: &str = "update could not be staged or committed";
-const REPAIR: &str = "incomplete update, reapply a verified package";
+const REPAIR: &str = "incomplete update, recovery required";
+
+pub(super) fn sync_dir(root: &Path) -> Result<(), &'static str> {
+    #[cfg(unix)]
+    File::open(root)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| REPAIR)?;
+    // On Windows each rename requests write-through instead.
+    #[cfg(windows)]
+    let _ = root;
+    Ok(())
+}
+
+pub(super) fn replace(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if !overwrite {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            unsafe extern "C" {
+                fn renameat2(a: i32, old: *const i8, b: i32, new: *const i8, flags: u32) -> i32;
+            }
+            let a = CString::new(from.as_os_str().as_bytes())?;
+            let b = CString::new(to.as_os_str().as_bytes())?;
+            // SAFETY: absolute, terminated paths live through the synchronous
+            // Linux rename. AT_FDCWD and RENAME_NOREPLACE create no handles.
+            if unsafe { renameat2(-100, a.as_ptr(), -100, b.as_ptr(), 1) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            return Ok(());
+        }
+        fs::rename(from, to)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let flags = MOVEFILE_WRITE_THROUGH
+            | if overwrite {
+                MOVEFILE_REPLACE_EXISTING
+            } else {
+                0
+            };
+        // SAFETY: both owned NUL-terminated buffers live for this call.
+        if unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), flags) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
 
 fn require(ok: bool) -> Result<(), &'static str> {
     ok.then_some(()).ok_or(UNSAFE)
@@ -100,6 +152,10 @@ pub(super) fn validate(root: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub(super) fn regular(path: &Path) -> Result<(), ()> {
+    metadata(path, false, false).map(|_| ()).map_err(|_| ())
+}
+
 fn matches_bytes(path: &Path, data: &[u8]) -> Result<(), &'static str> {
     require(metadata(path, false, false)?.len() == data.len() as u64)?;
     let mut file = File::open(path).map_err(|_| FAILED)?;
@@ -184,12 +240,27 @@ fn apply(
         for (i, (path, data)) in entries.iter().enumerate() {
             metadata(path, false, false)?;
             matches_bytes(&new(i), data)?;
-            fs::rename(new(i), path).map_err(|_| FAILED)?;
+            #[cfg(test)]
+            if std::env::var("KZ_KILL_AT").ok() == Some(format!("before-{i}")) {
+                std::process::exit(87)
+            }
+            replace(&new(i), path, true).map_err(|_| FAILED)?;
+            #[cfg(test)]
+            if std::env::var("KZ_KILL_AT").ok() == Some(format!("after-{i}")) {
+                std::process::exit(87)
+            }
             replaced += 1;
             matches_bytes(path, data)?;
             after_replace(replaced)?;
         }
-        Ok(())
+        #[cfg(test)]
+        if matches!(
+            std::env::var("KZ_KILL_AT").as_deref(),
+            Ok("rollback" | "sync_failure")
+        ) {
+            return Err(REPAIR);
+        }
+        sync_dir(root)
     })();
     if result.is_err() {
         for i in (0..replaced).rev() {
@@ -197,9 +268,13 @@ fn apply(
             // Never undo a subsequent unrelated modification.
             if matches_bytes(path, data).is_err()
                 || metadata(&old(i), false, false).is_err()
-                || fs::rename(old(i), path).is_err()
+                || replace(&old(i), path, true).is_err()
             {
                 return Err(REPAIR);
+            }
+            #[cfg(test)]
+            if std::env::var("KZ_KILL_AT").as_deref() == Ok("rollback") {
+                std::process::exit(87)
             }
         }
     }
@@ -209,6 +284,148 @@ fn apply(
         let _ = fs::remove_file(new(i));
     }
     let _ = fs::remove_dir(scratch);
+    result
+}
+
+/// Complete a legacy six-file installation. Existing members must be byte
+/// identical to this signed full package. Only add the one absent executable.
+#[cfg(target_os = "linux")]
+pub(super) fn add_recorder(root: &Path, files: &[(&str, Vec<u8>)]) -> Result<(), &'static str> {
+    use std::os::unix::fs::OpenOptionsExt;
+    validate(root)?;
+    require(files.len() == 7)?;
+    let mut recorder = None;
+    for (name, data) in files {
+        if *name == "kirizen-recorder" {
+            recorder = Some(data);
+        } else {
+            require(safe_name(name))?;
+            matches_bytes(&root.join(name), data)?;
+        }
+    }
+    let bytes = recorder.ok_or(UNSAFE)?;
+    let path = root.join("kirizen-recorder");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| FAILED)?
+        .as_nanos();
+    let stage = root.join(format!(".kirizen-recorder-{}-{nonce}", std::process::id()));
+    let mut out = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(&stage)
+        .map_err(|_| FAILED)?;
+    let result = (|| {
+        out.write_all(bytes).map_err(|_| FAILED)?;
+        out.sync_all().map_err(|_| FAILED)?;
+        matches_bytes(&stage, bytes)?;
+        // Atomic no-replace. A racing file, link or directory blocks installation.
+        replace(&stage, &path, false).map_err(|_| FAILED)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(stage);
+    }
+    result?;
+    File::open(root)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| REPAIR)
+}
+
+/// The runtime may mount a different directory for every invocation.
+/// Serialize on the actual image inode, including extract-and-run mode.
+#[cfg(target_os = "linux")]
+pub(super) fn replace_image(
+    path: &Path,
+    original: &File,
+    bytes: &[u8],
+) -> Result<(), &'static str> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    #[cfg(test)]
+    fn checkpoint(point: &str) {
+        if std::env::var("KZ_IMAGE_STOP").as_deref() == Ok(point) {
+            std::process::exit(87);
+        }
+    }
+    let parent = path.parent().ok_or(UNSAFE)?;
+    validate(parent)?;
+    let dir = File::open(parent).map_err(|_| UNSAFE)?;
+    let identity = original.metadata().map_err(|_| UNSAFE)?;
+    let check = || {
+        let disk = metadata(path, false, false)?;
+        require(
+            disk.uid() != 0
+                && disk.mode() & 0o100 != 0
+                && (
+                    disk.dev(),
+                    disk.ino(),
+                    disk.len(),
+                    disk.mtime(),
+                    disk.mtime_nsec(),
+                ) == (
+                    identity.dev(),
+                    identity.ino(),
+                    identity.len(),
+                    identity.mtime(),
+                    identity.mtime_nsec(),
+                ),
+        )
+    };
+    check()?;
+    require(bytes.get(0..4) == Some(b"\x7fELF") && bytes.get(8..11) == Some(b"AI\x02"))?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| FAILED)?
+        .as_nanos();
+    let stage = parent.join(format!(".kirizen-image-{}-{nonce}", std::process::id()));
+    let mut out = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&stage)
+        .map_err(|_| FAILED)?;
+    #[cfg(test)]
+    checkpoint("created");
+    let result = (|| {
+        out.write_all(bytes).map_err(|_| FAILED)?;
+        #[cfg(test)]
+        checkpoint("written");
+        out.set_permissions(identity.permissions())
+            .map_err(|_| FAILED)?;
+        out.sync_all().map_err(|_| FAILED)?;
+        #[cfg(test)]
+        checkpoint("flushed");
+        let staged = out.metadata().map_err(|_| FAILED)?;
+        // An open writer can make a concurrent exec of the newly published
+        // path fail with ETXTBSY. Finish and close it before the rename.
+        drop(out);
+        matches_bytes(&stage, bytes)?;
+        let verified = metadata(&stage, false, false)?;
+        require(
+            (verified.dev(), verified.ino(), verified.mode())
+                == (staged.dev(), staged.ino(), staged.mode()),
+        )?;
+        check()?;
+        #[cfg(test)]
+        checkpoint("verified");
+        // Never unlink the old image first. A crash can strand a stage, but
+        // the launcher is always a whole old or new executable.
+        fs::rename(&stage, path).map_err(|_| FAILED)?;
+        #[cfg(test)]
+        {
+            checkpoint("renamed");
+            if std::env::var("KZ_IMAGE_STOP").as_deref() == Ok("sync-error") {
+                return Err(REPAIR);
+            }
+        }
+        dir.sync_all().map_err(|_| REPAIR)?;
+        #[cfg(test)]
+        checkpoint("synced");
+        Ok(())
+    })();
+    if result == Err(FAILED) || result == Err(UNSAFE) {
+        let _ = fs::remove_file(stage);
+    }
     result
 }
 
@@ -308,4 +525,88 @@ mod tests {
             assert_eq!(fs::read(root.join("bin")).unwrap(), b"previous");
         });
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn appimage_lease_and_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    // Two small host ELF programs make distinct, launchable test payloads.
+    // Stamp the AppImage header only in the private copy.
+    let prior = fs::read("/usr/bin/false").unwrap();
+    let mut next = fs::read("/usr/bin/true").unwrap();
+    assert_eq!(&next[..4], b"\x7fELF");
+    next[8..11].copy_from_slice(b"AI\x02");
+    if let Ok(point) = std::env::var("KZ_IMAGE_STOP") {
+        let target = std::env::current_dir().unwrap().join("My program.AppImage");
+        assert_eq!(fs::read(&target).unwrap(), prior);
+        let lock = File::open(&target).unwrap();
+        lock.try_lock().unwrap();
+        let result = replace_image(&target, &lock, &next);
+        assert_eq!(point, "sync-error");
+        assert_eq!(result, Err(REPAIR));
+        std::process::exit(88);
+    }
+    let parent = std::env::temp_dir().join(format!("kirizen-image-{}", std::process::id()));
+    fs::create_dir(&parent).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let image = parent.join("My program.AppImage");
+    let new = b"\x7fELF1234AI\x02replacement";
+    fs::write(&image, b"prior").unwrap();
+    fs::set_permissions(&image, fs::Permissions::from_mode(0o750)).unwrap();
+    let old = File::open(&image).unwrap();
+    old.try_lock_shared().unwrap();
+    assert!(File::open(&image).unwrap().try_lock().is_err());
+    old.try_lock().unwrap();
+    assert!(replace_image(&image, &old, b"bad").is_err());
+    assert_eq!(fs::read(&image).unwrap(), b"prior");
+    replace_image(&image, &old, new).unwrap();
+    assert_eq!(
+        image.metadata().unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    assert!(replace_image(&image, &old, new).is_err());
+    assert_eq!(fs::read(&image).unwrap(), new);
+    drop(old);
+    fs::write(parent.join("settings.ini"), b"preserve").unwrap();
+    for (point, committed) in [
+        ("created", false),
+        ("written", false),
+        ("flushed", false),
+        ("verified", false),
+        ("renamed", true),
+        ("sync-error", true),
+        ("synced", true),
+    ] {
+        fs::write(&image, &prior).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["appimage_lease_and_permissions", "--quiet"])
+            .current_dir(&parent)
+            .env("KZ_IMAGE_STOP", point)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(if point == "sync-error" { 88 } else { 87 })
+        );
+        let expected = if committed { &next } else { &prior };
+        assert_eq!(&fs::read(&image).unwrap(), expected);
+        assert_eq!(
+            image.metadata().unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        assert_eq!(
+            Command::new(&image).status().unwrap().code(),
+            Some(if committed { 0 } else { 1 })
+        );
+        // No orphan stage participates in the next launch or retry.
+        let retry = File::open(&image).unwrap();
+        retry.try_lock().unwrap();
+        replace_image(&image, &retry, &next).unwrap();
+        assert!(fs::read(&image).unwrap() == next);
+        assert_eq!(fs::read(parent.join("settings.ini")).unwrap(), b"preserve");
+    }
+    fs::remove_dir_all(parent).unwrap();
 }

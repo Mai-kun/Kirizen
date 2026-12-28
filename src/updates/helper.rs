@@ -12,16 +12,18 @@ use std::{
     os::windows::{
         ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use windows_sys::Win32::{
     Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_SHARE_READ,
-        FileDispositionInfoEx, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FileDispositionInfo, FileDispositionInfoEx,
+        GetFileInformationByHandle, SetFileInformationByHandle,
     },
     System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -38,7 +40,7 @@ unsafe extern "system" {
     fn GetNamedPipeServerProcessId(pipe: RawHandle, pid: *mut u32) -> i32;
 }
 
-fn image(path: &Path) -> Result<(File, Vec<u8>), ()> {
+pub(super) fn image(path: &Path) -> Result<(File, Vec<u8>), ()> {
     let m = path.symlink_metadata().map_err(|_| ())?;
     if !m.is_file()
         || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
@@ -49,8 +51,10 @@ fn image(path: &Path) -> Result<(File, Vec<u8>), ()> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|_| ())?;
+    identity(&file).ok_or(())?;
     let mut bytes = Vec::new();
     (&file)
         .take(IMAGE + 1)
@@ -166,24 +170,123 @@ fn from_settings(input: &io::Stdin, expected: &Path) -> Result<(), ()> {
     (actual == expected).then_some(()).ok_or(())
 }
 
-fn retire(path: &Path) {
-    // Best effort, scoped to this verified, freshly-created copy. Some file
-    // systems cannot unlink a mapped executable. Never sweep old helper names.
-    if let Ok(file) = OpenOptions::new().access_mode(DELETE).open(path) {
-        let info = FILE_DISPOSITION_INFO_EX {
-            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        };
-        // SAFETY: synchronous disposition of the open file only. The input
-        // structure remains live and the file handle closes at scope exit.
-        unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfoEx,
-                std::ptr::from_ref(&info).cast(),
-                std::mem::size_of_val(&info) as u32,
-            );
-        }
+fn identity(file: &File) -> Option<[u32; 3]> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the borrowed file and initialized result live through the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || info.nNumberOfLinks != 1
+    {
+        return None;
     }
+    Some([
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ])
+}
+
+// The running helper can remain mapped even after acknowledgement. Transfer
+// a read-only pin to a bounded, noninteractive invocation of verified Settings.
+// Neither an arbitrary path nor a directory scan can select a deletion target.
+pub(super) fn retire_after_exit(settings: &Path, nonce: &[u8; 16], bytes: &[u8]) {
+    let Ok(path) = std::env::current_exe() else {
+        return;
+    };
+    let Ok(pin) = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return;
+    };
+    if identity(&pin).is_none() {
+        return;
+    }
+    // Test archives can contain deliberately inert members.
+    if !bytes.starts_with(b"MZ") {
+        return;
+    }
+    let Some(root) = settings.parent() else {
+        return;
+    };
+    let _ = Command::new(settings)
+        .current_dir(root)
+        .arg(FLAG)
+        .arg(format!("--retire-{:032x}", u128::from_le_bytes(*nonce)))
+        .stdin(Stdio::from(pin))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn finish_retirement(arg: &str) -> Option<()> {
+    let exe = std::env::current_exe().ok()?;
+    if exe.file_name()? != SETTINGS
+        || arg.len() != 32
+        || !arg.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let nonce = u128::from_str_radix(arg, 16).ok()?.to_le_bytes();
+    let pin = File::from(io::stdin().as_handle().try_clone_to_owned().ok()?);
+    let id = identity(&pin)?;
+    let meta = pin.metadata().ok()?;
+    if !meta.is_file() || !(1..=IMAGE).contains(&meta.len()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    (&pin).take(IMAGE + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != meta.len() {
+        return None;
+    }
+    let path = exe.with_file_name(name(&bytes, &nonce));
+    for _ in 0..60 {
+        if let Ok(file) = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+        {
+            if identity(&file)? != id {
+                return None;
+            }
+            let info = FILE_DISPOSITION_INFO_EX {
+                Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+            };
+            // SAFETY: delete only through the single-link handle matched to
+            // the inherited pin. The input and handle outlive this call.
+            if unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileDispositionInfoEx,
+                    std::ptr::from_ref(&info).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            } != 0
+            {
+                return Some(());
+            }
+            // Filesystems without POSIX disposition can mark the same file
+            // for deletion on the last close, including our inherited pin.
+            let fallback = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // SAFETY: same verified handle as above, matching input size.
+            if unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileDispositionInfo,
+                    std::ptr::from_ref(&fallback).cast(),
+                    std::mem::size_of_val(&fallback) as u32,
+                )
+            } != 0
+            {
+                return Some(());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    None
 }
 
 fn receive() -> io::Result<()> {
@@ -223,20 +326,39 @@ fn receive() -> io::Result<()> {
         return Err(invalid());
     }
     let digest = digest::digest(&digest::SHA256, &image(&path).map_err(|_| invalid())?.1);
-    retire(&path);
     io::stdout().write_all(&[1])?;
     io::stdout().flush()?;
-    if super::delivery::apply_windows(&meta, &sig, &archive, policy[0] == 1, digest.as_ref())
-        .is_err()
+    if super::delivery::apply_windows(
+        &meta,
+        &sig,
+        &archive,
+        policy[0] == 1,
+        digest.as_ref(),
+        &nonce,
+    )
+    .is_err()
     {
+        if !cfg!(test) {
+            crate::locale::set_language(crate::config::load().unwrap_or_default().language);
+            crate::locale::error(crate::locale::tr((
+                "Update failed. Close all Kirizen windows, check folder permissions and retry from Settings. If interrupted, reinstall from the verified release package.",
+                "Обновление не удалось. Закройте окна Kirizen, проверьте права на папку и повторите попытку в настройках. Если обновление прервалось, переустановите программу из проверенного пакета.",
+            )));
+        }
+        // Keep the image pinned through launch. After a partial Inno rename
+        // the successor must be authenticated independently of the old copy.
+        if let Ok((_pin, bytes)) = image(&parent) {
+            if digest::digest(&digest::SHA256, &bytes).as_ref() == digest.as_ref() {
+                retire_after_exit(&parent, &nonce, &bytes);
+            } else {
+                let _ = super::delivery::retire_interrupted(
+                    &meta, &sig, &archive, &parent, &bytes, &nonce,
+                );
+            }
+        }
         if cfg!(test) {
             return Err(invalid());
         }
-        crate::locale::set_language(crate::config::load().unwrap_or_default().language);
-        crate::locale::error(crate::locale::tr((
-            "Update failed. Close all Kirizen windows, check folder permissions and retry from Settings. If interrupted, reinstall from the verified release package.",
-            "Обновление не удалось. Закройте окна Kirizen, проверьте права на папку и повторите попытку в настройках. Если обновление прервалось, переустановите программу из проверенного пакета.",
-        )));
     }
     Ok(())
 }
@@ -253,7 +375,13 @@ pub fn dispatch() -> bool {
                 .is_some_and(|n| n.starts_with(".kirizen-update-"))
         });
     }
-    if std::env::args_os().count() == 2 {
+    if let Some(arg) = args.next() {
+        if std::env::args_os().count() == 3
+            && let Some(nonce) = arg.to_str().and_then(|a| a.strip_prefix("--retire-"))
+        {
+            let _ = finish_retirement(nonce);
+        }
+    } else if std::env::args_os().count() == 2 {
         // Before acknowledgement the waiting parent is responsible for errors.
         let _ = receive();
     }

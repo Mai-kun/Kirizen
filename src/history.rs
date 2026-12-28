@@ -40,6 +40,12 @@ pub struct Entry {
     age: Duration,
 }
 
+impl Entry {
+    pub fn same_record(&self, other: &Self) -> bool {
+        self.name == other.name && self.id == other.id
+    }
+}
+
 struct Store {
     path: PathBuf,
     prefix: String,
@@ -362,6 +368,7 @@ mod tests {
             fs::write(&partial, b"interrupted").unwrap();
             s.save(image.view(), 1).unwrap();
             let e = s.scan().unwrap().remove(0);
+            assert!(s.scan().unwrap()[0].same_record(&e));
             let fetched = s.image(&e).unwrap();
             assert_eq!(fetched.view().bytes()[..3], [2, 3, 5]);
             assert!(e.label.contains("2 × 1"));
@@ -371,6 +378,7 @@ mod tests {
             s.save(image.view(), 1).unwrap();
             assert!(s.image(&e).is_err());
             assert_eq!(s.scan().unwrap().len(), 1);
+            assert!(!s.scan().unwrap()[0].same_record(&e));
             s.prune(0).unwrap();
             assert!(s.scan().unwrap().is_empty());
             assert_eq!(fs::read(unrelated).unwrap(), b"unchanged");

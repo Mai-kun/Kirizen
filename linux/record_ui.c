@@ -198,6 +198,12 @@ static void make_setup(Setup *s) {
     GtkWidget *bounds=gtk_label_new(T("Up to 4096 × 2160 MP4 or 1280 × 720 GIF",
                                       "До 4096 × 2160 для MP4 или 1280 × 720 для GIF"));
     gtk_grid_attach(GTK_GRID(grid),bounds,0,7,2,1);
+    if(encoder_issue()) {
+        GtkWidget *issue=gtk_label_new(encoder_issue());
+        gtk_label_set_line_wrap(GTK_LABEL(issue),TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(issue),48);
+        gtk_grid_attach(GTK_GRID(grid),issue,0,8,2,1);
+    }
 
     grid=page(book,T("Audio","Звук"));
     Device devices[64];
@@ -228,7 +234,8 @@ static void make_setup(Setup *s) {
                                              "Использовать микрофон для этой записи"));
     gtk_grid_attach(GTK_GRID(grid),s->mic,0,4,2,1);
     g_signal_connect(s->mic,"toggled",G_CALLBACK(audio_state),s);
-    GtkWidget *sound=gtk_label_new(!audio_encoder()?T("AAC encoder unavailable","Кодировщик AAC недоступен"):
+    GtkWidget *sound=gtk_label_new(!audio_encoder()?T("Audio unavailable. Check FFmpeg for MP4, PCM input, aresample and AAC encoding.",
+        "Звук недоступен. Проверьте поддержку MP4, ввода PCM, aresample и кодирования AAC в FFmpeg."):
         n<=0?T("No local PulseAudio sources. Reopen after connecting.",
                "Нет источников PulseAudio. После подключения откройте окно заново."):
         T("Devices are remembered. Microphone consent expires after each attempt.",
@@ -558,7 +565,7 @@ static int read_form(Setup *s,int start) {
 
 int recording_window(void) {
     if(!video_encoder(0) && !video_encoder(1)) {
-        fail(T("No usable MP4 or GIF encoder found.","Доступный кодировщик MP4 или GIF не найден."));
+        fail(encoder_issue());
         return 1;
     }
     Setup s={0};

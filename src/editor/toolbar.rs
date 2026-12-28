@@ -17,9 +17,9 @@ use windows_sys::{
             Controls::{
                 DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, ODS_DISABLED, ODS_FOCUS,
                 ODS_SELECTED, TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW,
-                TTS_NOANIMATE, TTS_NOFADE, TTS_NOPREFIX, TTTOOLINFOW,
+                TTM_SETMAXTIPWIDTH, TTS_NOANIMATE, TTS_NOFADE, TTS_NOPREFIX, TTTOOLINFOW,
             },
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled},
             WindowsAndMessaging::*,
         },
     },
@@ -47,6 +47,119 @@ const NEW_H: i32 = 150;
 const INK: i32 = 151;
 const TIP: i32 = 152;
 const DENSITY: i32 = 153;
+const HELP: i32 = 191;
+const OUTPUTS: [i32; 4] = [131, 132, 128, 129];
+const WIDE_OUTPUT: i32 = 140;
+
+fn output_positions(client_width: i32, dpi: u32) -> [(i32, i32, i32); 4] {
+    // Keep a gap after zoom controls at the 900-unit minimum. Only the
+    // drawing changes at compact widths, never the accessible names.
+    let px = |v| scaled(v, dpi);
+    let width = if client_width >= px(542 + WIDE_OUTPUT * 4 + 18 + 12) {
+        WIDE_OUTPUT
+    } else {
+        82
+    };
+    let mut x = 12 + width * 4 + 18;
+    OUTPUTS.map(|id| {
+        let left = client_width - px(x);
+        x -= width + if id == 132 { 10 } else { 4 };
+        (id, left, px(width))
+    })
+}
+
+fn shortcut(id: i32) -> &'static str {
+    match id {
+        120 => "Ctrl+Z",
+        121 => "Ctrl+Y",
+        122 => "Ctrl+R",
+        124 => "Ctrl+0",
+        125 => "Ctrl+1",
+        126 => "Ctrl+−",
+        127 => "Ctrl++",
+        128 => "Ctrl+C",
+        129 => "Ctrl+S",
+        130 => "Ctrl+T",
+        _ => "",
+    }
+}
+
+fn help(id: i32) -> &'static str {
+    tr(match id {
+        100 => ("Drag to draw freehand.", "Ведите перо по холсту."),
+        101 => ("Drag to highlight.", "Выделите фрагмент маркером."),
+        102 => ("Restore original pixels.", "Верните исходные пиксели."),
+        103 | 104 | 116 => ("Drag from start to end.", "Проведите от начала к концу."),
+        105 | 106 => ("Drag between corners.", "Потяните от угла к углу."),
+        107 => (
+            "Type, then click to place.",
+            "Введите текст и укажите место.",
+        ),
+        108 => ("Drag to keep an area.", "Выделите нужную область."),
+        109 => (
+            "Drag to pan. Scroll to zoom.",
+            "Для масштаба крутите колесо.",
+        ),
+        110 => ("Changes image dimensions.", "Меняет размер изображения."),
+        111 | 112 => (
+            "For privacy use Redact to PNG.",
+            "Для защиты данных — «Скрыть в PNG».",
+        ),
+        113 => ("Click to number each step.", "Щёлкните для нумерации."),
+        114 => ("Click to inspect a pixel.", "Щёлкните по пикселю."),
+        115 => (
+            "Drag to mask a separate PNG.",
+            "Закрасьте область в копии PNG.",
+        ),
+        123 => ("Resize the image.", "Изменить размер изображения."),
+        124..=127 => ("Changes the view only.", "Меняет только вид на экране."),
+        128 => ("Copy the edited image.", "Скопировать с правками."),
+        129 => ("Save without quality loss.", "Сохранить без потерь."),
+        130 => ("Read text locally.", "Распознать текст локально."),
+        131 => ("Lossy copy on white.", "С потерями, на белом фоне."),
+        132 => ("Lossless copy with alpha.", "Без потерь, с прозрачностью."),
+        COLOR | INK => ("Color in #RRGGBB format.", "Цвет в формате #RRGGBB."),
+        WIDTH | TIP => ("Width in pixels, 1–64.", "Толщина от 1 до 64 пикселей."),
+        ALPHA | DENSITY => ("Opacity, 1–100%.", "Непрозрачность от 1 до 100%."),
+        FILL => ("Toggle shape fill.", "Переключить заливку фигуры."),
+        SIZE => (
+            "Text size in pixels, 8–128.",
+            "Размер текста от 8 до 128 пикселей.",
+        ),
+        TEXT => (
+            "Type text, then press F6 to place it with the keyboard.",
+            "Введите текст, затем нажмите F6 для размещения с клавиатуры.",
+        ),
+        NEW_W | NEW_H => (
+            "Image size in pixels, 1–16384.",
+            "Размер от 1 до 16384 пикселей.",
+        ),
+        170..=176 => ("Set drawing color.", "Выбрать цвет рисования."),
+        _ => return "",
+    })
+}
+
+fn tip(id: i32, name: &str) -> String {
+    let mut label = name.to_owned();
+    let key = shortcut(id);
+    if !key.is_empty() {
+        label.push_str("   ");
+        label.push_str(key);
+    }
+    let detail = help(id);
+    if !detail.is_empty() {
+        label.push_str("\r\n");
+        label.push_str(detail);
+    }
+    label
+}
+
+fn canvas_help() -> &'static str {
+    tr((
+        "F6   Canvas\r\nArrows   Move\r\nEnter   Start / finish",
+        "F6   Холст\r\nСтрелки   Сдвиг\r\nEnter   Начать / готово",
+    ))
+}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -209,6 +322,15 @@ fn glyph(dc: HDC, id: i32, dpi: u32, mid: i32, center: i32, ink: u32, fill: u32)
             &[(14, 1), (14, 6), (9, 6)],
             &[(7, 9), (13, 9), (13, 15), (7, 15), (7, 9)],
         ],
+        128 => &[
+            &[(5, 5), (15, 5), (15, 15), (5, 15), (5, 5)],
+            &[(1, 11), (1, 1), (11, 1)],
+        ],
+        129 | 131 | 132 => &[
+            &[(8, 0), (8, 10)],
+            &[(3, 5), (8, 10), (13, 5)],
+            &[(1, 11), (1, 15), (15, 15), (15, 11)],
+        ],
         _ => return,
     };
     let mut points = [(0, 0); 16];
@@ -330,6 +452,31 @@ impl Paint {
                     (area.top + area.bottom) / 2,
                     ink,
                     fill,
+                );
+            } else if OUTPUTS.contains(&id) && area.right < scale(WIDE_OUTPUT) {
+                glyph(
+                    dc,
+                    id,
+                    self.dpi,
+                    scale(17),
+                    (area.top + area.bottom) / 2,
+                    ink,
+                    fill,
+                );
+                let caption = match id {
+                    128 => tr(("Copy", "Копия")),
+                    129 => "PNG",
+                    131 => "JPEG…",
+                    _ => "WebP…",
+                };
+                area.left += scale(25);
+                area.right -= scale(3);
+                DrawTextW(
+                    dc,
+                    wide(caption).as_ptr(),
+                    -1,
+                    &mut area,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
             } else if id == 130 {
                 DrawTextW(
@@ -507,6 +654,7 @@ pub(super) struct Toolbar {
     tips: Tips,
     font: HFONT,
     tool: Tool,
+    focus: HWND,
 }
 
 impl Toolbar {
@@ -541,30 +689,12 @@ impl Toolbar {
             return Err(());
         }
         if style & BS_OWNERDRAW as u32 == BS_OWNERDRAW as u32 {
-            let key = match id {
-                120 => "Ctrl+Z",
-                121 => "Ctrl+Y",
-                122 => "Ctrl+R",
-                124 => "Ctrl+0",
-                125 => "Ctrl+1",
-                126 => "Ctrl+−",
-                127 => "Ctrl++",
-                128 => "Ctrl+C",
-                129 => "Ctrl+S",
-                _ => "",
-            };
-            if id == FILL {
-                self.tips.register(
-                    self.hwnd,
-                    h,
-                    tr(("Toggle shape fill", "Переключить заливку фигуры")),
-                );
-            } else if key.is_empty() {
-                self.tips.register(self.hwnd, h, name);
+            let label = if id == FILL {
+                tr(("Shape fill", "Заливка фигуры"))
             } else {
-                self.tips
-                    .register(self.hwnd, h, &format!("{name}    {key}"));
-            }
+                name
+            };
+            self.tips.register(self.hwnd, h, &tip(id, label));
         }
         self.controls.push(Control {
             hwnd: h,
@@ -605,6 +735,8 @@ impl Toolbar {
             [x, 75, w, 26],
             id,
         )?;
+        // Never include editable content in a tooltip.
+        self.tips.register(self.hwnd, edit, help(id));
         // SAFETY: live EDIT, UTF-16 limit is passed by value.
         unsafe {
             SendMessageW(edit, EM_SETLIMITTEXT, if id == TEXT { 256 } else { 7 }, 0);
@@ -627,6 +759,7 @@ impl Toolbar {
             tips: Tips::new(hwnd),
             font: null_mut(),
             tool: Tool::Pen,
+            focus: null_mut(),
         };
         let button = WS_TABSTOP | BS_OWNERDRAW as u32;
         let names = [
@@ -639,7 +772,7 @@ impl Toolbar {
             ("Ellipse", "Эллипс"),
             ("Text", "Текст"),
             ("Crop", "Обрезка"),
-            ("Pan", "Панорама"),
+            ("Pan", "Перемещение"),
             ("Resize", "Размер"),
             ("Blur", "Размытие"),
             ("Pixelate", "Пикселизация"),
@@ -695,14 +828,7 @@ impl Toolbar {
                 0,
             )?;
         }
-        bar.child(
-            w!("STATIC"),
-            0,
-            tr(("F6   Canvas", "F6   Холст")),
-            0,
-            [12, 498, 170, 24],
-            0,
-        )?;
+        bar.child(w!("STATIC"), HELP, canvas_help(), 0, [12, 481, 170, 65], 0)?;
         let row = [
             (120, ("Undo", "Отменить"), 36),
             (121, ("Redo", "Повторить"), 36),
@@ -711,20 +837,19 @@ impl Toolbar {
             (125, ("100%", "100%"), 48),
             (126, ("−", "−"), 32),
             (127, ("+", "+"), 32),
-            (131, ("JPEG", "JPEG"), 54),
-            (132, ("WebP", "WebP"), 59),
-            (128, ("Copy", "Копия"), 74),
-            (129, ("Save PNG", "Сохранить PNG"), 124),
         ];
         let mut x = 196;
         for (id, label, width) in row {
             bar.child(w!("BUTTON"), id, tr(label), button, [x, 12, width, 34], 0)?;
-            x += width
-                + if matches!(id, 121 | 122 | 127 | 132) {
-                    10
-                } else {
-                    4
-                };
+            x += width + if matches!(id, 121 | 122 | 127) { 10 } else { 4 };
+        }
+        for (id, label) in OUTPUTS.into_iter().zip([
+            ("Export JPEG…", "Экспорт JPEG…"),
+            ("Export WebP…", "Экспорт WebP…"),
+            ("Copy image", "Копировать"),
+            ("Save PNG", "Сохранить PNG"),
+        ]) {
+            bar.child(w!("BUTTON"), id, tr(label), button, [0; 4], 0)?;
         }
         let color = tr(("Color · hex", "Цвет · hex"));
         let width = tr(("Width · px", "Толщина · px"));
@@ -835,6 +960,43 @@ impl Toolbar {
         unsafe { GetDlgItem(self.hwnd, id) }
     }
 
+    pub(super) fn focused_button(&self, target: HWND) -> Option<i32> {
+        // SAFETY: compare the focused control with our live editor and use
+        // only button IDs. An edit field can contain private text.
+        unsafe {
+            if target.is_null()
+                || GetFocus() != target
+                || GetParent(target) != self.hwnd
+                || IsWindowEnabled(target) == 0
+            {
+                return None;
+            }
+            let id = GetDlgCtrlID(target);
+            matches!(id, 100..=116 | 120..=133 | FILL | 170..=180).then_some(id)
+        }
+    }
+
+    pub(super) fn follow_focus(&mut self) {
+        // SAFETY: focus is queried only within this GUI thread.
+        let next = unsafe { GetFocus() };
+        if self.focus == next {
+            return;
+        }
+        self.focus = next;
+        if let Some(id) = self.focused_button(next)
+            && let Ok(label) = self.value(id)
+        {
+            let name = match id {
+                130 => "OCR",
+                FILL => tr(("Shape fill", "Заливка фигуры")),
+                _ => &label,
+            };
+            self.write(HELP, &tip(id, name));
+        } else {
+            self.write(HELP, canvas_help());
+        }
+    }
+
     pub(super) fn dimensions(&self, w: u32, h: u32) {
         for (id, value) in [(NEW_W, w), (NEW_H, h)] {
             // SAFETY: valid edit handle and synchronously copied text.
@@ -866,6 +1028,9 @@ impl Toolbar {
                 && style.dpi != dpi
             {
                 PAINT.set(Some(Paint { dpi, ..style }));
+                if !self.tips.window.is_null() {
+                    SendMessageW(self.tips.window, TTM_SETMAXTIPWIDTH, 0, px(340) as _);
+                }
                 let font = CreateFontW(
                     -px(15),
                     0,
@@ -892,13 +1057,20 @@ impl Toolbar {
                     self.font = font;
                 }
                 for child in &self.controls {
-                    if matches!(GetDlgCtrlID(child.hwnd),140..=142|144|148..=153) {
+                    let id = GetDlgCtrlID(child.hwnd);
+                    if OUTPUTS.contains(&id) {
+                        continue;
+                    }
+                    if matches!(id,140..=142|144|148..=153) {
                         let pad = px(5) as isize;
                         SendMessageW(child.hwnd, EM_SETMARGINS, 3, pad | (pad << 16));
                     }
                     let [x, y, width, height] = child.bounds.map(px);
                     MoveWindow(child.hwnd, x, y, width, height, 1);
                 }
+            }
+            for (id, x, width) in output_positions(w, dpi) {
+                MoveWindow(self.control(id), x, px(12), width, px(34), 1);
             }
         }
         RECT {
@@ -932,6 +1104,11 @@ impl Toolbar {
             }
             EnableWindow(self.control(120), undo as i32);
             EnableWindow(self.control(121), redo as i32);
+            // Only the separate masked PNG workflow is allowed in Redact.
+            // Keyboard routes still go through the editor's command guard.
+            for id in 128..=132 {
+                EnableWindow(self.control(id), (tool != Tool::Redact) as i32);
+            }
             for id in [prior, tool] {
                 InvalidateRect(self.control(100 + id as i32), null(), 0);
             }
@@ -1131,6 +1308,45 @@ impl Drop for Toolbar {
                 }
                 DeleteObject(self.font);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_row_stays_clear_of_zoom_and_inside_client() {
+        for dpi in [96, 120, 144, 168, 192, 240] {
+            let px = |v| scaled(v, dpi);
+            for width in [900, 950, 1131, 1132, 1190, 1920] {
+                let mut right = px(522);
+                for (id, x, w) in output_positions(px(width), dpi) {
+                    assert!(x >= right + px(3));
+                    assert!(OUTPUTS.contains(&id));
+                    assert_eq!(w, px(if width < 1132 { 82 } else { WIDE_OUTPUT }));
+                    right = x + w;
+                }
+                assert!(right <= px(width) - px(11));
+            }
+        }
+    }
+
+    #[test]
+    fn tips_describe_drawing_tools_and_advertise_actual_shortcuts() {
+        for id in 100..=116 {
+            assert!(!help(id).is_empty());
+        }
+        for (id, key) in [(128, "Ctrl+C"), (129, "Ctrl+S"), (130, "Ctrl+T")] {
+            let hint = tip(id, "command");
+            assert!(hint.starts_with("command"));
+            assert!(hint.contains(key));
+            assert!(hint.ends_with(help(id)));
+        }
+        for id in [131, 132] {
+            assert!(shortcut(id).is_empty());
+            assert!(!help(id).is_empty());
         }
     }
 }

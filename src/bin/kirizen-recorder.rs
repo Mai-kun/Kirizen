@@ -65,19 +65,13 @@ fn main() {
     }
 }
 
-#[cfg(all(test, feature = "timing"))]
+#[cfg(test)]
 #[test]
 #[ignore = "explicit local synthetic source and fresh output path"]
 fn synthetic_recording() {
     use engine::{Control, Plan};
     use std::{sync::Arc, time::Instant};
     let _apt = engine::Apartment::start().unwrap();
-    println!(
-        "hardware {:?} endpoints {:?} {:?}",
-        mp4::hardware(),
-        audio::devices(false).map(|d| d.len()),
-        audio::devices(true).map(|d| d.len())
-    );
     let cfg = std::env::var("KIRIZEN_SAMPLE").unwrap();
     let args: Vec<_> = cfg.split(',').collect();
     let value = |i: usize| args[i].parse::<u32>().unwrap();
@@ -88,13 +82,29 @@ fn synthetic_recording() {
     let pattern = args[4] != "fixture";
     // Test-only controlled playback can be paired with the covered desktop.
     let live_pair = !pattern && args.contains(&"loopback");
+    // Keep an otherwise equivalent non-instrumented motion control. It
+    // must use the exact same pre-encode privacy oracle as the timed run.
+    if !cfg!(feature = "timing") {
+        assert!(!pattern && !live_pair && args.contains(&"full") && args.contains(&"moving8"));
+    }
+    println!("timing_counters={}", cfg!(feature = "timing"));
+    let pair = args[4] == "dual";
+    #[cfg(feature = "timing")]
+    if !pair {
+        println!(
+            "endpoints {:?} {:?}",
+            audio::devices(false).map(|d| d.len()),
+            audio::devices(true).map(|d| d.len())
+        );
+    }
+    assert!(!pair || !gif);
     assert!(!live_pair || (!gif && seconds <= 60));
     // The fixture option has a mandatory pixel oracle before encoding every frame.
     let (x, y) = if pattern { (0, 0) } else { desktop.origin() };
     let p = Plan {
         desktop,
         rect: [x, y, x + width as i32, y + height as i32],
-        cursor: false,
+        cursor: !pattern && args.contains(&"cursor"),
         width,
         height,
         fps,
@@ -102,14 +112,26 @@ fn synthetic_recording() {
         hardware: args[5] == "auto",
         system: if gif || (!pattern && !live_pair) {
             None
+        } else if pair && args.contains(&"half-system") {
+            Some((String::new(), 50))
         } else {
             Some((String::new(), 100))
         },
-        mic: None,
+        mic: pair.then(|| {
+            (
+                String::new(),
+                if args.contains(&"half-input") {
+                    50
+                } else {
+                    100
+                },
+            )
+        }),
         gif,
         palette: false,
         seconds,
         path,
+        #[cfg(feature = "timing")]
         pattern,
         check_scene: !pattern,
     };
@@ -145,7 +167,16 @@ fn synthetic_recording() {
         })
     });
     let now = Instant::now();
-    if args[4] == "silent" {
+    #[cfg(feature = "timing")]
+    if pair && args.contains(&"invalidated") {
+        let path = p.path.clone();
+        let err = engine::run(p, c).expect_err("device failure published");
+        assert_eq!(err, audio::simulated_removal());
+        assert!(!path.exists());
+        println!("vetoed removed device: {err}");
+        return;
+    }
+    if args[4] == "silent" || (args[4] == "dual" && args.contains(&"lost")) {
         let path = p.path.clone();
         let err = engine::run(p, c.clone()).expect_err("silent AAC was published");
         assert_eq!(c.publish.load(std::sync::atomic::Ordering::Relaxed), 3);
@@ -154,6 +185,16 @@ fn synthetic_recording() {
         return;
     }
     let stats = engine::run(p, c).unwrap();
+    if pair {
+        assert!(stats.packets.iter().all(|n| *n > 0));
+        assert!(
+            stats
+                .source_peaks
+                .iter()
+                .all(|level| (32..=600).contains(level))
+        );
+        assert!(stats.warning.is_none());
+    }
     if args[4] == "quiet" {
         assert!(stats.warning.is_some());
     }
@@ -161,4 +202,16 @@ fn synthetic_recording() {
         assert!(task.join().unwrap());
     }
     println!("elapsed_ms={} {:?}", now.elapsed().as_millis(), stats);
+}
+
+#[cfg(all(test, feature = "timing"))]
+#[test]
+#[ignore = "temporary desktop with covered synthetic GIF source"]
+fn recorder_controls() {
+    assert!(std::env::var_os("KIRIZEN_RECORD_PATH").is_some());
+    assert_eq!(
+        std::env::var("KIRIZEN_SAMPLE").unwrap(),
+        "480,272,10,10,fixture,auto"
+    );
+    main();
 }

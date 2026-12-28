@@ -1,6 +1,7 @@
-//! Immediate Windows clipboard publication. History and device sync are excluded
-//! by default. Other processes can still read the clipboard.
+//! Fresh profiles allow local clipboard history for images and deny cloud sync.
+//! Text and unconfigured low-level transfers stay private. Other apps can read live data.
 
+use crate::export::{self, ExportError};
 use crate::image::{ImageView, Layout, MAX_LIVE_BYTES};
 use std::{fmt, ptr::null_mut, thread, time::Duration};
 use windows_sys::Win32::{
@@ -70,11 +71,14 @@ pub enum ClipboardFailure {
     Lock(u32),
     Unlock(u32),
     RegisterMarker(u32),
+    RegisterPng(u32),
+    EncodePng,
     Window(u32),
     Unavailable(u32),
     Empty(u32),
     SetMarker(u32),
     SetImage(u32),
+    SetBitmapAfterPng(u32),
     Close(u32),
     Destroy(u32),
     Free(u32),
@@ -82,11 +86,17 @@ pub enum ClipboardFailure {
 
 use ClipboardFailure as Failure;
 
-/// Transfer refers to the image. Never automatically retry an AfterTransfer.
+/// Transfer refers to the image. Never automatically retry a partial or
+/// uncertain transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardError {
     /// SetMarker and SetImage failures occur after clearing the previous data.
     BeforeTransfer {
+        cause: Failure,
+        cleanup: Option<Failure>,
+    },
+    /// Windows accepted PNG but rejected the legacy bitmap.
+    PartialTransfer {
         cause: Failure,
         cleanup: Option<Failure>,
     },
@@ -159,6 +169,7 @@ fn write_dib(image: ImageView<'_>, stride: usize, dst: &mut [u8]) {
 struct Session {
     text: bool,
     image: HGLOBAL,
+    png: HGLOBAL,
     policy: Policy,
     markers: [HGLOBAL; 2],
     window: HWND,
@@ -173,6 +184,18 @@ impl Session {
         #[cfg(test)]
         if let Some(error @ Failure::Allocation(_)) = self.fault {
             return Err(error);
+        }
+        // Keep ordinary BGRX captures on the single uncompressed path.
+        // For straight alpha, prepare both formats before any destructive call.
+        if image.has_alpha() {
+            let markers: usize = self.policy.markers().map(|(_, data)| data.len()).sum();
+            let png =
+                export::clipboard_png(image, size + markers).map_err(|error| match error {
+                    ExportError::BudgetExceeded => Failure::BudgetExceeded,
+                    ExportError::Allocation => Failure::Allocation(0),
+                    _ => Failure::EncodePng,
+                })?;
+            Self::allocate_block(&mut self.png, png.len(), |out| out.copy_from_slice(&png))?;
         }
         self.allocate(size, |bytes| write_dib(image, stride, bytes))
     }
@@ -266,6 +289,18 @@ impl Session {
             let id = RegisterClipboardFormatW(name);
             if id == 0 { Err(GetLastError()) } else { Ok(id) }
         })?;
+        let png_format = if self.png.is_null() {
+            None
+        } else {
+            // SAFETY: static, nul-terminated UTF-16 registered format name.
+            unsafe {
+                let id = RegisterClipboardFormatW(w!("PNG"));
+                if id == 0 {
+                    return Err(Failure::RegisterPng(GetLastError()));
+                }
+                Some(id)
+            }
+        };
         self.open()?;
         // SAFETY: A valid owner holds the clipboard open. submit supplies
         // distinct unlocked, movable allocations and disarms each on success.
@@ -273,7 +308,7 @@ impl Session {
             if EmptyClipboard() == 0 {
                 return Err(Failure::Empty(GetLastError()));
             }
-            self.submit(formats, |id, block| {
+            self.submit(formats, png_format, |id, block| {
                 if SetClipboardData(id, block).is_null() {
                     Err(GetLastError())
                 } else {
@@ -284,10 +319,11 @@ impl Session {
     }
 
     // Each successful call transfers ownership independently. A later failure
-    // can leave just the accepted markers on the clipboard.
+    // can leave just the accepted markers, or markers and PNG.
     fn submit(
         &mut self,
         formats: [u32; 2],
+        png_format: Option<u32>,
         mut set: impl FnMut(u32, HGLOBAL) -> Result<(), u32>,
     ) -> Result<(), Failure> {
         for (format, block) in formats.into_iter().zip(&mut self.markers) {
@@ -295,6 +331,12 @@ impl Session {
                 set(format, *block).map_err(Failure::SetMarker)?;
                 *block = null_mut();
             }
+        }
+        // Prefer the lossless image for readers that enumerate available
+        // formats. Older bitmap consumers receive the agreed white matte.
+        if let Some(id) = png_format {
+            set(id, self.png).map_err(Failure::SetImage)?;
+            self.png = null_mut();
         }
         set(
             if self.text {
@@ -304,7 +346,13 @@ impl Session {
             },
             self.image,
         )
-        .map_err(Failure::SetImage)?;
+        .map_err(|code| {
+            if png_format.is_some() {
+                Failure::SetBitmapAfterPng(code)
+            } else {
+                Failure::SetImage(code)
+            }
+        })?;
         self.image = null_mut();
         Ok(())
     }
@@ -331,7 +379,10 @@ impl Session {
                 }
                 self.window = null_mut();
             }
-            for block in std::iter::once(&mut self.image).chain(&mut self.markers) {
+            for block in [&mut self.image, &mut self.png]
+                .into_iter()
+                .chain(&mut self.markers)
+            {
                 if !block.is_null() {
                     *block = GlobalFree(*block);
                     if !block.is_null() {
@@ -362,6 +413,9 @@ impl Session {
 
     fn finish(&mut self, result: Result<(), Failure>) -> Result<(), ClipboardError> {
         let cleanup = self.cleanup();
+        if let Err(cause @ Failure::SetBitmapAfterPng(_)) = result {
+            return Err(ClipboardError::PartialTransfer { cause, cleanup });
+        }
         if let Err(cause) = result {
             return Err(ClipboardError::BeforeTransfer { cause, cleanup });
         }
@@ -405,10 +459,12 @@ pub fn publish_text(text: &str) -> Result<(), ClipboardError> {
 }
 
 /// Replace the Windows clipboard with an opaque 24-bit CF_DIB from a checked view.
+/// Straight-alpha inputs also offer a registered PNG preserving visible RGBA.
 /// Pass the owned crop's view after closing the source. This synchronous operation
 /// attempts OpenClipboard up to four times with 5 ms between failures. Native
 /// calls have no deadline. Cancellation is only supported before entering.
-/// Failure after EmptyClipboard can leave the clipboard empty or marker-only.
+/// Failure after EmptyClipboard can leave the clipboard empty, marker-only,
+/// or with only the PNG image and privacy markers.
 pub fn publish(image: ImageView<'_>) -> Result<(), ClipboardError> {
     publish_with_policy(image, false, false)
 }
@@ -551,6 +607,7 @@ mod tests {
         let mut session = Session::default();
         session.prepare(view).unwrap();
         let raw = read_block::<64>(session.image);
+        assert!(session.png.is_null());
         assert_eq!(read_block::<1>(session.markers[0]), [0]);
         assert!(session.markers[1].is_null());
         assert_eq!(session.cleanup(), None);
@@ -577,6 +634,7 @@ mod tests {
                 ..Default::default()
             };
             session.prepare(image).unwrap();
+            assert_eq!(read_block::<8>(session.png), *b"\x89PNG\r\n\x1a\n");
             for (block, flag) in session.markers.into_iter().zip([history, cloud]) {
                 assert_eq!(read_block::<4>(block), u32::from(flag).to_le_bytes());
             }
@@ -586,6 +644,157 @@ mod tests {
             );
             assert_eq!(session.cleanup(), None);
         }
+    }
+
+    fn alpha_fixture() -> ImageView<'static> {
+        ImageView::bgra(
+            Layout::new(3, 2, 14).unwrap(),
+            &[
+                17, 18, 19, 0, 0, 128, 255, 128, 99, 88, 77, 255, 13, 14, 30, 20, 10, 255, 4, 5, 6,
+                1, 7, 8, 9, 254, 15, 16,
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn alpha_offer_has_no_hidden_color_padding_or_unchecked_growth() {
+        let view = alpha_fixture();
+        let encoded = export::clipboard_png(view, 65).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(encoded))
+            .read_info()
+            .unwrap();
+        let mut out = [0; 24];
+        let info = reader.next_frame(&mut out).unwrap();
+        assert_eq!(
+            (info.width, info.height, info.color_type),
+            (3, 2, png::ColorType::Rgba)
+        );
+        assert_eq!(
+            out,
+            [
+                0, 0, 0, 0, 255, 128, 0, 128, 77, 88, 99, 255, 10, 20, 30, 255, 6, 5, 4, 1, 9, 8,
+                7, 254
+            ]
+        );
+        reader.finish().unwrap();
+        let available = MAX_LIVE_BYTES - view.layout().byte_len();
+        assert!(matches!(
+            export::clipboard_png(view, available - 1),
+            Err(ExportError::BudgetExceeded)
+        ));
+    }
+
+    #[test]
+    fn dense_alpha_exhausts_the_png_budget_before_transfer() {
+        // Compare equally sized images under the same remaining byte budget.
+        // Reserve headroom as if the DIB were large, without actually allocating
+        // hundreds of MiB or opening the interactive clipboard.
+        let layout = Layout::packed(129, 97).unwrap();
+        let mut data = vec![128; layout.byte_len()];
+        let reserved = MAX_LIVE_BYTES - data.len() - 8192;
+        let flat = ImageView::bgra(layout, &data).unwrap();
+        assert!(export::clipboard_png(flat, reserved).unwrap().len() < 8192);
+        let mut state = 0x1234_5678u32;
+        for byte in &mut data {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *byte = (state >> 24) as u8;
+        }
+        let dense = ImageView::bgra(layout, &data).unwrap();
+        let (_, dib) = extent(layout, Policy::default()).unwrap();
+        let required = export::clipboard_png(dense, dib + 1).unwrap().len();
+        assert!(required > 8192);
+        assert!(matches!(
+            export::clipboard_png(dense, reserved),
+            Err(ExportError::BudgetExceeded)
+        ));
+        let boundary = MAX_LIVE_BYTES - data.len() - required;
+        assert_eq!(
+            export::clipboard_png(dense, boundary).unwrap().len(),
+            required
+        );
+        assert!(matches!(
+            export::clipboard_png(dense, boundary + 1),
+            Err(ExportError::BudgetExceeded)
+        ));
+    }
+
+    #[test]
+    fn alpha_failure_stops_at_first_rejection_and_preserves_partial_transfer() {
+        for reject in [9_999, 10_000, CF_DIB] {
+            let mut session = Session::default();
+            session.prepare(alpha_fixture()).unwrap();
+            let mut receiver = Session::default();
+            let mut calls = Vec::new();
+            let result = session.submit([9_999, 0], Some(10_000), |id, block| {
+                calls.push(id);
+                if id == reject {
+                    return Err(8);
+                }
+                match id {
+                    9_999 => receiver.markers[0] = block,
+                    10_000 => receiver.png = block,
+                    _ => unreachable!(),
+                }
+                Ok(())
+            });
+            let expected = [9_999, 10_000, CF_DIB];
+            let failed = expected.iter().position(|&id| id == reject).unwrap();
+            assert_eq!(calls, &expected[..=failed]);
+            assert_eq!(session.png.is_null(), reject == CF_DIB);
+            assert_eq!(receiver.png.is_null(), reject != CF_DIB);
+            let error = session.finish(result).unwrap_err();
+            assert!(session.png.is_null() && session.image.is_null());
+            if reject == CF_DIB {
+                assert_eq!(
+                    error,
+                    ClipboardError::PartialTransfer {
+                        cause: Failure::SetBitmapAfterPng(8),
+                        cleanup: None
+                    }
+                );
+                assert_eq!(read_block::<8>(receiver.png), *b"\x89PNG\r\n\x1a\n");
+            } else {
+                assert!(matches!(
+                    error,
+                    ClipboardError::BeforeTransfer { cleanup: None, .. }
+                ));
+            }
+            assert_eq!(receiver.cleanup(), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "fixture controller reads synthetic PNG from a prepared block without clipboard access"]
+    fn alpha_prepared() {
+        assert_eq!(std::env::var("KIRIZEN_OUTPUT_FIXTURE").as_deref(), Ok("1"));
+        let mut session = Session::default();
+        session.prepare(alpha_fixture()).unwrap();
+        let mut raw = vec![0u8; export::clipboard_png(alpha_fixture(), 65).unwrap().len()];
+        // SAFETY: this test owns a prepared, unlocked synthetic block. Copy
+        // only its checked PNG extent, ending the borrow before the unlock.
+        unsafe {
+            use windows_sys::Win32::System::Memory::GlobalSize;
+            assert!(GlobalSize(session.png) >= raw.len());
+            let ptr = GlobalLock(session.png);
+            assert!(!ptr.is_null());
+            std::ptr::copy_nonoverlapping(ptr.cast(), raw.as_mut_ptr(), raw.len());
+            SetLastError(0);
+            assert_eq!(GlobalUnlock(session.png), 0);
+            assert_eq!(GetLastError(), 0);
+        }
+        assert_eq!(session.cleanup(), None);
+        let dir = std::path::PathBuf::from(std::env::var_os("KIRIZEN_OUTPUT_DIR").unwrap());
+        let mut file = std::fs::File::create_new(dir.join("alpha-offer.png")).unwrap();
+        std::io::Write::write_all(&mut file, &raw).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a private KirizenFixture_ window station"]
+    fn alpha_transfer() {
+        assert_eq!(std::env::var("KIRIZEN_OUTPUT_FIXTURE").as_deref(), Ok("1"));
+        assert!(isolated_test_station());
+        publish(alpha_fixture()).unwrap();
     }
 
     #[test]
@@ -646,7 +855,7 @@ mod tests {
         };
         source.prepare(pixel()).unwrap();
         let mut receiver = Session::default();
-        let result = source.submit([9999, 0], |format, block| {
+        let result = source.submit([9999, 0], None, |format, block| {
             match format {
                 9999 => receiver.markers[0] = block,
                 CF_DIB => receiver.image = block,
@@ -678,7 +887,7 @@ mod tests {
             // This guard owns only the blocks that the simulated receiver accepted.
             let mut accepted = Session::default();
             let mut calls = Vec::new();
-            let result = session.submit([9_999, 10_000], |id, block| {
+            let result = session.submit([9_999, 10_000], None, |id, block| {
                 calls.push(id);
                 if id == reject {
                     return Err(8);

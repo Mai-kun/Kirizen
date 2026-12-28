@@ -47,6 +47,10 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn shortcut_conflict(&self) -> bool {
+        self.pause != 0 && self.pause == self.stop
+    }
+
     fn valid(&self) -> bool {
         self.format <= 1
             && matches!(self.mp4, [0..=1, 0..=2, 0..=3, 0..=1])
@@ -56,7 +60,7 @@ impl Preferences {
             && self.countdown <= 2
             && self.pause <= 4
             && self.stop <= 4
-            && (self.pause == 0 || self.pause != self.stop)
+            && !self.shortcut_conflict()
             && [&self.system, &self.preferred_mic]
                 .into_iter()
                 .all(|id| id.len() <= 4096 && !id.chars().any(char::is_control))
@@ -179,6 +183,16 @@ impl Store {
         self.saved.clone()
     }
 
+    // Closing a draft with conflicting shortcuts must not discard unrelated
+    // edits or persist a pair that the recorder cannot register on restart.
+    pub fn restore_conflicting_shortcuts(&self, draft: &mut Preferences) -> bool {
+        if !draft.shortcut_conflict() {
+            return false;
+        }
+        (draft.pause, draft.stop) = (self.saved.pause, self.saved.stop);
+        true
+    }
+
     pub fn save(&mut self, next: &Preferences) -> io::Result<()> {
         if *next == self.saved {
             return Ok(());
@@ -259,6 +273,40 @@ mod tests {
         }
         assert!(Preferences::parse(&text.replace("=0\n", "=2\n")).is_none());
         assert!(Preferences::parse(&format!("{text}stop=0\n")).is_none());
+    }
+
+    #[test]
+    fn duplicate_shortcuts_retain_last_pair_and_independent_choices() {
+        let saved = Preferences {
+            pause: 1,
+            stop: 2,
+            ..Preferences::default()
+        };
+        let store = Store {
+            path: PathBuf::new(),
+            original: None,
+            saved,
+        };
+        let mut draft = Preferences {
+            pause: 4,
+            stop: 4,
+            format: 1,
+            countdown: 2,
+            ..Preferences::default()
+        };
+        assert!(draft.encode().is_err());
+        assert!(store.restore_conflicting_shortcuts(&mut draft));
+        assert_eq!((draft.pause, draft.stop), (1, 2));
+        assert_eq!((draft.format, draft.countdown), (1, 2));
+        assert_eq!(
+            Preferences::parse(&draft.encode().unwrap()),
+            Some(draft.clone())
+        );
+        for pair in [(0, 0), (0, 4), (3, 0), (2, 1)] {
+            (draft.pause, draft.stop) = pair;
+            assert!(!store.restore_conflicting_shortcuts(&mut draft));
+            assert_eq!((draft.pause, draft.stop), pair);
+        }
     }
 
     #[test]

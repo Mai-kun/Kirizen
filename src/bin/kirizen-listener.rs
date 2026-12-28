@@ -2,6 +2,9 @@
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[path = "../snipping.rs"]
+mod snipping;
+
 use kirizen::locale::key;
 use kirizen::{
     config::{self, Hotkey, Language, Settings},
@@ -47,6 +50,22 @@ const PRINT_SCREEN_ID: i32 = 4;
 const RELOAD: u32 = WM_APP + 20;
 const STOP: u32 = WM_APP + 21;
 const WORKER: &str = "kirizen.exe";
+
+// Only the explicitly selected, isolated libtest process can change its
+// trigger. The listener and its dedicated hook threads share the same choice.
+#[cfg(all(test, feature = "timing"))]
+static COMPETITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn competing() -> bool {
+    #[cfg(all(test, feature = "timing"))]
+    {
+        COMPETITION.load(std::sync::atomic::Ordering::Acquire)
+    }
+    #[cfg(not(all(test, feature = "timing")))]
+    {
+        false
+    }
+}
 
 // The observer collects this stream alongside the worker's QPC rows. Keep
 // the first 32 ordinary hotkey cycles and flag any truncation explicitly.
@@ -142,6 +161,7 @@ struct Runtime {
     id: i32,
     capture: Hotkey,
     print_screen: bool,
+    snipping: Option<snipping::Binding>,
     tray: Option<Tray>,
     menu: Option<Menu>,
 }
@@ -150,6 +170,10 @@ impl Runtime {
     fn matches_capture(&self, msg: &MSG) -> bool {
         matches_key(msg, self.id, self.capture)
             || (self.print_screen && matches_key(msg, PRINT_SCREEN_ID, PRINT_SCREEN))
+            || self
+                .snipping
+                .as_ref()
+                .is_some_and(|route| route.matches(msg))
     }
 
     fn configure_tray(&mut self, hwnd: HWND, enabled: bool) {
@@ -188,6 +212,30 @@ impl Runtime {
             }
             return if next.print_screen { 2 } else { 3 };
         }
+        // A hook can disappear without notice. Apply always retries registration
+        // and prepares a fresh fallback before retiring the old one.
+        let renew = next.snipping_hook
+            && !self
+                .snipping
+                .as_ref()
+                .is_some_and(snipping::Binding::registered);
+        let pending = if renew {
+            let Some(route) = snipping::Binding::acquire(hwnd) else {
+                let restored = !toggle || set_print_screen(self.print_screen);
+                if !restored {
+                    self.print_screen = next.print_screen;
+                }
+                if (replace && !unbind(candidate)) || !restored {
+                    STOPPING.set(true);
+                    wake(hwnd);
+                    return 3;
+                }
+                return 4;
+            };
+            Some(route)
+        } else {
+            None
+        };
         if replace {
             if !unbind(self.id) {
                 // Stop if rollback itself fails. Thread exit releases any
@@ -196,7 +244,8 @@ impl Runtime {
                 if !restored {
                     self.print_screen = next.print_screen;
                 }
-                if !unbind(candidate) || !restored {
+                let released = pending.is_none_or(snipping::Binding::release);
+                if !unbind(candidate) || !restored || !released {
                     STOPPING.set(true);
                     wake(hwnd);
                 }
@@ -206,6 +255,17 @@ impl Runtime {
             self.capture = next.hotkey;
         }
         self.print_screen = next.print_screen;
+        if renew || !next.snipping_hook {
+            let old = std::mem::replace(&mut self.snipping, pending);
+            if !old.is_none_or(snipping::Binding::release) {
+                STOPPING.set(true);
+                wake(hwnd);
+                return 3;
+            }
+            if let Some(route) = &self.snipping {
+                route.activate();
+            }
+        }
         set_language(next.language);
         self.configure_tray(hwnd, next.tray);
         1
@@ -216,8 +276,10 @@ thread_local! {
     static REGION: Cell<(isize,usize)> = const { Cell::new((0,0)) };
     static LIVE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
     static PENDING: Cell<Option<Action>> = const { Cell::new(None) };
+    static HOOK_CAPTURE: Cell<bool> = const { Cell::new(false) };
     static STOPPING: Cell<bool> = const { Cell::new(false) };
     static TRAY_WARNING: Cell<bool> = const { Cell::new(false) };
+    static HOOK_WARNING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn wake(hwnd: HWND) {
@@ -238,9 +300,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         return if source == lp { rect as isize } else { 0 };
     }
     if msg == STOP || msg == WM_CLOSE {
+        snipping::disarm();
         STOPPING.set(true);
         wake(hwnd);
         return 1;
+    }
+    // Apply and shell callbacks can pump messages while LIVE is borrowed.
+    // Accept only an outstanding internal request, even across a hook rebind.
+    if msg == snipping::CAPTURE {
+        if lp == 0 && snipping::take_request(wp) && !STOPPING.get() {
+            HOOK_CAPTURE.set(true);
+            wake(hwnd);
+        }
+        return 0;
     }
     if msg >= WM_APP || msg == WM_CANCELMODE {
         // Never accept a path, executable or pointer from a message. The
@@ -250,8 +322,23 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return 3;
             };
             let Some(live) = slot.as_mut() else { return 3 };
+            if msg == integration::READY {
+                return if STOPPING.get() { 0 } else { 1 };
+            }
             if msg == RELOAD {
-                return live.reload(hwnd);
+                return if STOPPING.get() { 3 } else { live.reload(hwnd) };
+            }
+            if msg == snipping::LOST {
+                if lp == 0
+                    && live
+                        .snipping
+                        .as_ref()
+                        .is_some_and(|route| route.accepts(wp))
+                {
+                    HOOK_WARNING.set(true);
+                    wake(hwnd);
+                }
+                return 0;
             }
             if msg == WM_CANCELMODE {
                 if let Some(menu) = &mut live.menu {
@@ -303,7 +390,7 @@ fn endpoint() -> HWND {
     }
 }
 
-fn spawn(path: &Path) -> io::Result<Child> {
+fn check_program(path: &Path) -> io::Result<()> {
     // Require a trusted installation directory. Reject a redirected sibling.
     // No executable or argument is selected by a message, CWD or PATH search.
     let meta = path.symlink_metadata()?;
@@ -313,6 +400,15 @@ fn spawn(path: &Path) -> io::Result<Child> {
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
+    Ok(())
+}
+
+fn check_worker() -> io::Result<()> {
+    check_program(&env::current_exe()?.with_file_name(WORKER))
+}
+
+fn spawn(path: &Path) -> io::Result<Child> {
+    check_program(path)?;
     let mut command = Command::new(path);
     #[cfg(feature = "timing")]
     if path.ends_with(WORKER) {
@@ -326,6 +422,47 @@ fn spawn(path: &Path) -> io::Result<Child> {
         return result;
     }
     command.spawn()
+}
+
+// Never replay a suppressed key. Release either optional route on launch
+// failure before showing a modal dialog. Keep the ordinary bindings and the
+// saved opt-in, so Apply can reacquire the route after repair.
+fn launch_failed(lease_refused: bool) -> io::Result<()> {
+    let message = if lease_refused {
+        tr((
+            "Could not open this installation for capture. Wait for any update or recovery to finish, then check access to the Kirizen folder.",
+            "Не удалось открыть эту установку для захвата. Дождитесь завершения обновления или восстановления и проверьте доступ к папке Kirizen.",
+        ))
+    } else {
+        tr(key::COULD_NOT_START_CAPTURE_PLACE)
+    };
+    let route = LIVE.with_borrow_mut(|slot| slot.as_mut().and_then(|live| live.snipping.take()));
+    if let Some(route) = route {
+        if !route.release() {
+            return Err(io::Error::other("Win+Shift+S release failed"));
+        }
+        let repair = tr((
+            "Win+Shift+S was released. Apply settings again after repair.",
+            "Сочетание Win+Shift+S освобождено. После исправления снова примените настройки.",
+        ));
+        error(&format!("{message}\n{repair}"));
+    } else {
+        error(message);
+    }
+    Ok(())
+}
+
+fn next_action() -> Option<Action> {
+    // An explicit exit wins. Capture requests for the same selection coalesce.
+    // Keep an unrelated queued tray command for the next iteration.
+    let pending = PENDING.take();
+    if matches!(pending, Some(Action::Exit)) || !HOOK_CAPTURE.replace(false) {
+        return pending;
+    }
+    if !matches!(pending, Some(Action::Capture)) {
+        PENDING.set(pending);
+    }
+    Some(Action::Capture)
 }
 
 // An editor is a visible independent document. Its process retains no
@@ -359,7 +496,11 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
             error(tr(key::THE_TRAY_ICON_IS_UNAVAILABLE));
             continue;
         }
-        match PENDING.take() {
+        if HOOK_WARNING.replace(false) {
+            error(tr(key::SNIPPING_UNAVAILABLE));
+            continue;
+        }
+        match next_action() {
             Some(Action::Exit) => return Ok(()),
             Some(Action::MenuUnavailable) => {
                 error(tr((
@@ -440,7 +581,7 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                         unsafe { AllowSetForegroundWindow(child.id()) };
                         *worker = Some(child);
                     }
-                    Err(_) => error(tr(key::COULD_NOT_START_CAPTURE_PLACE)),
+                    Err(_) => launch_failed(false)?,
                 }
                 continue;
             }
@@ -478,9 +619,22 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
             {
                 // Normal completion, cancellation and abnormal termination
                 // all release the slot. Never relaunch automatically.
-                child.wait()?;
+                let status = child.wait()?;
                 #[cfg(feature = "timing")]
                 timing::mark("complete");
+                // The worker reports ordinary failures itself (1). Another
+                // selection owns the mutex on 2. A loader error or crash can
+                // terminate a spawned child without showing any diagnostic.
+                if status.code() == Some(3) {
+                    // Lease refusal precedes worker UI, even on a normal binding.
+                    launch_failed(true)?;
+                } else if !matches!(status.code(), Some(0..=2))
+                    && LIVE.with_borrow(|slot| {
+                        slot.as_ref().is_some_and(|live| live.snipping.is_some())
+                    })
+                {
+                    launch_failed(false)?;
+                }
             } else {
                 let menu =
                     LIVE.with_borrow_mut(|slot| slot.as_mut().and_then(|live| live.menu.take()));
@@ -540,13 +694,17 @@ fn main() -> ExitCode {
     if !kirizen::updates::lease() {
         return ExitCode::FAILURE;
     }
-    if let Some(result) = menu_mode() {
+    // The ignored test already validated the exact libtest argument list.
+    if !competing()
+        && let Some(result) = menu_mode()
+    {
         return result;
     }
     let Ok(Settings {
         language,
         hotkey,
         print_screen,
+        snipping_hook,
         tray,
         ..
     }) = config::load()
@@ -584,14 +742,31 @@ fn main() -> ExitCode {
         id: 1,
         capture: hotkey,
         print_screen,
+        snipping: None,
         tray: None,
         menu: None,
     };
+    if snipping_hook {
+        let Some(route) = snipping::Binding::acquire(hwnd) else {
+            // SAFETY: this thread owns the endpoint. No hook or tray survives.
+            unsafe { DestroyWindow(hwnd) };
+            release_shortcuts(1, print_screen);
+            error(tr(key::SNIPPING_UNAVAILABLE));
+            return ExitCode::FAILURE;
+        };
+        route.activate();
+        live.snipping = Some(route);
+    }
     live.configure_tray(hwnd, tray);
     LIVE.set(Some(live));
     let mut worker = None;
     let result = listen(&mut worker);
+    snipping::disarm();
     let mut live = LIVE.take();
+    let released = live
+        .as_mut()
+        .and_then(|live| live.snipping.take())
+        .is_none_or(snipping::Binding::release);
     let unbound = live
         .as_ref()
         .is_some_and(|live| release_shortcuts(live.id, live.print_screen));
@@ -609,7 +784,7 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "timing")]
     timing::flush();
-    if result.is_err() || !unbound {
+    if result.is_err() || !unbound || !released {
         error(tr(key::HOTKEY_HANDLING_STOPPED_RESTART_KIRIZEN));
         return ExitCode::FAILURE;
     }
@@ -619,6 +794,89 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "timing")]
+    pub(super) fn competition_desktop() -> bool {
+        use windows_sys::Win32::System::{StationsAndDesktops::*, Threading::GetCurrentThreadId};
+
+        let Ok(name) = env::var("KIRIZEN_PHYSICAL_DESKTOP") else {
+            return false;
+        };
+        if !name.strip_prefix("KirizenQA_").is_some_and(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        }) {
+            return false;
+        }
+        let matches = |handle: windows_sys::Win32::Foundation::HANDLE, expected: &str| {
+            let mut buffer = [0u16; 64];
+            let mut needed = 0;
+            // SAFETY: The object stays live for this synchronous query. The
+            // UTF-16 buffer has the given byte capacity and needed is writable.
+            !handle.is_null()
+                && unsafe {
+                    GetUserObjectInformationW(
+                        handle,
+                        UOI_NAME,
+                        buffer.as_mut_ptr().cast(),
+                        size_of_val(&buffer) as u32,
+                        &mut needed,
+                    ) != 0
+                }
+                && buffer
+                    .into_iter()
+                    .take_while(|&v| v != 0)
+                    .eq(expected.encode_utf16())
+        };
+        // SAFETY: The station and current thread desktop are borrowed. Open
+        // only a non-inheritable read handle to the input desktop, and close
+        // it once on either query outcome. Never switch desktops here.
+        unsafe {
+            if !matches(GetProcessWindowStation(), "WinSta0")
+                || !matches(GetThreadDesktop(GetCurrentThreadId()), &name)
+            {
+                return false;
+            }
+            let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+            if input.is_null() {
+                return false;
+            }
+            let active = matches(input, &name);
+            CloseDesktop(input) != 0 && active
+        }
+    }
+
+    #[cfg(feature = "timing")]
+    #[test]
+    #[ignore = "requires the guarded temporary desktop and explicit physical keyboard consent"]
+    fn physical_competition() {
+        assert!(env::args_os().skip(1).eq(
+            ["--exact", "--ignored", "tests::physical_competition"].map(std::ffi::OsString::from)
+        ));
+        assert!(env::var("KIRIZEN_COMPETITION").as_deref() == Ok("F6"));
+        assert!(competition_desktop());
+        COMPETITION.store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(super::main(), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn hook_dispatch_preserves_tray_actions_and_honours_explicit_exit() {
+        PENDING.set(Some(Action::Settings));
+        HOOK_CAPTURE.set(true);
+        assert!(matches!(next_action(), Some(Action::Capture)));
+        assert!(matches!(next_action(), Some(Action::Settings)));
+        assert!(next_action().is_none());
+        PENDING.set(Some(Action::Capture));
+        HOOK_CAPTURE.set(true);
+        assert!(matches!(next_action(), Some(Action::Capture)));
+        assert!(next_action().is_none());
+        PENDING.set(Some(Action::Exit));
+        HOOK_CAPTURE.set(true);
+        assert!(matches!(next_action(), Some(Action::Exit)));
+        HOOK_CAPTURE.set(false);
+    }
 
     fn hotkey_message(id: i32, key: Hotkey) -> MSG {
         MSG {
@@ -636,6 +894,7 @@ mod tests {
             id: 2,
             capture: settings.hotkey,
             print_screen: settings.print_screen,
+            snipping: None,
             tray: None,
             menu: None,
         };

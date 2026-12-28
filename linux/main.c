@@ -11,20 +11,29 @@
 // Shared by all running tools. Only Settings can request an exclusive
 // installation after its last update worker has completed.
 extern int kz_lease(void);
+extern int kz_image_identity(void);
 #ifndef KZ_RECORDER
 extern int kz_update_commit(int policy);
 #endif
 
 // AppRun keeps its mount live until all launched Kirizen processes have
 // closed this inherited writer. Only propagate it to known sibling programs.
-static int lease;
+static int lease, pins;
 static void inherit_lease(void) {
     struct stat s;
+    // The pinned loader opens its executable on 6 and its AppDir on 7
+    // before either exec path. Only known sibling tools can inherit them.
+    if(!g_strcmp0(g_getenv("KIRIZEN_APPIMAGE_PINNED"),"1")) {
+        int image=fcntl(6,F_SETFD,FD_CLOEXEC),directory=fcntl(7,F_SETFD,FD_CLOEXEC);
+        pins=!image && !directory && !fstat(6,&s) && S_ISREG(s.st_mode) &&
+             !fstat(7,&s) && S_ISDIR(s.st_mode);
+    }
     if(!g_strcmp0(g_getenv("KIRIZEN_APPIMAGE_LEASE"),"1") &&
        !fstat(4,&s) && S_ISFIFO(s.st_mode) && (fcntl(4,F_GETFL)&O_ACCMODE)==O_WRONLY &&
        fcntl(4,F_SETFD,FD_CLOEXEC)==0) lease=1;
 }
 static int diagnostics(void) {
+    if(pins || g_getenv("APPIMAGE")) g_print("image_identity=%d\n",kz_image_identity());
     g_print("session=%s x11_root=%d Screenshot=%d ScreenCast=%d GlobalShortcuts=%d\n",
             wayland()?"wayland":(getenv("DISPLAY")?"x11":"headless"),x11_available(),
             portal_version("Screenshot"),portal_version("ScreenCast"),portal_version("GlobalShortcuts"));
@@ -37,6 +46,7 @@ static int diagnostics(void) {
     g_print("aac=%d recorder_preferences=%s\n",audio_encoder(),rec_load(&profile)?"invalid":"valid");
     g_print("h264=%s gif=%s pulse=%d monitors=%d inputs=%d pipewire=requires-grant\n",
              mp4?mp4:"-",gif?gif:"-",n>=0,monitors,inputs);
+    if(encoder_issue()) g_print("%s\n",encoder_issue());
 #else
     g_print("ocr=%s required=/usr/bin/tesseract models=eng,rus\n",ocr_status());
     g_print("ocr_eng=%d ocr_rus=%d clipboard_display=%d preferences=%s\n",
@@ -63,12 +73,18 @@ int launch(const char *action) {
     if(!exe) return -1;
     int pass=resident && memory>=0 && !strcmp(action,"--capture");
     const char *args[]={exe,pass?"--session-capture":action,NULL};
-    int writer=lease?fcntl(4,F_DUPFD_CLOEXEC,5):-1;
-    if(lease&&writer<0) return -1;
-    int source[]={memory,writer},dest[]={3,4};
-    int ok=g_spawn_async_with_pipes_and_fds(NULL,args,NULL,G_SPAWN_DEFAULT,NULL,NULL,
-        -1,-1,-1,source+!pass,dest+!pass,pass+lease,NULL,NULL,NULL,NULL,NULL);
-    if(writer>=0) close(writer);
+    int source[4]={0},dest[4]={0},n=0,ok=0;
+    if(pass) dest[n++]=3;
+    if(lease) dest[n++]=4;
+    if(pins) {dest[n++]=6;dest[n++]=7;}
+    int i=0;
+    for(;i<n;i++) {
+        source[i]=fcntl(dest[i]==3?memory:dest[i],F_DUPFD_CLOEXEC,8);
+        if(source[i]<0) break;
+    }
+    if(i==n) ok=g_spawn_async_with_pipes_and_fds(NULL,args,NULL,G_SPAWN_DEFAULT,NULL,NULL,
+        -1,-1,-1,source,dest,n,NULL,NULL,NULL,NULL,NULL);
+    while(i>0) close(source[--i]);
     return ok?0:-1;
 }
 
@@ -219,8 +235,15 @@ int main(int argc,char **argv) {
         return 2;
 #else
         g_autofree char *file=sibling("kirizen-recorder");
-        if(file && (!lease || fcntl(4,F_SETFD,0)==0)) execl(file,file,(char*)NULL);
-        g_printerr("kirizen-recorder unavailable\n");
+        if(file && (!lease || fcntl(4,F_SETFD,0)==0) &&
+           (!pins || (!fcntl(6,F_SETFD,0) && !fcntl(7,F_SETFD,0))))
+            execl(file,file,(char*)NULL);
+        inherit_lease(); // Restore close-on-exec if exec failed.
+        load_settings();
+        const char *why=T("Cannot start the recorder. For a migrated archive, choose Check for updates in Settings to add it. Otherwise check the host libraries.",
+                          "Не удалось запустить запись. После перехода со старого архива выберите проверку обновлений в настройках для установки записи. Также проверьте системные библиотеки.");
+        if(gtk_init_check(NULL,NULL))fail(why);
+        else g_printerr("%s\n",why);
         return 1;
 #endif
     }
@@ -230,7 +253,7 @@ int main(int argc,char **argv) {
         memory=3;
         fcntl(memory,F_SETFD,FD_CLOEXEC);
     }
-    resident=!strcmp(arg,"--listen");
+    resident=!strcmp(arg,"--listen") || !strcmp(arg,"--listen-settings");
 #endif
     int invalid=load_settings();
 #ifndef KZ_RECORDER
@@ -288,7 +311,7 @@ listen:
            fcntl(memory,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0)){
             close(memory);memory=-1;
         }
-        int code=listener();
+        int code=listener(!strcmp(arg,"--listen-settings"));
         if(memory>=0)close(memory);
         return code;
     } else {

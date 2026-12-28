@@ -76,8 +76,22 @@ fn samples(
     reader: &IMFSourceReader,
     stream: u32,
     seconds: i64,
-    mut inspect: impl FnMut(i64, &[u8]),
+    inspect: impl FnMut(i64, &[u8]),
 ) -> Result<()> {
+    let (count, end) = read_samples(reader, stream, inspect)?;
+    let kind = if stream == VIDEO { "video" } else { "audio" };
+    println!("{kind} samples={count} end_100ns={end}");
+    // Allow MP4 clock rounding and AAC priming/padding. A missing whole
+    // second must fail independently of whether both tracks stop together.
+    assert!(count > 0 && (end - seconds * SECOND).abs() <= SECOND / 10);
+    Ok(())
+}
+
+fn read_samples(
+    reader: &IMFSourceReader,
+    stream: u32,
+    mut inspect: impl FnMut(i64, &[u8]),
+) -> Result<(usize, i64)> {
     let mut previous = None;
     let mut count = 0;
     let mut end = 0;
@@ -123,25 +137,124 @@ fn samples(
             break;
         }
     }
-    let kind = if stream == VIDEO { "video" } else { "audio" };
-    println!("{kind} samples={count} end_100ns={end}");
-    // Allow MP4 clock rounding and AAC priming/padding. A missing whole
-    // second must fail independently of whether both tracks stop together.
-    assert!(count > 0 && (end - seconds * SECOND).abs() <= SECOND / 10);
+    Ok((count, end))
+}
+
+#[test]
+#[ignore = "isolated Sandbox recorder output only"]
+fn guest_motion() -> Result<()> {
+    assert_eq!(env::var("KIRIZEN_GUEST_QA").unwrap(), "sandbox-v1");
+    let dir = env::current_dir().unwrap();
+    assert_eq!(dir.parent().unwrap(), std::path::Path::new(r"C:\KirizenQA"));
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("mp4-")
+    );
+    let path: Vec<u16> = dir
+        .join("cancel.mp4")
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: Dedicated reader thread with a balanced COM and MF lifetime.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
+            CoUninitialize();
+            return Err(e);
+        }
+    }
+    let _runtime = Runtime;
+    let video = reader(&path, VIDEO)?;
+    // SAFETY: The synchronous source reader owns its media types during inspection.
+    let stride = unsafe {
+        let native = video.GetNativeMediaType(VIDEO, 0)?;
+        assert_eq!(native.GetUINT64(&MF_MT_FRAME_SIZE)?, (1280 << 32) | 720);
+        assert_eq!(
+            video.GetNativeMediaType(1, 0).unwrap_err().code(),
+            MF_E_INVALIDSTREAMNUMBER
+        );
+        video
+            .GetCurrentMediaType(VIDEO)?
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .unwrap_or(1280) as usize
+    };
+    assert!((1280..=8192).contains(&stride));
+    let mut trajectory = Vec::new();
+    let (count, end) = read_samples(&video, VIDEO, |_, frame| {
+        assert!(frame.len() >= stride * 1080);
+        // The orange marker and blue background have similar luma. Check
+        // both NV12 chroma channels well inside each solid patch.
+        let orange = |x, y| {
+            let i: usize = (720 + y / 2) * stride + x;
+            match (frame[i], frame[i + 1]) {
+                (0..=110, 150..=255) => true,
+                (145..=255, 0..=110) => false,
+                _ => panic!("unexpected chroma"),
+            }
+        };
+        let mut position = None;
+        for x in [320usize, 640, 960] {
+            assert!(!orange(x, 180usize));
+            if orange(x, 540usize) {
+                assert!(position.replace(x).is_none());
+            }
+        }
+        let x = position.expect("missing marker");
+        if trajectory.last() != Some(&x) {
+            trajectory.push(x);
+        }
+    })?;
+    assert!((3 * SECOND..5 * SECOND).contains(&end) && count >= 3);
+    assert_eq!(trajectory, [320, 640, 960]);
+    println!("silent_h264_720p_ordered");
     Ok(())
 }
 
-fn check_indexed(frame: &[u8], width: usize, height: usize, stride: usize) {
+fn full_motion_id(frame: &[u8], stride: usize) -> u32 {
+    let mut gray = 0u32;
+    for bit in 0..12 {
+        let mut sum = 0u32;
+        // The smooth moving profile encodes each marker cell using a
+        // 128-level green difference. Read luma away from block boundaries.
+        for y in 4..60 {
+            for x in bit * 32 + 4..bit * 32 + 28 {
+                sum += u32::from(frame[y * stride + x]);
+            }
+        }
+        let mean = sum / (56 * 24);
+        assert!(mean.abs_diff(108) > 16, "ambiguous full-motion ID");
+        if mean > 108 {
+            gray |= 1 << bit;
+        }
+    }
+    let mut id = 0;
+    while gray != 0 {
+        id ^= gray;
+        gray >>= 1;
+    }
+    id
+}
+
+fn check_indexed(frame: &[u8], width: usize, height: usize, stride: usize, moving_id: Option<u32>) {
     // Indexed desktop B=x, G=y, R=tile ID. Sample a grid against limited
     // range BT.709 luma, allowing for lossy H.264 quantization.
     let mut error = 0.0;
     for row in 0..8 {
         for col in 0..8 {
             let x = width * (2 * col + 1) / 16;
-            let y = height * (2 * row + 1) / 16;
+            // Independent samples across the scrolling body, outside the
+            // ID band, catch a static background with a moving label.
+            let top = if moving_id.is_some() { 64 } else { 0 };
+            let y = top + (height - top) * (2 * row + 1) / 16;
+            let g = moving_id.map_or(y as u8, |id| {
+                let position = (y as u32 + 3 * id) % 256;
+                (64 + position.min(255 - position)) as u8
+            });
             let r = ((x >> 8) + 17 * (y >> 8) + 37) as u8;
-            let luma =
-                0.2126 * f64::from(r) + 0.7152 * f64::from(y as u8) + 0.0722 * f64::from(x as u8);
+            let luma = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(x as u8);
             error += (f64::from(frame[y * stride + x]) - (16.0 + 219.0 * luma / 255.0)).abs();
         }
     }
@@ -155,7 +268,8 @@ fn decode_recording() -> Result<()> {
     let args: Vec<_> = spec.split(',').collect();
     let value = |i: usize| args[i].parse::<usize>().unwrap();
     let (w, h, fps, seconds) = (value(0), value(1), value(2), value(3) as i64);
-    let loopback = args.contains(&"loopback");
+    let pair = args.get(4) == Some(&"dual");
+    let loopback = pair || args.contains(&"loopback");
     let fixture = args.get(4) == Some(&"fixture");
     assert!(matches!(fps, 30 | 60) && (1..=7200).contains(&seconds));
     assert!((16..=4096).contains(&w) && (16..=2160).contains(&h));
@@ -198,20 +312,25 @@ fn decode_recording() -> Result<()> {
     assert!((w..=8192).contains(&stride));
     println!("video={w}x{h} nominal_fps={fps} requested_seconds={seconds} indexed={fixture}");
     let moving = args.contains(&"moving8");
+    let full = args.contains(&"full");
+    assert!(!full || (fixture && moving && w >= 384 && h >= 128));
     let mut ids = Vec::new();
     let mut flashes = Vec::new();
     let mut bright = false;
     samples(&video, VIDEO, seconds, |pts, frame| {
         assert!(frame.len() >= stride * h);
         if fixture {
-            check_indexed(frame, w, h, stride);
+            let moving_id = full.then(|| full_motion_id(frame, stride));
+            check_indexed(frame, w, h, stride, moving_id);
             // Compare pulse onsets to the first actual decoded video PTS of
             // each active second. No simulated flashes on the desktop path.
             if loopback && pts >= flashes.len() as i64 * SECOND && flashes.len() < seconds as usize
             {
                 flashes.push(pts);
             }
-            if moving {
+            if let Some(id) = moving_id {
+                ids.push(id);
+            } else if moving {
                 assert!(w >= 384 && h >= 64);
                 let mut id = 0u32;
                 for bit in 0..12 {
@@ -250,6 +369,12 @@ fn decode_recording() -> Result<()> {
             .filter(|pair| pair[1].wrapping_sub(pair[0]) % 4096 > 2048)
             .count();
         println!("changes={changes} reversals={reversals} frame_ids={ids:?}");
+        println!(
+            "decoded_updates={} decoded_repeats={} updates_per_s={:.3}",
+            changes + 1,
+            ids.len() - 1 - changes,
+            (changes + 1) as f64 / seconds as f64
+        );
         assert!(
             changes > 0 && reversals == 0,
             "ambiguous or static decoded index"
@@ -275,7 +400,7 @@ fn decode_recording() -> Result<()> {
         println!("native_aac=48000/stereo decoded_pcm=48000/stereo/16");
     }
     let mut peak = [0u16; 2];
-    let mut spectrum = [[0.0_f64; 3]; 2];
+    let mut spectrum = [[0.0_f64; 6]; 2];
     let mut pulses = [Vec::new(), Vec::new()];
     let mut last_loud = [-SECOND; 2];
     samples(&audio, AUDIO, seconds, |pts, pcm| {
@@ -283,7 +408,10 @@ fn decode_recording() -> Result<()> {
         for channel in 0..2 {
             let sample = |b: &[u8]| i16::from_le_bytes([b[channel * 2], b[channel * 2 + 1]]);
             if loopback {
-                for (bucket, freq) in spectrum[channel].iter_mut().zip([750., 1000., 1250.]) {
+                for (bucket, freq) in spectrum[channel]
+                    .iter_mut()
+                    .zip([750., 1000., 1250., 1750., 2000., 2250.])
+                {
                     let (mut x, mut y) = (0., 0.);
                     for (i, b) in pcm.as_chunks::<4>().0.iter().enumerate() {
                         let v = f64::from(sample(b));
@@ -313,10 +441,25 @@ fn decode_recording() -> Result<()> {
         return Ok(());
     }
     if loopback {
-        println!("decoded_stereo_peaks={peak:?} power_750_1000_1250={spectrum:?}");
+        println!("decoded_stereo_peaks={peak:?} power_750_1000_1250_1750_2000_2250={spectrum:?}");
         assert!(peak.iter().all(|v| (48..=2048).contains(v)));
         for powers in spectrum {
             assert!(powers[1] > 20. * powers[0].max(powers[2]));
+            if pair {
+                assert!(powers[4] > 20. * powers[3].max(powers[5]));
+                let ratio = (powers[4] / powers[1]).sqrt();
+                println!("decoded_input_over_system={ratio:.4}");
+                let target = if args.contains(&"half-input") {
+                    0.5
+                } else {
+                    1.0
+                } / if args.contains(&"half-system") {
+                    0.5
+                } else {
+                    1.0
+                };
+                assert!((ratio / target - 1.).abs() < 0.15);
+            }
         }
     }
     for pulses in pulses {

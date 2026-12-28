@@ -1,6 +1,9 @@
 //! Recorder-thread Media Foundation writer. COM must remain initialized on
 //! this MTA thread until the last writer has been finalized or dropped.
-use crate::file::{Finalized, Witness};
+use crate::{
+    engine::{Control, Plan, step},
+    file::{Finalized, Witness},
+};
 use kirizen::locale::{Message, tr};
 use std::{mem::MaybeUninit, os::windows::ffi::OsStrExt, path::Path};
 use windows::{
@@ -35,23 +38,6 @@ impl Drop for Runtime {
     }
 }
 
-/// Registered hardware candidates accepting our input. Actual negotiation
-/// still depends on the selected resolution, rate, driver and active sessions.
-pub fn hardware() -> Result<Vec<String>, String> {
-    let _runtime = Runtime::start()?;
-    let mut names = Vec::new();
-    visit_hardware(|attrs| {
-        if let Some(name) = friendly_name(attrs) {
-            // The synthetic recording test logs this list. Keep arbitrary
-            // registration strings out of its evidence too.
-            #[cfg(all(feature = "timing", test))]
-            let name = diagnostics::public_name(&name).to_owned();
-            names.push(name);
-        }
-    })?;
-    Ok(names)
-}
-
 fn attribute<'a>(attrs: &IMFAttributes, key: &GUID, buf: &'a mut [u16]) -> Option<&'a [u16]> {
     let mut len = 0;
     // SAFETY: The caller holds the COM reference on its owning thread.
@@ -64,7 +50,8 @@ fn friendly_name(attrs: &IMFAttributes) -> Option<String> {
     attribute(attrs, &MFT_FRIENDLY_NAME_Attribute, &mut [0; 512]).map(String::from_utf16_lossy)
 }
 
-// Both callers keep Media Foundation active throughout enumeration.
+// Match only the transform actually connected to this writer. Keep the
+// enumeration off the UI thread and within the startup deadline.
 fn visit_hardware(mut visit: impl FnMut(&IMFAttributes)) -> Result<(), String> {
     let input = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
@@ -202,6 +189,25 @@ fn create_writer(stream: &IMFByteStream, hardware: bool) -> Native<IMFSinkWriter
 struct Track {
     index: u32,
     previous: Option<i64>,
+    #[cfg(all(feature = "timing", test))]
+    trace: SubmitTrace,
+}
+
+#[cfg(all(feature = "timing", test))]
+#[derive(Default, Debug)]
+struct SubmitTrace {
+    samples: u64,
+    prepare_us: u128,
+    nv12_us: u128,
+    submit_us: u128,
+    longest_submit_us: u128,
+}
+
+#[cfg(all(feature = "timing", test))]
+impl Drop for Track {
+    fn drop(&mut self) {
+        println!("stream={} {:?}", self.index, self.trace);
+    }
 }
 
 impl Track {
@@ -209,6 +215,8 @@ impl Track {
         Self {
             index,
             previous: None,
+            #[cfg(all(feature = "timing", test))]
+            trace: SubmitTrace::default(),
         }
     }
 
@@ -227,12 +235,26 @@ impl Track {
         {
             return Err(tr(("Invalid media clock", "Ошибка временных меток записи")).into());
         }
+        #[cfg(all(feature = "timing", test))]
+        let before = std::time::Instant::now();
         let sample = make_sample(size, start, duration, fill)
             .map_err(failure(("Media buffer failure", "Ошибка буфера записи")))?;
+        #[cfg(all(feature = "timing", test))]
+        let submit = {
+            self.trace.prepare_us += before.elapsed().as_micros();
+            std::time::Instant::now()
+        };
         // SAFETY: The stream index belongs to this writer. Each call transfers
         // a fresh immutable sample by COM reference. Keep writer throttling on.
         unsafe { writer.WriteSample(self.index, &sample) }
             .map_err(failure(("MP4 write failed", "Ошибка записи MP4")))?;
+        #[cfg(all(feature = "timing", test))]
+        {
+            let elapsed = submit.elapsed().as_micros();
+            self.trace.submit_us += elapsed;
+            self.trace.longest_submit_us = self.trace.longest_submit_us.max(elapsed);
+            self.trace.samples += 1;
+        }
         self.previous = Some(start);
         Ok(())
     }
@@ -276,15 +298,10 @@ pub struct Mp4 {
 
 impl Mp4 {
     /// Hardware enables automatic negotiation. False disables hardware MFTs.
-    pub fn open(
-        path: &Path,
-        w: u32,
-        h: u32,
-        fps: u32,
-        bitrate: u32,
-        audio: bool,
-        hardware: bool,
-    ) -> Result<Self, String> {
+    pub fn open(path: &Path, plan: &Plan, c: &Control) -> Result<Self, String> {
+        let (w, h, fps, bitrate) = (plan.width, plan.height, plan.fps, plan.bitrate);
+        let hardware = plan.hardware;
+        let audio = plan.system.is_some() || plan.mic.is_some();
         if w == 0
             || h == 0
             || w > 8192
@@ -295,12 +312,16 @@ impl Mp4 {
         {
             return Err(tr(("Invalid MP4 configuration", "Неверные параметры MP4")).into());
         }
+        c.step(step::MF_START);
         let runtime = Runtime::start()?;
+        c.step(step::OPEN);
         let (stream, witness, pin) = create_stream(path)?;
+        c.step(step::CREATE);
         let writer = create_writer(&stream, hardware).map_err(failure((
             "Cannot create MP4 staging file",
             "Не удалось создать временный файл MP4",
         )))?;
+        c.step(step::NEGOTIATE);
         let video_error = ("H.264 format unavailable", "Формат H.264 недоступен");
         let audio_error = ("AAC format unavailable", "Формат AAC недоступен");
         // SAFETY: Configure all outputs before connecting the corresponding
@@ -324,12 +345,13 @@ impl Mp4 {
                     .SetInputMediaType(index, &input, None)
                     .map_err(failure(audio_error))?;
             }
+            c.step(step::BEGIN);
             writer.BeginWriting().map_err(failure((
                 "Cannot start MP4 encoder",
                 "Ошибка запуска кодировщика MP4",
             )))?;
-            #[cfg(all(feature = "timing", test))]
-            diagnostics::report(&writer, video);
+            c.step(step::IDENTIFY);
+            let _ = c.encoder.set(diagnostics::report(&writer, video));
             (Track::new(video), sound.map(Track::new))
         };
         Ok(Self {
@@ -353,15 +375,28 @@ impl Mp4 {
         if top_down_bgrx.len() != self.pixels as usize * 4 {
             return Err(tr(("Invalid frame dimensions", "Неверный размер кадра")).into());
         }
+        #[cfg(all(feature = "timing", test))]
+        let mut conversion = 0;
         self.video.write(
             &self.writer,
             self.pixels * 3 / 2,
             start_100ns,
             duration_100ns,
             |out| {
+                #[cfg(all(feature = "timing", test))]
+                let before = std::time::Instant::now();
                 nv12(top_down_bgrx, self.width, out);
+                #[cfg(all(feature = "timing", test))]
+                {
+                    conversion = before.elapsed().as_micros();
+                }
             },
-        )
+        )?;
+        #[cfg(all(feature = "timing", test))]
+        {
+            self.video.trace.nv12_us += conversion;
+        }
+        Ok(())
     }
 
     pub fn audio(&mut self, pcm_stereo_48000: &[i16], start_100ns: i64) -> Result<(), String> {
@@ -404,7 +439,6 @@ impl Mp4 {
     }
 }
 
-#[cfg(all(feature = "timing", test))]
 mod diagnostics {
     use super::*;
     use windows::core::Interface;
@@ -467,8 +501,7 @@ mod diagnostics {
         resolve(direct, &matches)
     }
 
-    pub(super) fn report(writer: &IMFSinkWriter, video: u32) {
-        let mut found = false;
+    pub(super) fn report(writer: &IMFSinkWriter, video: u32) -> &'static str {
         if let Ok(ex) = writer.cast::<IMFSinkWriterEx>() {
             for i in 0..8 {
                 let mut cat = GUID::zeroed();
@@ -488,19 +521,31 @@ mod diagnostics {
                         // SAFETY: Read a length from the live attribute store.
                         unsafe { a.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) }.is_ok()
                     });
-                    let (encoder, source) = attrs
+                    let (encoder, _source) = attrs
                         .as_ref()
                         .zip(hardware)
                         .map_or(("unknown", "no_attributes"), |(a, hw)| identify(a, hw));
-                    println!("encoder_hardware_attribute={hardware:?}");
-                    println!("encoder_negotiated={encoder:?} encoder_identity_source={source}");
-                    found = true;
+                    #[cfg(all(feature = "timing", test))]
+                    {
+                        println!("encoder_hardware_attribute={hardware:?}");
+                        println!(
+                            "encoder_negotiated={encoder:?} encoder_identity_source={_source}"
+                        );
+                    }
+                    return match (hardware, encoder) {
+                        (Some(true), "NVIDIA H.264 Encoder MFT") => "NVIDIA",
+                        (Some(true), "Intel® Quick Sync Video H.264 Encoder MFT") => "Intel QSV",
+                        (Some(true), "AMD H.264 Encoder MFT") => "AMD",
+                        (Some(true), _) => tr(("Hardware", "Аппаратный")),
+                        (_, "Microsoft H.264 Encoder MFT") => "Microsoft H.264",
+                        _ => tr(("H.264 · unconfirmed", "H.264 · не подтверждён")),
+                    };
                 }
             }
         }
-        if !found {
-            println!("encoder_negotiated=\"unknown\" encoder_identity_source=no_transform");
-        }
+        #[cfg(all(feature = "timing", test))]
+        println!("encoder_negotiated=\"unknown\" encoder_identity_source=no_transform");
+        tr(("H.264 · unconfirmed", "H.264 · не подтверждён"))
     }
 
     #[test]
@@ -520,28 +565,45 @@ mod diagnostics {
 // 2x2 block before rounding. NV12 is top-down Y followed by interleaved UV.
 fn nv12(src: &[u8], width: usize, dst: &mut [MaybeUninit<u8>]) {
     let (y, uv) = dst.split_at_mut(src.len() / 4);
+    // Work on a pair of rows while it fits in cache. Keep luma and chroma
+    // in independent loops so LLVM can widen each without strided Y stores,
+    // per-channel bounds checks or loop-carried sums.
     for ((rows, luma), chroma) in src
         .chunks_exact(8 * width)
         .zip(y.chunks_exact_mut(2 * width))
         .zip(uv.chunks_exact_mut(width))
     {
-        let (top, bottom) = rows.split_at(4 * width);
-        for x in (0..width).step_by(2) {
-            let (mut r, mut g, mut b) = (0, 0, 0);
-            for (row, base) in [(top, x), (bottom, width + x)] {
-                for i in 0..2 {
-                    let p = (x + i) * 4;
-                    let (blue, green, red) = (row[p] as i32, row[p + 1] as i32, row[p + 2] as i32);
-                    luma[base + i].write(
-                        (16 + ((11966 * red + 40254 * green + 4064 * blue + 32768) >> 16)) as u8,
-                    );
-                    r += red;
-                    g += green;
-                    b += blue;
-                }
-            }
-            chroma[x].write((128 + ((-6596 * r - 22188 * g + 28784 * b + 131072) >> 18)) as u8);
-            chroma[x + 1].write((128 + ((28784 * r - 26145 * g - 2639 * b + 131072) >> 18)) as u8);
+        let pixels = rows.as_chunks::<4>().0;
+        for (pixel, out) in pixels.iter().zip(luma) {
+            let p = u32::from_le_bytes(*pixel);
+            let b = p & 255;
+            let g = (p >> 8) & 255;
+            let r = (p >> 16) & 255;
+            out.write((16 + ((11966 * r + 40254 * g + 4064 * b + 32768) >> 16)) as u8);
+        }
+        let (top, bottom) = pixels.split_at(width);
+        for ((upper, lower), out) in top
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(bottom.as_chunks::<2>().0)
+            .zip(chroma.as_chunks_mut::<2>().0)
+        {
+            let a = u32::from_le_bytes(upper[0]);
+            let b = u32::from_le_bytes(upper[1]);
+            let c = u32::from_le_bytes(lower[0]);
+            let d = u32::from_le_bytes(lower[1]);
+            // Blue and red occupy separate 16-bit lanes. Each sum <= 1020,
+            // so blue cannot carry into red. Mask away the unused byte first.
+            const RB: u32 = 0x00ff_00ff;
+            let rb = (a & RB) + (b & RB) + (c & RB) + (d & RB);
+            let red = (rb >> 16) as i32;
+            let blue = (rb & 0xffff) as i32;
+            let green = (((a & 0xff00) + (b & 0xff00) + (c & 0xff00) + (d & 0xff00)) >> 8) as i32;
+            out[0]
+                .write((128 + ((-6596 * red - 22188 * green + 28784 * blue + 131072) >> 18)) as u8);
+            out[1]
+                .write((128 + ((28784 * red - 26145 * green - 2639 * blue + 131072) >> 18)) as u8);
         }
     }
 }
@@ -590,11 +652,58 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
-    fn block(pixels: [u8; 16]) -> [u8; 6] {
-        let mut out = [MaybeUninit::new(0); 6];
-        nv12(&pixels, 2, &mut out);
-        // SAFETY: All six bytes initialized even if conversion were to skip one.
+    fn convert<const N: usize>(pixels: &[u8], width: usize) -> [u8; N] {
+        let mut out = [MaybeUninit::new(0); N];
+        nv12(pixels, width, &mut out);
+        // SAFETY: All bytes initialized even if conversion were to skip one.
         out.map(|b| unsafe { b.assume_init() })
+    }
+
+    fn block(pixels: [u8; 16]) -> [u8; 6] {
+        convert(&pixels, 2)
+    }
+
+    #[test]
+    fn nv12_matches_scalar_for_random_rows_and_tails() {
+        // Six scanlines per case. Check all output bytes, including UV order,
+        // final columns and odd alignment of the first packed BGRX pixel.
+        let mut state = 0x6ae9_b815u32;
+        let mut src = vec![0; 1 + 6 * 1920 * 4];
+        for byte in &mut src {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *byte = state as u8;
+        }
+        for width in [2, 6, 8, 14, 16, 18, 30, 32, 34, 66, 478, 1918, 1920] {
+            let pixels = &src[1..1 + width * 6 * 4];
+            let mut reference = Vec::new();
+            for p in pixels.as_chunks::<4>().0 {
+                let [b, g, r] = [p[0], p[1], p[2]].map(i32::from);
+                reference.push((16 + ((11966 * r + 40254 * g + 4064 * b + 32768) >> 16)) as u8);
+            }
+            for y in (0..6).step_by(2) {
+                for x in (0..width).step_by(2) {
+                    let mut rgb = [0i32; 3];
+                    for j in y..y + 2 {
+                        for i in x..x + 2 {
+                            let offset = (j * width + i) * 4;
+                            for (sum, byte) in rgb.iter_mut().zip(&pixels[offset..offset + 3]) {
+                                *sum += i32::from(*byte);
+                            }
+                        }
+                    }
+                    let [b, g, r] = rgb;
+                    reference
+                        .push((128 + ((-6596 * r - 22188 * g + 28784 * b + 131072) >> 18)) as u8);
+                    reference
+                        .push((128 + ((28784 * r - 26145 * g - 2639 * b + 131072) >> 18)) as u8);
+                }
+            }
+            let actual = convert::<{ 1920 * 9 }>(pixels, width);
+            assert_eq!(&actual[..reference.len()], reference, "width={width}");
+            assert!(actual[reference.len()..].iter().all(|v| *v == 0));
+        }
     }
 
     #[test]

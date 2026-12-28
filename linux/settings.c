@@ -375,7 +375,7 @@ static GtkWidget *page(GtkStack *stack, const char *id, const char *title) {
 }
 
 static void row(GtkWidget *grid, int i, const char *name, GtkWidget *field) {
-    GtkWidget *label = gtk_label_new(name);
+    GtkWidget *label = gtk_label_new_with_mnemonic(name);
     gtk_label_set_xalign(GTK_LABEL(label),0);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label),field);
     gtk_grid_attach(GTK_GRID(grid),label,0,i,1,1);
@@ -436,11 +436,10 @@ static GtkWidget *number(GtkWidget *g,int i,const char *name,int v,int min,int m
 }
 
 static void run_action(GtkButton *button,gpointer action) {
-    if (action && !strcmp(action,"--capture"))
+    if (!strcmp(action,"--capture"))
         gtk_window_iconify(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(button))));
-    if (action ? launch(action) : listener_quit())
-        fail(T("Could not start the action or reach the listener.",
-               "Не удалось запустить действие или связаться со слушателем."));
+    if (launch(action))
+        fail(T("Could not start the action.","Не удалось запустить действие."));
 }
 
 static void command(GtkWidget *g,int i,int col,const char *label,const char *action) {
@@ -472,8 +471,8 @@ static void check_updates(GtkButton *button, gpointer unused) {
 
 static GtkWidget *update_policy(GtkWidget *g,int i,int value) {
     GtkWidget *field = choice(g,i,T("Updates","Обновления"),value,policies);
-    note(g,i+1,T("Automatic checks run when Settings opens. Unattended mode downloads verified updates without asking. Installation runs when Settings closes, only if no other Kirizen tools are active. AppImage and unsupported packages require manual installation.",
-                 "Автопроверка запускается при открытии настроек. Автоустановка загружает проверенные обновления без запроса. Установка выполняется при закрытии настроек, если другие компоненты Kirizen не запущены. Для AppImage и неподдерживаемых пакетов нужна ручная установка."));
+    note(g,i+1,T("Automatic checks run when Settings opens and ask before installation. Unattended mode skips confirmation. Installation needs a supported package in a private writable location. Close Settings and stop the listener and other tools first.",
+                 "При автопроверке обновления ищутся при открытии настроек и устанавливаются с подтверждением. Автоустановка пропускает запрос. Нужен поддерживаемый пакет в личной папке с правом записи. Завершите работу слушателя и других инструментов и закройте настройки."));
     return field;
 }
 
@@ -486,6 +485,28 @@ static int commit_settings(const Settings *next) {
     fail(T("Settings changed elsewhere or could not be saved. Reopen Settings.",
            "Настройки изменились или не сохранены. Откройте настройки заново."));
     return 0;
+}
+
+// Listener state is session-local, independent of the persistent login entry.
+// Never stop a listener just because a settings window had a stale snapshot.
+static int apply_settings(const Settings *next, ListenerSession session, int wanted) {
+    int refresh = session.active > 0 && (!session.bound || prefs.language != next->language ||
+        prefs.tray != next->tray || !hotkey_same(prefs.hotkey,next->hotkey));
+    if (!commit_settings(next)) return 0;
+    if (session.active < 0 || (session.active == wanted && !refresh)) return 1;
+    if (listener_stop(session)) {
+        fail(T("Settings saved. The listener changed or could not stop. Earlier shortcuts may still apply. Reopen Settings and check Shortcuts & login.",
+               "Настройки сохранены. Слушатель сменился или не остановился. Могут действовать прежние клавиши. Заново откройте настройки и проверьте раздел «Клавиши и вход»."));
+    } else if (wanted && launch("--listen-settings")) {
+        fail(T("Settings saved but the listener could not start. Use direct capture.",
+               "Настройки сохранены, но запустить слушатель не удалось. Запускайте снимок напрямую."));
+    }
+    return 1;
+}
+
+static const char *shortcut_help(void) {
+    return T("Use at least two modifiers, e.g. <Control><Shift>F8. On X11, Ctrl+Shift+F9 quits when registered. Wayland may remap keys or omit Quit. To stop the listener, select On demand for this session or run kirizen --quit.",
+             "Укажите хотя бы два модификатора, например <Control><Shift>F8. В X11 выход по Ctrl+Shift+F9 работает при успешной регистрации. Wayland может изменить клавиши или не назначить выход. Чтобы остановить слушатель, выберите «По запросу» для этого сеанса или запустите kirizen --quit.");
 }
 
 static const char *on_off(int value) {
@@ -505,13 +526,31 @@ static Label steps[] = {
     {"Update policy","Обновления"},
     {"Review your choices","Проверьте настройки"}
 };
-static Label modes[] = {{"On demand","По запросу"},{"Start listener now","Запустить слушатель сейчас"},{NULL,NULL}};
+static Label modes[] = {{"On demand","По запросу"},{"Background listener","Фоновый слушатель"},{NULL,NULL}};
+
+static const char *binding_status(ListenerSession session) {
+    if (session.active < 0)
+        return T("Cannot check listener status. Use direct capture.",
+                 "Не удалось проверить состояние слушателя. Запускайте снимок напрямую.");
+    if (!session.active)
+        return T("No listener at startup. Choose Background listener to request a shortcut.",
+                 "Слушатель не запущен. Для регистрации клавиш выберите «Фоновый слушатель».");
+    if (!session.bound)
+        return T("Saved shortcut unconfirmed. Another binding or only the tray may be active. Saving in background mode retries registration.",
+                 "Сохранённые клавиши не подтверждены. Могут работать другие клавиши или только значок. Сохраните фоновый режим для повторной регистрации.");
+    return wayland() ?
+        T("Capture action granted at startup. Your desktop determines the actual shortcut.",
+          "При открытии получено разрешение на снимок. Фактические клавиши определяет рабочий стол.") :
+        T("The saved shortcut was registered when this window opened.",
+          "При открытии окна сохранённые клавиши были зарегистрированы.");
+}
 
 static void review(GtkWidget *g,const Settings *draft,int start,int login) {
     g_autofree char *summary = g_strdup_printf(
-        T("Language and theme   %s · %s\nLaunch   %s\nTray icon   %s\nStart at login   %s\nCapture   %s\nEnter   %s\nLocal history   %s\nUpdates   %s",
-          "Язык и тема   %s · %s\nЗапуск   %s\nЗначок в трее   %s\nАвтозапуск   %s\nСнимок   %s\nEnter   %s\nЛокальная история   %s\nОбновления   %s"),
-        languages[draft->language][russian],themes[draft->theme][russian],modes[start][russian],
+        T("Language and theme   %s · %s\nAnimation   %s     Sound   %s\nLaunch   %s\nTray icon   %s\nStart at login   %s\nCapture   %s\nEnter   %s\nLocal history   %s\nUpdates   %s",
+          "Язык и тема   %s · %s\nАнимация   %s     Звук   %s\nЗапуск   %s\nЗначок в трее   %s\nАвтозапуск   %s\nСнимок   %s\nEnter   %s\nЛокальная история   %s\nОбновления   %s"),
+        languages[draft->language][russian],themes[draft->theme][russian],
+        on_off(draft->motion),on_off(draft->sound),start < 0 ? T("Unavailable","Недоступно") : modes[start][russian],
         on_off(draft->tray),login < 0 ? T("Unavailable","Недоступно") : on_off(login),
         draft->hotkey,actions[draft->action][russian],on_off(draft->history),policies[draft->updates][russian]);
     note(g,0,summary);
@@ -521,7 +560,7 @@ static void review(GtkWidget *g,const Settings *draft,int start,int login) {
 
 // Work on a private copy. A replay inherits pending Settings edits. Neither
 // Back nor cancellation writes a file or changes the running listener.
-static int setup(GtkWindow *owner, Settings draft) {
+static int setup(GtkWindow *owner, Settings draft, ListenerSession session, int start) {
     GtkWidget *dialog = gtk_dialog_new_with_buttons(T("Kirizen · Setup","Kirizen · Первые шаги"),
         owner,GTK_DIALOG_MODAL,T("_Skip","_Пропустить"),GTK_RESPONSE_REJECT,
         T("_Back","_Назад"),SETUP_BACK,
@@ -542,7 +581,7 @@ static int setup(GtkWindow *owner, Settings draft) {
     GtkStack *stack = GTK_STACK(gtk_stack_new());
     gtk_box_pack_start(body,GTK_WIDGET(stack),TRUE,TRUE,0);
 
-    int step = WELCOME, tour = 0, start = 0, saved = 0;
+    int step = WELCOME, tour = 0, saved = 0;
     int original_login = login_status(LOGIN_QUERY), login = original_login;
     for (;;) {
         russian = use_russian(draft.language);
@@ -559,7 +598,7 @@ static int setup(GtkWindow *owner, Settings draft) {
         GtkWidget *old = gtk_stack_get_visible_child(stack);
         if (old) gtk_widget_destroy(old);
         GtkWidget *g = page(stack,"step",steps[step][russian]);
-        GtkWidget *a = NULL, *b = NULL, *c = NULL;
+        GtkWidget *a = NULL, *b = NULL, *c = NULL, *sound = NULL;
         switch (step) {
         case WELCOME:
             note(g,0,T("Choose how to start a screenshot, what Enter does and what stays on this device.",
@@ -571,14 +610,16 @@ static int setup(GtkWindow *owner, Settings draft) {
         case STYLE:
             a = choice(g,0,T("Language","Язык"),draft.language,languages);
             b = choice(g,1,T("Theme","Тема"),draft.theme,themes);
-            note(g,2,T("The next step uses this language. New windows use the saved theme.",
+            c = toggle(g,2,T("Interface animations","Анимации интерфейса"),draft.motion);
+            sound = toggle(g,3,T("Output sound","Звук при выводе"),draft.sound);
+            note(g,4,T("The next step uses this language. New windows use the saved theme.",
                        "Язык изменится на следующем шаге. Тема будет действовать для новых окон."));
             break;
         case TOUR:
             note(g,0,T("1. Open Capture in Settings or run kirizen. X11 captures the visible desktop. On Wayland, a portal asks for access and may keep a file.",
                        "1. Нажмите «Снимок» в настройках или запустите kirizen. X11 снимает видимый рабочий стол. В Wayland портал запрашивает доступ и может сохранить файл."));
-            note(g,1,T("2. Drag to select. Move with the arrow keys. Hold Shift to resize. Escape cancels.",
-                       "2. Выделите область мышью. Стрелки перемещают её, Shift со стрелками меняет размер. Escape отменяет снимок."));
+            note(g,1,T("2. Drag to select. F draws a freeform selection, A selects all. On X11, M selects a monitor and W visible window bounds. Escape cancels.",
+                       "2. Выделите область мышью. F — произвольная форма, A — всё. В X11 клавиша M выбирает монитор, W — видимые границы окна. Escape отменяет снимок."));
 #ifdef KZ_STILLS_ONLY
             note(g,2,T("3. Press Ctrl+E to edit, Ctrl+S to save or Ctrl+C to copy.",
                        "3. Ctrl+E открывает редактор, Ctrl+S сохраняет, Ctrl+C копирует."));
@@ -586,23 +627,26 @@ static int setup(GtkWindow *owner, Settings draft) {
             note(g,2,T("3. Press Ctrl+E to edit, Ctrl+S to save or Ctrl+C to copy. Open Screen recording in Settings for video or GIF.",
                        "3. Ctrl+E открывает редактор, Ctrl+S сохраняет, Ctrl+C копирует. Для видео или GIF выберите «Запись экрана» в настройках."));
 #endif
+            note(g,3,T("4. Press O for offline text recognition with installed Tesseract English or Russian data.",
+                       "4. O запускает локальное распознавание текста. Нужны данные Tesseract для английского или русского языка."));
             break;
         case MODE:
             a = choice(g,0,T("This session","Этот сеанс"),start,modes);
+            gtk_widget_set_sensitive(a,session.active >= 0);
             b = toggle(g,1,T("Tray icon when available","Значок в трее при наличии"),draft.tray);
             c = toggle(g,2,T("Start listener at login","Запускать слушатель при входе"),login > 0);
             gtk_widget_set_sensitive(c,login >= 0);
-            note(g,3,T("On demand, run kirizen for each capture. Shortcuts and the tray need a running listener. Finish leaves an existing listener alone. Restart it in Settings to apply changes.",
-                       "В режиме по запросу запускайте kirizen для каждого снимка. Для клавиш и значка нужен слушатель. Если он уже работает, перезапустите его в настройках после завершения мастера."));
+            note(g,3,T("On demand, run kirizen for each capture. Background mode runs a listener for shortcuts and the tray. Finish applies the mode and restarts the listener if its shortcuts, language or tray change.",
+                       "По запросу запускайте kirizen для каждого снимка. В фоновом режиме слушатель обслуживает клавиши и значок. «Готово» применит режим и перезапустит слушатель при изменении клавиш, языка или значка."));
             if (login < 0)
                 note(g,4,T("Login is managed elsewhere or unavailable. Use the native binary in a trusted, permanent location.",
                            "Автозапуск недоступен или управляется извне. Используйте обычный исполняемый файл в постоянной надёжной папке."));
             break;
         case KEYS:
-            a = text_field(g,0,T("Capture shortcut","Клавиши снимка"),draft.hotkey);
+            a = text_field(g,0,T("Preferred _hotkey","Желаемые клавиши _снимка"),draft.hotkey);
             gtk_entry_set_activates_default(GTK_ENTRY(a),TRUE);
-            note(g,1,T("Use at least two modifiers, for example <Control><Shift>F8. Ctrl+Shift+F9 quits the listener. Wayland may ask you to choose shortcuts. If a key is busy, choose another or use direct capture.",
-                       "Укажите хотя бы два модификатора, например <Control><Shift>F8. Ctrl+Shift+F9 завершает работу слушателя. В Wayland возможен запрос выбора клавиш. Если сочетание занято, выберите другое или запускайте снимок напрямую."));
+            note(g,1,shortcut_help());
+            note(g,2,binding_status(session));
             break;
         case OUTPUT:
             a = choice(g,0,T("Enter action","Действие Enter"),draft.action,actions);
@@ -654,6 +698,8 @@ static int setup(GtkWindow *owner, Settings draft) {
         case STYLE:
             draft.language = gtk_combo_box_get_active(GTK_COMBO_BOX(a));
             draft.theme = gtk_combo_box_get_active(GTK_COMBO_BOX(b));
+            draft.motion = gtk_switch_get_active(GTK_SWITCH(c));
+            draft.sound = gtk_switch_get_active(GTK_SWITCH(sound));
             break;
         case MODE:
             start = gtk_combo_box_get_active(GTK_COMBO_BOX(a));
@@ -666,12 +712,10 @@ static int setup(GtkWindow *owner, Settings draft) {
         }
         if (step == REVIEW && forward) {
             draft.onboarded = 1;
-            if (!commit_settings(&draft)) continue;
+            if (!apply_settings(&draft,session,start)) continue;
             saved = 1;
             if (login != original_login && login_status(login) < 0)
                 fail(T("Login integration is unavailable.","Автозапуск недоступен."));
-            if (start && launch("--listen"))
-                fail(T("Could not start the listener.","Не удалось запустить слушатель."));
             break;
         }
         step += forward ? 1 : -1;
@@ -686,7 +730,12 @@ void settings_window(void) {
     int existing = writable && prefs.onboarded;
     if (writable && !existing) {
         int theme_before = prefs.theme;
-        if (!setup(NULL,prefs)) return;
+        ListenerSession first = listener_pin();
+        int saved = setup(NULL,prefs,first,first.active);
+        if (first.fd >= 0) close(first.fd);
+        if (!saved) return;
+        if (!prefs.motion)
+            g_object_set(gtk_settings_get_default(),"gtk-enable-animations",FALSE,NULL);
         if (theme_before != prefs.theme) {
             GtkSettings *s = gtk_settings_get_default();
             g_autofree char *theme = NULL;
@@ -697,6 +746,7 @@ void settings_window(void) {
             }
         }
     }
+    ListenerSession session = listener_pin();
     GtkWidget *w = gtk_dialog_new_with_buttons(T("Kirizen · Settings","Kirizen · Настройки"),
         NULL,0,T("_Setup…","_Первые шаги…"),GTK_RESPONSE_HELP,
         T("Close","Закрыть"),GTK_RESPONSE_CLOSE,T("Apply","Применить"),
@@ -772,18 +822,18 @@ void settings_window(void) {
                "В Linux программы управления буфером могут хранить и синхронизировать копии. Kirizen не может это запретить. Вставьте данные до закрытия окна буфера."));
 
     g = page(stack,"listener",T("Shortcuts & login","Клавиши и вход"));
-    GtkWidget *hotkey = text_field(g,0,T("Capture shortcut","Клавиши снимка"),prefs.hotkey);
-    note(g,1,T("Example <Control><Shift>F8. Ctrl+Shift+F9 quits. Wayland may ask you to choose shortcuts. Restart the listener after changes.",
-        "Пример <Control><Shift>F8. Выход — Ctrl+Shift+F9. Wayland может предложить выбор клавиш. Перезапустите слушатель после изменений."));
+    GtkWidget *hotkey = text_field(g,0,T("Preferred _hotkey","Желаемые клавиши _снимка"),prefs.hotkey);
+    note(g,1,shortcut_help());
     GtkWidget *tray = toggle(g,2,T("Tray icon when available","Значок в трее при наличии"),prefs.tray);
-    command(g,3,0,T("Start listener","Запустить слушатель"),"--listen");
-    command(g,3,1,T("Stop listener","Остановить слушатель"),NULL);
+    GtkWidget *mode = choice(g,3,T("This session","Этот сеанс"),session.active,modes);
+    gtk_widget_set_sensitive(mode,writable && session.active >= 0);
+    note(g,6,binding_status(session));
     GtkWidget *login = gtk_button_new();
     login_action(GTK_BUTTON(login),NULL);
     row(g,4,T("Autostart","Автозапуск"),login);
     g_signal_connect(login,"clicked",G_CALLBACK(login_action),GINT_TO_POINTER(1));
-    note(g,5,T("Login changes take effect immediately after confirmation. Use the native binary in a trusted, permanent location.",
-               "Изменения автозапуска действуют сразу после подтверждения. Используйте обычный исполняемый файл в постоянной надёжной папке."));
+    note(g,5,T("Changing the shortcut, tray or language restarts the listener on Apply. Login changes take effect immediately after confirmation. Use the native binary in a trusted, permanent location.",
+               "При смене сочетания, значка или языка «Применить» перезапустит слушатель. Изменения автозапуска действуют сразу после подтверждения. Используйте обычный исполняемый файл в постоянной надёжной папке."));
 
     gtk_widget_show_all(w);
     if (existing && prefs.updates > 0) updates_show(GTK_WINDOW(w),prefs.updates);
@@ -805,6 +855,7 @@ void settings_window(void) {
         next.tray = gtk_switch_get_active(GTK_SWITCH(tray));
         next.history = gtk_switch_get_active(GTK_SWITCH(history));
         next.retain = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(retain));
+        int wanted = gtk_combo_box_get_active(GTK_COMBO_BOX(mode));
 #define TOO_LONG(field) (g_strlcpy(next.field,gtk_entry_get_text(GTK_ENTRY(field)),sizeof next.field) >= sizeof next.field)
         if (TOO_LONG(hotkey) || !hotkey_valid(next.hotkey)) {
             fail(T("Choose two modifiers and a letter, digit or function key.",
@@ -813,10 +864,12 @@ void settings_window(void) {
                    (*next.folder && !g_file_test(next.folder,G_FILE_TEST_IS_DIR))) {
             fail(T("Check the existing folder and filename template.",
                    "Проверьте путь к существующей папке и шаблон имени файла."));
-        } else if (response == GTK_RESPONSE_HELP ? setup(GTK_WINDOW(w),next) : commit_settings(&next)) break;
+        } else if (response == GTK_RESPONSE_HELP ? setup(GTK_WINDOW(w),next,session,wanted) :
+                   apply_settings(&next,session,wanted)) break;
 #undef TOO_LONG
     }
     gtk_widget_destroy(w);
+    if (session.fd >= 0) close(session.fd);
     updates_drain();
 }
 #endif

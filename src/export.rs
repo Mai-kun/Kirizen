@@ -219,6 +219,63 @@ fn encode(
     Ok([conversion, timer.ns() - conversion - sink.nanos, sink.nanos])
 }
 
+/// Encode before opening the clipboard. Allow for both copies during the
+/// transfer into movable global memory, then release the Vec before the DIB.
+#[cfg(windows)]
+pub(crate) fn clipboard_png(
+    image: ImageView<'_>,
+    dib_and_markers: usize,
+) -> Result<Vec<u8>, Error> {
+    struct Bounded {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+
+    impl Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if data.len() > self.limit - self.bytes.len() {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let needed = self.bytes.len() + data.len();
+            if needed > self.bytes.capacity() {
+                let target = needed.max(self.bytes.capacity() * 2).min(self.limit);
+                self.bytes
+                    .try_reserve_exact(target - self.bytes.len())
+                    .map_err(|_| io::ErrorKind::OutOfMemory)?;
+            }
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let size = row_size(image.layout(), image.has_alpha())?;
+    let available = MAX_LIVE_BYTES - image.layout().byte_len();
+    let scratch = 4 * size + 2 * 1024 * 1024;
+    let limit = available
+        .checked_sub(dib_and_markers.max(scratch))
+        .ok_or(Error::BudgetExceeded)?
+        .min(available / 2);
+    let mut buffer = Bounded {
+        bytes: Vec::new(),
+        limit,
+    };
+    let mut row = Vec::new();
+    row.try_reserve_exact(size).map_err(|_| Error::Allocation)?;
+    row.resize(size, 0);
+    match encode(image, &mut buffer, &mut row, Compression::Level(1)) {
+        Ok(_) => Ok(buffer.bytes),
+        Err(Error::Write(e)) if e.kind() == io::ErrorKind::FileTooLarge => {
+            Err(Error::BudgetExceeded)
+        }
+        Err(Error::Write(e)) if e.kind() == io::ErrorKind::OutOfMemory => Err(Error::Allocation),
+        Err(e) => Err(e),
+    }
+}
+
 fn save(
     image: ImageView<'_>,
     destination: &Path,

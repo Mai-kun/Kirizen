@@ -1,0 +1,48 @@
+{
+  "assets": {
+    "kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "e621f0b779b6d3adda117efa9212227319f30dbcf3063d37b56b9c6ec3bfd51e",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "eb1023575a822b0aee39ba257f0dcb281c3c35cd089484881d1750033739e9c1",
+        "check-runtime.sh": "777b519f22361789a21925875226a24d6384e16f44cc2a09942801fe89ed6d5d",
+        "kirizen": "42c2e22365c987c56dbd33ae080e42005455a972605dac7202c47aa32c6ef0ef",
+        "kirizen-recorder": "dc61c35e38e93ae98fecf8ca1451d455a822bb0cd90e32aeba1db39e7e3a575a"
+      },
+      "sha256": "98e76d35a062970a63be425d8c08684a101f62235ebc74ce3bee4e5e5b36cc88",
+      "size": 1552192
+    },
+    "kirizen-0.1.6-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "0e4cb79575791c83c8742e10087ade84a9344c4178192421ef30c995b4fc0a96",
+      "size": 3166848
+    },
+    "kirizen-0.1.6-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "e0a1059482d76009da6cd49087588b21bff5e58182def8274af1f849d4a906ad",
+        "kirizen-listener.exe": "73c0ebef05f8758496816bce5161240358a73196941df79c1edaf4a541deeec2",
+        "kirizen-recorder.exe": "7d45d74f3fcca8117dbe05afa1f15235823780c45f51555e338511e356edb0ea",
+        "kirizen-settings.exe": "cccb2f272f396bbbc7578a5b47217a5daa49bfcd164a8bc026d3aec20c9cca65",
+        "kirizen.exe": "37669cc260ad36e5d1e7191cfa80a5a161f27e635063341fff9dd5d754aa1453",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "f810d4a3ac5a473a3a2e9c61a2ac183207b0e91f088fdab00af4350863616df7",
+      "size": 2656326
+    },
+    "kirizen-0.1.6-windows-x64-setup.exe": {
+      "files": {},
+      "sha256": "03297f4750e4942c372c4664c4768940ca6db1d8546e0ac8d6615fb8c5b438d2",
+      "size": 4568178
+    }
+  },
+  "channel": "early-access",
+  "expires": 1814049253,
+  "issued": 1798497253,
+  "notes": "Kirizen 0.1.6 early access. Setup and Linux require a manual upgrade from v0.1.1. Ранний доступ. Для установщика и Linux переход с v0.1.1 выполняется вручную.\n",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.1.6"
+}

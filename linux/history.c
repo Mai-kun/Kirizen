@@ -21,6 +21,7 @@ enum { MAX_SCAN=512 };
 
 typedef struct {
     char name[80];
+    char label[96];
     gint64 time;
     struct stat id;
 } Entry;
@@ -113,12 +114,15 @@ static int current_store(const Store *s) {
            named.st_uid==geteuid() && !(named.st_mode&0077);
 }
 
+static int same_file(const Entry *e,const struct stat *st) {
+    return ordinary(st) && st->st_dev==e->id.st_dev && st->st_ino==e->id.st_ino &&
+           st->st_ctim.tv_sec==e->id.st_ctim.tv_sec && st->st_ctim.tv_nsec==e->id.st_ctim.tv_nsec;
+}
+
 static int matches(const Store *s,const Entry *e) {
     struct stat st;
     return g_str_has_prefix(e->name,s->prefix) &&
-           !fstatat(s->fd,e->name,&st,AT_SYMLINK_NOFOLLOW) && ordinary(&st) &&
-           st.st_dev==e->id.st_dev && st.st_ino==e->id.st_ino &&
-           st.st_ctim.tv_sec==e->id.st_ctim.tv_sec && st.st_ctim.tv_nsec==e->id.st_ctim.tv_nsec;
+           !fstatat(s->fd,e->name,&st,AT_SYMLINK_NOFOLLOW) && same_file(e,&st);
 }
 
 static int remove_entry(const Store *s,const Entry *e) {
@@ -221,15 +225,37 @@ static Doc *load_entry(const Entry *e) {
  * after the confirmation dialog appeared must survive a clear operation. */
 static int erase(const Entry *items,int n) {
     g_auto(Store) s={.fd=-1};
-    if(acquire(&s,0)) return -1;
+    if(acquire(&s,0) || !current_store(&s)) return -1;
+    for(int i=0;i<n;i++) if(!matches(&s,&items[i])) return -1;
     for(int i=0;i<n;i++) if(remove_entry(&s,&items[i])) return -1;
     return 0;
 }
 
+// Read only the PNG dimension hint while holding the scan lock. Loading
+// a selected document still requires a fresh identity check and full decode.
+static void describe(const Store *store,Entry *entry) {
+    g_autoptr(GDateTime) date=g_date_time_new_from_unix_local(entry->time/G_USEC_PER_SEC);
+    g_autofree char *stamp=g_date_time_format(date,"%Y-%m-%d %H:%M:%S");
+    g_snprintf(entry->label,sizeof entry->label,"%s.%06d",stamp,(int)(entry->time%G_USEC_PER_SEC));
+    int fd=openat(store->fd,entry->name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY);
+    if(fd<0) return;
+    unsigned char header[24];
+    struct stat st;
+    int ok=!fstat(fd,&st) && same_file(entry,&st) && read(fd,header,sizeof header)==(ssize_t)sizeof header;
+    close(fd);
+    if(!ok || memcmp(header,"\211PNG\r\n\032\n\000\000\000\rIHDR",16)) return;
+    guint32 w,h;
+    memcpy(&w,header+16,4);
+    memcpy(&h,header+20,4);
+    size_t off=strlen(entry->label);
+    g_snprintf(entry->label+off,sizeof entry->label-off,"   %u × %u",GUINT32_FROM_BE(w),GUINT32_FROM_BE(h));
+}
+
 typedef struct {
     Store *store;
-    GtkWidget *dialog,*image,*details;
-    int index;
+    GtkWidget *dialog,*image,*details,*filter,*combo,*clear;
+    const Entry *selected;
+    int changing;
 } Browser;
 
 enum { OPEN=1, CLIPBOARD, EXPORT, DELETE_ONE, CLEAR, SETTINGS, RELOAD };
@@ -237,12 +263,24 @@ enum { OPEN=1, CLIPBOARD, EXPORT, DELETE_ONE, CLEAR, SETTINGS, RELOAD };
 /* Downsample directly into one bounded display-only image. */
 static void preview(GtkComboBox *combo,gpointer data) {
     Browser *b=data;
-    b->index=gtk_combo_box_get_active(combo);
-    if(b->index<0 || b->index>=b->store->count) return;
-    Doc *doc=load_entry(&b->store->items[b->index]);
+    if(b->changing) return;
+    // The row position changes whenever the filter changes. Use only a
+    // stable ID from this snapshot and revalidate it before each action.
+    const char *id=gtk_combo_box_get_active_id(combo);
+    const Entry *entry=NULL;
+    for(int i=0;id && i<b->store->count;i++)
+        if(!strcmp(id,b->store->items[i].name)) {entry=&b->store->items[i];break;}
+    if(entry && entry==b->selected) return;
+    b->selected=entry;
+    Doc *doc=entry?load_entry(entry):NULL;
     for(int i=OPEN;i<=EXPORT;i++)
         gtk_dialog_set_response_sensitive(GTK_DIALOG(b->dialog),i,doc!=NULL);
+    gtk_dialog_set_response_sensitive(GTK_DIALOG(b->dialog),DELETE_ONE,entry!=NULL);
     gtk_image_clear(GTK_IMAGE(b->image));
+    if(!entry) {
+        gtk_label_set_text(GTK_LABEL(b->details),T("No matching captures","Нет подходящих снимков"));
+        return;
+    }
     if(!doc) {
         gtk_label_set_text(GTK_LABEL(b->details),
             T("Missing or damaged image. Refresh or delete this entry.",
@@ -269,6 +307,59 @@ static void preview(GtkComboBox *combo,gpointer data) {
     doc_drop(doc);
 }
 
+static char *normalized(const char *text) {
+    GString *result=g_string_new(NULL);
+    for(;*text;text=g_utf8_next_char(text)) {
+        gunichar c=g_unichar_tolower(g_utf8_get_char(text));
+        // Accept multiplication sign, Latin x and Cyrillic kha.
+        if(!g_unichar_isspace(c)) g_string_append_unichar(result,c==0x00d7||c==0x0445?'x':c);
+    }
+    return g_string_free(result,FALSE);
+}
+
+static void filter_changed(GtkEditable *filter,gpointer data) {
+    Browser *b=data;
+    const char *text=gtk_entry_get_text(GTK_ENTRY(filter));
+    g_autofree char *needle=normalized(text);
+    gtk_widget_set_sensitive(b->clear,!*text);
+    b->changing=1;
+    gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(b->combo));
+    int rows=0,active=0;
+    for(int i=0;i<b->store->count;i++) {
+        const Entry *entry=&b->store->items[i];
+        g_autofree char *label=normalized(entry->label);
+        if(!strstr(label,needle)) continue;
+        if(entry==b->selected) active=rows;
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(b->combo),entry->name,entry->label);
+        rows++;
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(b->combo),rows?active:-1);
+    b->changing=0;
+    preview(GTK_COMBO_BOX(b->combo),b);
+}
+
+static gboolean history_key(GtkWidget *dialog,GdkEventKey *key,gpointer data) {
+    Browser *b=data;
+    guint mods=key->state & gtk_accelerator_get_default_mod_mask();
+    guint symbol=gdk_keyval_to_lower(key->keyval);
+    if(mods==GDK_CONTROL_MASK && (symbol==GDK_KEY_f || symbol==GDK_KEY_Cyrillic_a)) {
+        gtk_widget_grab_focus(b->filter);
+        gtk_editable_select_region(GTK_EDITABLE(b->filter),0,-1);
+        return TRUE;
+    }
+    if(mods || gtk_window_get_focus(GTK_WINDOW(dialog))!=b->filter) return FALSE;
+    if(symbol==GDK_KEY_Escape && *gtk_entry_get_text(GTK_ENTRY(b->filter))) {
+        gtk_entry_set_text(GTK_ENTRY(b->filter),"");
+        return TRUE;
+    }
+    if(symbol==GDK_KEY_Return || symbol==GDK_KEY_KP_Enter) {
+        if(b->selected && gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog),OPEN)))
+            gtk_dialog_response(GTK_DIALOG(dialog),OPEN);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void action(GtkDialog *d,int id,const char *label) {
     GtkWidget *button=gtk_dialog_add_button(d,label,id);
     gtk_widget_set_tooltip_text(button,label);
@@ -278,14 +369,20 @@ static void request(GtkButton *button,gpointer id) {
     gtk_dialog_response(GTK_DIALOG(gtk_widget_get_toplevel(GTK_WIDGET(button))),GPOINTER_TO_INT(id));
 }
 
-static void toolbar(GtkWidget *bar,int id,const char *label) {
-    GtkWidget *button=gtk_button_new_with_label(label);
+static GtkWidget *toolbar(GtkWidget *bar,int id,const char *label) {
+    GtkWidget *button=gtk_button_new_with_mnemonic(label);
     g_signal_connect(button,"clicked",G_CALLBACK(request),GINT_TO_POINTER(id));
     gtk_container_add(GTK_CONTAINER(bar),button);
+    return button;
 }
 
-static int browse(Store *store) {
-    Browser b={.store=store,.index=-1,.dialog=gtk_dialog_new()};
+typedef struct {
+    char query[64*4+1];
+    Entry selected;
+} Selection;
+
+static int browse(Store *store,Selection *last) {
+    Browser b={.store=store,.dialog=gtk_dialog_new()};
     GtkDialog *dialog=GTK_DIALOG(b.dialog);
     gtk_window_set_title(GTK_WINDOW(dialog),T("Kirizen · History","Kirizen · История"));
     GtkWidget *box=gtk_dialog_get_content_area(dialog);
@@ -299,7 +396,7 @@ static int browse(Store *store) {
     GtkWidget *bar=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);
     toolbar(bar,SETTINGS,T("Settings","Настройки"));
     toolbar(bar,RELOAD,T("Refresh","Обновить"));
-    if(store->count) toolbar(bar,CLEAR,T("Clear all","Очистить"));
+    if(store->count) b.clear=toolbar(bar,CLEAR,T("Clear _all","Очистить _всё"));
     gtk_container_add(GTK_CONTAINER(box),bar);
     gtk_container_add(GTK_CONTAINER(box),gtk_label_new(status));
     if(prefs.history) {
@@ -315,25 +412,36 @@ static int browse(Store *store) {
     gtk_label_set_max_width_chars(GTK_LABEL(path),64);
     gtk_container_add(GTK_CONTAINER(box),path);
     if(store->count) {
-        GtkWidget *combo=gtk_combo_box_text_new();
-        atk_object_set_name(gtk_widget_get_accessible(combo),T("Capture time","Время снимка"));
-        for(int i=0;i<store->count;i++) {
-            g_autoptr(GDateTime) date=g_date_time_new_from_unix_local(store->items[i].time/G_USEC_PER_SEC);
-            g_autofree char *label=g_date_time_format(date,"%Y-%m-%d   %H:%M:%S");
-            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo),label);
-        }
+        b.filter=gtk_entry_new();
+        const char *hint=T("Filter by date, time or size (Ctrl+F)","Фильтр по дате, времени или размеру (Ctrl+F)");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(b.filter),hint);
+        atk_object_set_name(gtk_widget_get_accessible(b.filter),hint);
+        gtk_entry_set_max_length(GTK_ENTRY(b.filter),64);
+        gtk_entry_set_text(GTK_ENTRY(b.filter),last->query);
+        gtk_widget_set_tooltip_text(b.filter,T("Enter edits the selected capture. Esc clears the filter.",
+                                                "Enter открывает выбранный снимок. Esc сбрасывает фильтр."));
+        b.combo=gtk_combo_box_text_new();
+        atk_object_set_name(gtk_widget_get_accessible(b.combo),T("Capture time and size","Время и размер снимка"));
         b.image=gtk_image_new();
         gtk_widget_set_size_request(b.image,520,270);
         b.details=gtk_label_new(NULL);
-        gtk_container_add(GTK_CONTAINER(box),combo);
+        gtk_container_add(GTK_CONTAINER(box),b.filter);
+        gtk_container_add(GTK_CONTAINER(box),b.combo);
         gtk_container_add(GTK_CONTAINER(box),b.image);
         gtk_container_add(GTK_CONTAINER(box),b.details);
         action(dialog,OPEN,T("Edit","Править"));
         action(dialog,CLIPBOARD,T("Copy","Копировать"));
         action(dialog,EXPORT,T("Export PNG","Экспорт PNG"));
         action(dialog,DELETE_ONE,T("Delete","Удалить"));
-        g_signal_connect(combo,"changed",G_CALLBACK(preview),&b);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(combo),0);
+        g_signal_connect(b.combo,"changed",G_CALLBACK(preview),&b);
+        g_signal_connect(b.filter,"changed",G_CALLBACK(filter_changed),&b);
+        g_signal_connect(dialog,"key-press-event",G_CALLBACK(history_key),&b);
+        filter_changed(GTK_EDITABLE(b.filter),&b);
+        for(int i=0;i<store->count;i++) {
+            const Entry *e=&store->items[i];
+            if(!strcmp(e->name,last->selected.name) && same_file(&last->selected,&e->id))
+                gtk_combo_box_set_active_id(GTK_COMBO_BOX(b.combo),e->name);
+        }
     } else {
         gtk_container_add(GTK_CONTAINER(box),gtk_label_new(T("No saved captures","Нет сохранённых снимков")));
     }
@@ -348,8 +456,8 @@ static int browse(Store *store) {
             if(launch("--settings")) fail(T("Cannot open settings.","Не удалось открыть настройки."));
             break;
         }
-        if(b.index<0 || b.index>=store->count) break;
-        Entry *entry=store->items+b.index;
+        const Entry *entry=b.selected;
+        if(!entry || (response==CLEAR && *gtk_entry_get_text(GTK_ENTRY(b.filter)))) continue;
         if(response==CLEAR || response==DELETE_ONE) {
             if(!confirm(response==CLEAR?
                 T("Delete all listed originals? This cannot be undone.",
@@ -370,17 +478,22 @@ static int browse(Store *store) {
         }
         doc_drop(doc);
     }
+    if(b.filter) g_strlcpy(last->query,gtk_entry_get_text(GTK_ENTRY(b.filter)),sizeof last->query);
+    last->selected=b.selected?*b.selected:(Entry){0};
+    b.changing=1;
     gtk_widget_destroy(b.dialog);
     return again;
 }
 
 void history_window(void) {
+    Selection last={0};
     for(;;) {
         g_auto(Store) s={.fd=-1};
         int rc=acquire(&s,0);
         if(rc<0 || (!rc && scan(&s,prefs.history))) {warning();return;}
+        for(int i=0;i<s.count;i++) describe(&s,&s.items[i]);
         if(s.fd>=0) {close(s.fd);s.fd=-1;}
-        if(!browse(&s)) return;
+        if(!browse(&s,&last)) return;
         // Refresh also observes disabled storage and new retention policy.
         if(load_settings()) {warning();return;}
     }

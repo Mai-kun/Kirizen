@@ -3,11 +3,15 @@
  * borrows encoder frames, timestamps or metadata. */
 #define _GNU_SOURCE
 #include "kz.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -30,6 +34,29 @@ static int stage(void) {
     int fd = memfd_create("kirizen-media-test", MFD_ALLOW_SEALING | MFD_CLOEXEC);
     REQUIRE(fd >= 0);
     return fd;
+}
+
+extern int kz_test_suspend_encoder(void);
+extern void kz_test_missing(const char *io, const char *missing);
+int russian;
+
+static void stalled_encoder(void) {
+    const int width = 1280, height = 720;
+    int fd = stage();
+    unsigned char *frame = calloc((size_t)width * height, 4);
+    REQUIRE(frame);
+    REQUIRE(encode_begin(fd, width, height, 30, 0, 0, 8000) == 0);
+    REQUIRE(kz_test_suspend_encoder());
+    struct timespec begin, end;
+    REQUIRE(!clock_gettime(CLOCK_MONOTONIC, &begin));
+    REQUIRE(encode_video(frame, 0) < 0);
+    REQUIRE(encode_finish() < 0);
+    REQUIRE(!clock_gettime(CLOCK_MONOTONIC, &end));
+    REQUIRE(end.tv_sec - begin.tv_sec < 9);
+    REQUIRE(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
+    REQUIRE(close(fd) == 0);
+    free(frame);
+    puts("media: stalled encoder aborted and reaped");
 }
 
 static void failure_cases(void) {
@@ -56,6 +83,12 @@ static void failure_cases(void) {
     REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1, 8000) == 0);
     REQUIRE(encode_video(frame, 0) == 0);
     REQUIRE(encode_finish() < 0); /* Requested AAC must not go missing. */
+    REQUIRE(ftruncate(fd, 0) == 0);
+    REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1, 8000) == 0);
+    REQUIRE(encode_video(frame, 0) == 0);
+    int16_t silent[2 * (RATE / 30)] = {0};
+    REQUIRE(encode_audio(silent, RATE / 30 - 1) == 0);
+    REQUIRE(encode_finish() < 0); /* A partial track must not be published. */
     REQUIRE(ftruncate(fd, 0) == 0);
     REQUIRE(encode_begin(fd, 16, 16, 30, 0, 1, 8000) == 0);
     int16_t pcm[2] = {INT16_MIN, INT16_MAX};
@@ -111,7 +144,9 @@ static void write_clip(int fd, const Trial *t) {
 
 static void verify_picture(Trial *t, const AVFrame *f, double pts) {
     int slot = t->frames + (t->frames >= SKIP);
-    REQUIRE(slot < t->fps && fabs(pts - (double)slot / t->fps) < .001);
+    /* GIF stores integer centiseconds. At 15 fps each absolute slot must
+     * round independently, within half a centisecond of its ideal PTS. */
+    REQUIRE(slot < t->fps && fabs(pts - (double)slot / t->fps) < (t->fps == 15 ? .0051 : .001));
     REQUIRE(f->width == t->width && f->height == t->height);
     struct SwsContext *s = sws_getContext(f->width, f->height, f->format,
         f->width, f->height, AV_PIX_FMT_RGB24, SWS_POINT, NULL, NULL, NULL);
@@ -218,13 +253,52 @@ static void inspect(int fd, Trial *t) {
     avformat_close_input(&fmt);
 }
 
+/* A fresh process mirrors a recorder opening with a different host. Check
+ * both capability discovery and the actual fallback bytes independently. */
+static void constrained_host(const char *io, const char *missing, int mp4, int gif, int audio) {
+    pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (!pid) {
+        kz_test_missing(io, missing);
+        REQUIRE(!!video_encoder(0) == mp4);
+        REQUIRE(!!video_encoder(1) == gif);
+        REQUIRE(audio_encoder() == audio);
+        REQUIRE(!!encoder_issue() == !(mp4 && gif));
+        if (io && gif) {
+            REQUIRE(strstr(encoder_issue(), "fd"));
+            int fd = stage();
+            REQUIRE(encode_begin(fd, 16, 16, 30, 0, 0, 8000) < 0);
+            Trial t = {.fps=10, .gif=1, .width=WIDTH+1, .height=HEIGHT+1};
+            write_clip(fd, &t);
+            inspect(fd, &t);
+            REQUIRE(close(fd) == 0);
+        }
+        REQUIRE(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
+        _exit(0);
+    }
+    int status;
+    REQUIRE(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 int main(void) {
     av_log_set_level(AV_LOG_ERROR);
+    constrained_host("Input:\n  fd\nOutput:\n  pipe\n", NULL, 0, 0, 0);
+    constrained_host("Input:\n  pipe\nOutput:\n  file\n", NULL, 0, 0, 0);
+    constrained_host("Input:\n  fd\n  pipe\nOutput:\n  pipe\n", NULL, 0, 1, 0);
+    constrained_host(NULL, "mp4", 0, 1, 0);
+    constrained_host(NULL, "scale=out_color_matrix=bt709:out_range=tv", 0, 1, 0);
+    constrained_host(NULL, "aac", 1, 1, 0);
+    constrained_host(NULL, "gif", 1, 0, 1);
+    puts("media: missing protocols, pipe-only GIF decode, missing MP4 muxer, filter, AAC and GIF OK");
     failure_cases();
+    stalled_encoder();
     Trial trials[] = {
         {.fps=30, .sound=1, .width=WIDTH, .height=HEIGHT},
         {.fps=60, .width=WIDTH, .height=HEIGHT},
-        {.fps=10, .gif=1, .width=WIDTH+1, .height=HEIGHT+1}
+        {.fps=60, .sound=1, .width=WIDTH, .height=HEIGHT},
+        {.fps=5, .gif=1, .width=WIDTH+1, .height=HEIGHT+1},
+        {.fps=10, .gif=1, .width=WIDTH+1, .height=HEIGHT+1},
+        {.fps=15, .gif=1, .width=WIDTH+1, .height=HEIGHT+1}
     };
     for (size_t i = 0; i < sizeof trials / sizeof *trials; i++) {
         int fd = stage();
@@ -232,5 +306,6 @@ int main(void) {
         inspect(fd, &trials[i]);
         REQUIRE(close(fd) == 0);
     }
+    REQUIRE(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
     return 0;
 }

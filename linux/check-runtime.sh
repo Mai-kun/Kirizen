@@ -1,6 +1,5 @@
 #!/bin/sh
-# For a trusted local Kirizen distribution only. The public tarball omits
-# the recorder. Check it in full builds when present, including broken links.
+# For a trusted local Kirizen distribution only. Check both tools separately.
 set -eu
 case "$0" in
     */*) here=${0%/*} ;;
@@ -9,11 +8,13 @@ esac
 cd -P -- "$here"
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
     ru*) missing="Файл отсутствует или недоступен для запуска"
-         stills="Запись экрана недоступна. В публичный архив входят только инструменты для снимков экрана. Для записи нужна полная сборка из исходного кода."
+         stills="В этой сборке нет программы записи."
+         codec="Для записи нужен /usr/bin/ffmpeg. MP4 требует вывод fd. Для GIF подходит и pipe."
          update="Установка обновлений через настройки недоступна"
          advice="Проверьте системные библиотеки в DEPENDENCIES.md. Для снимков экрана видеокодеки не нужны." ;;
     *)   missing="Missing or not executable"
-         stills="Recording unavailable. The public archive includes screenshot tools only. Recording requires a full source build."
+         stills="This installation does not include the recorder."
+         codec="Recording needs /usr/bin/ffmpeg. MP4 requires fd output. GIF can also use pipe output."
          update="Installing updates through Settings unavailable"
          advice="Check host libraries in DEPENDENCIES.md. Screenshots do not require recording codecs." ;;
 esac
@@ -23,6 +24,9 @@ if [ ! -x "$loader" ]; then
     exit 1
 fi
 failed=0
+if [ -x ./kirizen-recorder ] && [ ! -x /usr/bin/ffmpeg ]; then
+    printf '%s\n' "$codec" >&2
+fi
 for target in kirizen kirizen-recorder; do
     if [ "$target" = kirizen-recorder ] && [ ! -e "./$target" ] && [ ! -L "./$target" ]; then
         printf '%s\n' "$stills"

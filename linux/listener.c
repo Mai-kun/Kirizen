@@ -1,5 +1,5 @@
-// One listener per UID and network namespace. The only inbound command is
-// quit. Capture, editing and recording live in separately launched workers.
+// One listener per installation, profile and graphical session. Same-user
+// requests can check the grant or quit. Workers own capture and editing.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -9,6 +9,8 @@
 #include <xcb/xcb.h>
 #include <X11/keysym.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -18,8 +20,14 @@
 static int stopped, failed;
 #ifdef KZ_LISTENER
 static GMainLoop *loop;
+static int interactive_start;
+static int granted;
 
 static void report(const char *text) {
+    // Keep GTK out of a tray-free listener. Only bring up UI on an actual
+    // error following a Settings launch, including a refused global shortcut.
+    if (interactive_start && !gdk_display_get_default() && gtk_init_check(NULL,NULL))
+        style_init();
     if (gdk_display_get_default()) fail(text);
     else g_printerr("Kirizen: %s\n", text);
 }
@@ -45,41 +53,138 @@ static void shortcut(int event) {
     }
 }
 
-// Kernel credentials, no PID files or PID reuse. Closing the listener
-// socket releases the abstract address even on abnormal termination.
+// The user may run different installations or graphical sessions. Scope
+// control to this installation in this session. Keep private paths out of
+// the abstract socket name. The digest is a routing hint, never a credential.
 static socklen_t address(struct sockaddr_un *a) {
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    const char *image = g_getenv("APPIMAGE");
+    const char *path = image && g_path_is_absolute(image) ? image : exe;
+    if (!path) return 0;
+    const char *parts[] = { path, g_get_user_config_dir(), g_getenv("XDG_SESSION_ID"),
+        g_getenv("XDG_RUNTIME_DIR"), wayland() ? "wayland" : "x11",
+        g_getenv(wayland() ? "WAYLAND_DISPLAY" : "DISPLAY") };
+    g_autoptr(GChecksum) sum = g_checksum_new(G_CHECKSUM_SHA256);
+    for (size_t i=0; i<G_N_ELEMENTS(parts); ++i) {
+        const char *part = parts[i] ? parts[i] : "";
+        g_checksum_update(sum,(const guchar *)part,strlen(part)+1);
+    }
     a->sun_family = AF_UNIX;
     int n = g_snprintf(a->sun_path + 1, sizeof a->sun_path - 1,
-                      "kirizen.listener.%u", (unsigned)geteuid());
+                      "kirizen.listener.%u.%s", (unsigned)geteuid(),g_checksum_get_string(sum));
+    if (n < 0 || (size_t)n >= sizeof a->sun_path - 1) return 0;
     return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
 }
 
-int listener_quit(void) {
-    struct sockaddr_un a = {0};
-    socklen_t n = address(&a);
+static int active_at(const struct sockaddr_un *a,socklen_t n,int *pin) {
+    if (!n) return -1;
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
-    int sent = sendto(fd, "Q", 1, 0, (struct sockaddr *)&a, n) == 1;
-    close(fd);
-    return sent ? 0 : -1;
+    // Let Linux assign a temporary abstract return address.
+    // No files or permanent IPC resources survive closing the pin.
+    if (pin) {
+        struct sockaddr_un local = {.sun_family = AF_UNIX};
+        if (bind(fd, (struct sockaddr *)&local, offsetof(struct sockaddr_un, sun_path))) {
+            close(fd);
+            return -1;
+        }
+    }
+    int status = connect(fd,(const struct sockaddr *)a,n) == 0 ? 1 :
+        errno == ECONNREFUSED || errno == ENOENT ? 0 : -1;
+    if (status == 1 && pin) *pin = fd;
+    else close(fd);
+    return status;
+}
+
+// A bound endpoint can still be waiting for consent, running tray-only or
+// serving an older shortcut. Ask the pinned peer once, with bounded latency.
+// A digest identifies the saved request, never typed input or a credential.
+static int listener_bound(ListenerSession session, const char *requested) {
+    if (session.fd < 0 || send(session.fd, "?", 1, MSG_NOSIGNAL) != 1) return 0;
+    struct pollfd p = {.fd = session.fd, .events = POLLIN};
+    char reply[64];
+    if (poll(&p, 1, 150) != 1 ||
+        recv(session.fd, reply, sizeof reply, MSG_TRUNC) != (ssize_t)sizeof reply) return 0;
+    g_autofree char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, requested, -1);
+    return !memcmp(reply, digest, sizeof reply);
+}
+
+ListenerSession listener_pin(void) {
+    struct sockaddr_un a = {0};
+    socklen_t n = address(&a);
+    ListenerSession session = {.fd = -1};
+    session.active = active_at(&a,n,&session.fd);
+    session.bound = listener_bound(session, prefs.hotkey);
+    return session;
+}
+
+int listener_stop(ListenerSession session) {
+    struct sockaddr_un a = {0};
+    socklen_t n = address(&a);
+    if (!n || session.active < 0) return -1;
+    // A window opened without a listener may only start one at a free address.
+    if (!session.active) return active_at(&a,n,NULL) == 0 ? 0 : -1;
+    // send() addresses the connected peer even if another listener has since
+    // bound the same abstract name. Never reconnect or retry by name.
+    if (session.fd < 0 || send(session.fd,"Q",1,MSG_NOSIGNAL) != 1) return -1;
+    // This address is released last, after closing the grants. Wait only
+    // during an explicit stop so a replacement never races the old binding.
+    gint64 end = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < end) {
+        int status = active_at(&a,n,NULL);
+        if (status <= 0) return status;
+        g_usleep(10000);
+    }
+    return -1;
+}
+
+int listener_quit(void) {
+    // An explicit CLI request targets the session at invocation time.
+    ListenerSession session = listener_pin();
+    if (session.fd < 0) return -1;
+    int result = listener_stop(session);
+    close(session.fd);
+    return result;
 }
 
 static gboolean command(int fd, GIOCondition condition, gpointer unused) {
     (void)unused;
     if (condition & (G_IO_ERR | G_IO_HUP)) return stop(NULL);
     char ch;
+    struct sockaddr_un peer = {0};
     struct iovec vec = { &ch, 1 };
     union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(struct ucred))]; } buf;
-    struct msghdr msg = { .msg_iov = &vec, .msg_iovlen = 1,
+    struct msghdr msg = { .msg_name = &peer, .msg_namelen = sizeof peer,
+                          .msg_iov = &vec, .msg_iovlen = 1,
                           .msg_control = buf.data, .msg_controllen = sizeof buf.data };
-    if (recvmsg(fd, &msg, MSG_CMSG_CLOEXEC) != 1 || ch != 'Q' ||
-        (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) return G_SOURCE_CONTINUE;
-    struct cmsghdr *header = CMSG_FIRSTHDR(&msg);
-    if (header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_CREDENTIALS &&
-        header->cmsg_len == CMSG_LEN(sizeof(struct ucred))) {
-        struct ucred owner;
-        memcpy(&owner, CMSG_DATA(header), sizeof owner);
-        if (owner.uid == geteuid()) stop(NULL);
+    ssize_t n = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
+    if (n < 0) return G_SOURCE_CONTINUE;
+    int valid = n == 1 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+    int same_user = 0;
+    for (struct cmsghdr *h=CMSG_FIRSTHDR(&msg); h; h=CMSG_NXTHDR(&msg,h)) {
+        if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_CREDENTIALS &&
+            h->cmsg_len == CMSG_LEN(sizeof(struct ucred))) {
+            struct ucred owner;
+            memcpy(&owner, CMSG_DATA(h), sizeof owner);
+            same_user = owner.uid == geteuid();
+        } else {
+            // Even rejected datagrams can transfer descriptor ownership.
+            valid = 0;
+            if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
+                for (size_t offset=0; CMSG_LEN(offset+sizeof(int))<=h->cmsg_len; offset+=sizeof(int)) {
+                    int attached;
+                    memcpy(&attached,CMSG_DATA(h)+offset,sizeof attached);
+                    close(attached);
+                }
+        }
+    }
+    if (valid && same_user && ch == 'Q') stop(NULL);
+    if (valid && same_user && ch == '?' && peer.sun_family == AF_UNIX &&
+        msg.msg_namelen == offsetof(struct sockaddr_un, sun_path) + 6 && !peer.sun_path[0]) {
+        g_autofree char *digest = granted && !stopped ?
+            g_compute_checksum_for_string(G_CHECKSUM_SHA256, prefs.hotkey, -1) : NULL;
+        sendto(fd, digest ? digest : "-", digest ? 64 : 1, MSG_NOSIGNAL,
+               (struct sockaddr *)&peer, msg.msg_namelen);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -359,7 +464,8 @@ static GObject *tray_open(void) {
     return icon;
 }
 
-int listener(void) {
+int listener(int interactive) {
+    interactive_start = interactive;
     Keys keys = {.secondary = {.mods = CTRL | SHIFT, .key = XK_F9}};
     if (!parse(prefs.hotkey, &keys.primary)) {
         report(T("Invalid capture shortcut.", "Недопустимое сочетание клавиш."));
@@ -368,7 +474,7 @@ int listener(void) {
     struct sockaddr_un a = {0};
     socklen_t len = address(&a);
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0), one = 1;
-    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &one, sizeof one) ||
+    if (!len || fd < 0 || setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &one, sizeof one) ||
         bind(fd, (struct sockaddr *)&a, len)) {
         if (fd >= 0) close(fd);
         report(T("Listener already running or unavailable.", "Служба уже запущена или недоступна."));
@@ -381,15 +487,11 @@ int listener(void) {
     int portal = wayland();
     guint xid = portal ? 0 : register_x11(&keys);
     int ok = portal ? !portal_hotkeys(keys.primary.trigger, shortcut) : xid != 0;
+    granted = ok && !stopped;
     GObject *icon = NULL;
     if (!stopped && prefs.tray) icon = tray_open();
     if (!stopped && !ok && !icon) {
         failed = 1;
-        report(portal ?
-            T("Global shortcut denied or unavailable. Use direct capture.",
-              "Глобальное сочетание не разрешено или недоступно. Запустите снимок напрямую.") :
-            T("X11 shortcut conflict or unsupported display. Choose another binding.",
-              "Конфликт клавиш X11 или неподдерживаемый экран. Выберите другое сочетание."));
     } else if (!stopped) {
         if (prefs.tray && !icon)
             g_printerr("%s\n", T("Tray unavailable. Shortcuts remain active.",
@@ -416,6 +518,14 @@ int listener(void) {
     g_source_remove(ipc);
     g_main_loop_unref(loop);
     close(fd);
+    // Do not leave an apparent listener or a partial grab alive while a
+    // failed-registration dialog waits for the user to dismiss it.
+    if (!stopped && !ok && !icon)
+        report(portal ?
+            T("Shortcut not active. Access was denied or unavailable. Use direct capture.",
+              "Сочетание не действует. Доступ запрещён или недоступен. Запустите снимок напрямую.") :
+            T("Shortcut not active. X11 conflict or unsupported display. Choose another binding.",
+              "Сочетание не действует. Конфликт клавиш X11 или неподдерживаемый экран. Выберите другое сочетание."));
     return failed;
 }
 #endif

@@ -58,3 +58,7 @@ Each JSONL file is a run. Use `seq` and `pair` within each file, `pid` plus `cre
 - **Resources.** PSAPI EX2 private WS, total WS, private commit, lifetime peaks, CPU, module basenames and native thread counts follow the [earlier observation limits](../phase1/README.md). Private commit is Private Bytes. GPU Process Memory PDH counters sum Dedicated and Shared Usage separately for the child PID while the original handle remains live. Null means unavailable. They do not measure shader utilization or DWM's cost. Host CPU is based on GetSystemTimes. GPU utilization, GPU memory in MiB and physical disk queue are spot checks. The controller, fixture and OS services are external costs. Avoid adding their aggregate usage to subject counters.
 
 Stop after P1-C/D. The isolated probes do not compose capture with an overlay or determine a production backend.
+
+## Synthetic recorder presenter
+
+The private [motion example](examples/motion.rs) draws only generated pixels. Its DLL is loaded by the guarded [recording driver](../../tests/moving8.py) for the [source control](../../docs/PERFORMANCE.md#selection-and-source-controls). It is excluded from product builds. Keep native collection separately authorized and bound to the temporary desktop. Only the main agent may run the managed build and component test.

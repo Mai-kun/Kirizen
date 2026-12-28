@@ -11,6 +11,7 @@ fn fingerprint(desktop: &Desktop) -> u64 {
             output.adapter,
             output.source_id,
             output.target_id,
+            output.rotation,
             output.bounds,
         )
             .hash(&mut hash);

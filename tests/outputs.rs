@@ -258,6 +258,9 @@ fn clipboard_policy_readback() {
     ]
     .map(|name| unsafe { RegisterClipboardFormatW(name) });
     assert!(!ids.contains(&0));
+    // SAFETY: this is a static, nul-terminated UTF-16 name.
+    let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    assert_ne!(png, 0);
     let available = || {
         // SAFETY: Registration succeeded. Inspect only the isolated fixture.
         ids.map(|id| unsafe { IsClipboardFormatAvailable(id) != 0 })
@@ -275,6 +278,7 @@ fn clipboard_policy_readback() {
             assert_eq!(available(), [true, false, false]);
         }
         let dib = reader.bytes::<48>(8);
+        assert_eq!(reader.bytes::<8>(png), *b"\x89PNG\r\n\x1a\n");
         assert_eq!(
             &dib[..16],
             &[40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0]
@@ -284,6 +288,8 @@ fn clipboard_policy_readback() {
     clipboard::publish_text("K").unwrap();
     let reader = Reader::open();
     assert_eq!(available(), [true, false, false]);
+    // SAFETY: only inspect formats on the open private fixture.
+    assert_eq!(unsafe { IsClipboardFormatAvailable(png) }, 0);
     assert_eq!(reader.bytes::<4>(13), [b'K', 0, 0, 0]);
 }
 

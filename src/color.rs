@@ -163,6 +163,14 @@ unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     ptr::null_mut(),
                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
                 );
+                if msg == WM_INITDIALOG && GetWindow(hwnd, GW_OWNER).is_null() {
+                    // The selection thread has already closed the overlay.
+                    // Without an owner Windows can leave keyboard input with
+                    // the sampled application. Request activation once and
+                    // let the dialog manager focus the first tab stop below.
+                    ShowWindow(hwnd, SW_SHOWNORMAL);
+                    SetForegroundWindow(hwnd);
+                }
                 1
             }
             WM_CTLCOLORDLG | WM_CTLCOLORSTATIC => {
@@ -172,18 +180,25 @@ unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 SetDCBrushColor(dc, colors.background);
                 GetStockObject(DC_BRUSH) as isize
             }
-            WM_DRAWITEM if matches!(wp, 1 | 701..=703) && lp != 0 => {
+            WM_DRAWITEM if matches!(wp, 700..=703) && lp != 0 => {
                 notice::draw_button(&*(lp as *const DRAWITEMSTRUCT), colors);
                 1
             }
-            WM_COMMAND if matches!(wp, 1 | 2 | 701..=703) => {
-                // Enter on an owner-drawn button can arrive as implicit IDOK.
-                let id = if wp == 1 && lp == 0 {
-                    GetDlgCtrlID(GetFocus())
+            WM_COMMAND if wp >> 16 == 0 => {
+                // Reserve IDOK for implicit Enter. Windows can supply a
+                // non-null lParam for that command on owner-drawn buttons.
+                // Direct activation of Use color (700) never requests a copy.
+                let id = if wp == IDOK as usize {
+                    let focus = GetFocus();
+                    let id = GetDlgCtrlID(focus);
+                    if !(700..=703).contains(&id) || GetDlgItem(hwnd, id) != focus {
+                        return 1;
+                    }
+                    id
                 } else {
                     wp as i32
                 };
-                if matches!(id, 1 | 2 | 701..=703) {
+                if matches!(id, IDCANCEL | 700..=703) {
                     EndDialog(hwnd, id as isize);
                 }
                 1
@@ -259,7 +274,7 @@ fn prompt(labels: &[String; 3]) -> isize {
     add(704, 0x82, 13 /* SS_OWNERDRAW */, [10, 10, 86, 76], "");
     // Keep initial focus away from any clipboard action.
     add(
-        1,
+        700,
         0x80,
         WS_TABSTOP | BS_OWNERDRAW as u32,
         [187, 91, 85, 20],
@@ -319,7 +334,7 @@ pub fn inspect(Sample { rgb, grid }: Sample) -> Result<Option<u32>, ()> {
     GRID.set([[0; 9]; 9]);
     COLORS.set(previous);
     match action {
-        1 => {}
+        700 => {}
         2 => return Ok(None),
         701..=703 => {
             if copy_text(&labels[action as usize - 701]).is_err() {

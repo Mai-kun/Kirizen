@@ -16,6 +16,10 @@ const RATE: u32 = 48_000;
 
 // 1 kHz at -36 dBFS peak in both channels, 100 ms per second, 5 ms fades.
 fn pulse(frame: u32) -> i16 {
+    tone(frame, 1)
+}
+
+pub(crate) fn tone(frame: u32, khz: u32) -> i16 {
     let t = frame % RATE;
     let duration = RATE / 10;
     if t >= duration {
@@ -23,7 +27,7 @@ fn pulse(frame: u32) -> i16 {
     }
     let fade = RATE / 200;
     let gain = t.min(duration - t).min(fade) as f32 / fade as f32;
-    let phase = std::f32::consts::TAU * (t % 48) as f32 / 48.0;
+    let phase = std::f32::consts::TAU * (t * khz % 48) as f32 / 48.0;
     (512.0 * gain * phase.sin()).round() as i16
 }
 
@@ -273,6 +277,9 @@ fn limited_periodic_signal() {
     assert_eq!(pulse(0), 0);
     assert_eq!(pulse(252), 512);
     assert_eq!(pulse(276), -512);
+    let high: Vec<_> = (0..4800).flat_map(|i| [tone(i, 2); 2]).collect();
+    crate::engine::validate_tone(&high, 2).unwrap();
+    assert!(crate::engine::validate_tone(&high, 1).is_err());
     for t in 0..RATE {
         assert!(pulse(t).unsigned_abs() <= 512);
         assert_eq!(pulse(t), pulse(t + RATE));

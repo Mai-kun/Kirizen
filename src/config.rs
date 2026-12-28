@@ -78,6 +78,9 @@ pub struct Settings {
     pub delay: u8,
     pub onboarded: bool,
     pub print_screen: bool,
+    /// Explicit consent for the Win+Shift+S fallback on this installation.
+    pub snipping_hook: bool,
+    pub action_panel: bool,
     pub clipboard_history: bool,
     pub clipboard_cloud: bool,
     /// 0 manual, 1 notify, 2 opt in to unattended service when qualified.
@@ -106,7 +109,9 @@ impl Default for Settings {
             delay: 0,
             onboarded: false,
             print_screen: false,
-            clipboard_history: false,
+            snipping_hook: false,
+            action_panel: false,
+            clipboard_history: true,
             clipboard_cloud: false,
             updates: 0,
             history: false,
@@ -223,6 +228,13 @@ impl Settings {
             self.clipboard_cloud,
             self.updates
         ));
+        // Keep profiles readable by older versions unless explicitly opted in.
+        if self.snipping_hook {
+            text.push_str("\nsnipping_hook=true");
+        }
+        if self.action_panel {
+            text.push_str("\naction_panel=true");
+        }
         if self.delay != 0 {
             text.push_str(&format!("\ndelay={}", self.delay));
         }
@@ -249,7 +261,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 24 || fields.insert(key, value).is_some() {
+            if fields.len() >= 25 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -278,6 +290,8 @@ impl Settings {
             theme,
             accent,
             onboarded: true,
+            // Legacy files without a clipboard policy previously excluded images.
+            clipboard_history: false,
             ..Self::default()
         };
         if version == 1 {
@@ -311,6 +325,8 @@ impl Settings {
             for (name, value) in [
                 ("onboarded", &mut settings.onboarded),
                 ("print_screen", &mut settings.print_screen),
+                ("snipping_hook", &mut settings.snipping_hook),
+                ("action_panel", &mut settings.action_panel),
                 ("clipboard_history", &mut settings.clipboard_history),
                 ("clipboard_cloud", &mut settings.clipboard_cloud),
             ] {
@@ -558,15 +574,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn snipping_fallback_requires_an_explicit_profile_choice() {
+        let legacy = Settings::default().encode().unwrap();
+        assert!(!legacy.contains("snipping_hook"));
+        assert!(!legacy.contains("action_panel"));
+        assert!(!Settings::parse(legacy.as_bytes()).unwrap().action_panel);
+        for bad in ["yes", "1", "true\naction_panel=false"] {
+            assert!(Settings::parse(format!("{legacy}action_panel={bad}\n").as_bytes()).is_err());
+        }
+        assert!(!Settings::parse(legacy.as_bytes()).unwrap().snipping_hook);
+        for bad in ["yes", "1", "true\nsnipping_hook=false"] {
+            assert!(Settings::parse(format!("{legacy}snipping_hook={bad}\n").as_bytes()).is_err());
+        }
+        let opted_in = Settings {
+            snipping_hook: true,
+            action_panel: true,
+            print_screen: true,
+            delay: 10,
+            ..Default::default()
+        };
+        assert_eq!(
+            Settings::parse(opted_in.encode().unwrap().as_bytes()).unwrap(),
+            opted_in
+        );
+    }
+
+    #[test]
     fn privacy_consent_is_independent_and_existing_profiles_skip_setup() {
         let start = Settings::default();
-        assert!(!start.onboarded && !start.clipboard_cloud && !start.clipboard_history);
+        assert!(
+            !start.onboarded && !start.clipboard_cloud && start.clipboard_history && !start.history
+        );
         let text = start.encode().unwrap();
         let legacy = text.split("onboarded=").next().unwrap();
         let old = Settings::parse(legacy.as_bytes()).unwrap();
-        assert!(old.onboarded && old.updates == 0 && !old.clipboard_cloud);
+        assert!(
+            old.onboarded && old.updates == 0 && !old.clipboard_cloud && !old.clipboard_history
+        );
         for updates in 0..3 {
-            for mask in 0..4 {
+            for mask in 0..8 {
                 let profile = Settings {
                     onboarded: true,
                     updates,
@@ -574,6 +620,7 @@ mod tests {
                     delay: 5,
                     clipboard_history: mask & 1 != 0,
                     clipboard_cloud: mask & 2 != 0,
+                    history: mask & 4 != 0,
                     ..Default::default()
                 };
                 assert_eq!(

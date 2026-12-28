@@ -152,6 +152,55 @@ class ReleaseTests(unittest.TestCase):
         self.rejected(formats=ALL)
         self.rejected(formats=approved + ['native'])
 
+    def migration_pair(self, *, payload_version=VERSION, tar_type=tarfile.REGTYPE):
+        # Generate the old client's six-file contract and a full archive
+        # independently. Both use the same release version in their paths.
+        self.out = self.root / 'migration'
+        with patch.object(recipes, 'NATIVE', recipes.NATIVE - {'kirizen-recorder'}):
+            packages = make_release(self.out, VERSION)
+        bridge = packages['native']
+        self.assertEqual(bridge.name, f'kirizen-{VERSION}-experimental-linux-x86_64.tar.xz')
+        targets = recipes.targets(VERSION)
+        targets['native'] = release.targets(VERSION)['full']
+        with patch.object(recipes, 'targets', return_value=targets):
+            full = make_release(self.root / 'full', payload_version, tar_type=tar_type)['native']
+        self.assertEqual(full.name, f'kirizen-{VERSION}-experimental-linux-x86_64-full.tar.xz')
+        full = full.rename(self.out / full.name)
+        return bridge, full, ['portable', 'inno', 'stills', 'full', 'appimage']
+
+    def test_signed_migration_pair(self):
+        bridge, full, approved = self.migration_pair()
+        for invalid in [ALL + ['full'], ALL + ['stills', 'full'], approved + ['full']]:
+            with self.assertRaises(ValueError):
+                release.create(self.out, VERSION, invalid, NOTES)
+        release.create(self.out, VERSION, approved, NOTES)
+        raw = (self.out / release.JSON).read_bytes()
+        assets = json.loads(raw)['assets']
+        self.assertEqual(len(assets), 5)
+        legacy = assets[bridge.name]['files']
+        complete = assets[full.name]['files']
+        self.assertEqual(set(legacy), recipes.NATIVE - {'kirizen-recorder'})
+        self.assertEqual(set(complete), recipes.NATIVE)
+        self.assertEqual(legacy, {name: complete[name] for name in legacy})
+        (self.out / release.SIG).write_bytes(self.signer()(raw))
+        release.verify(self.out, VERSION, approved)
+        self.rejected(formats=[kind for kind in approved if kind != 'stills'])
+        self.rejected(formats=[kind for kind in approved if kind != 'full'])
+        full.write_bytes(bridge.read_bytes())
+        self.rejected(formats=approved)
+
+    def test_migration_pair_rejects_mismatched_shared_payload(self):
+        _, _, approved = self.migration_pair(payload_version='0.2.1')
+        with self.assertRaisesRegex(ValueError, 'differ on shared files'):
+            release.create(self.out, VERSION, approved, NOTES)
+        self.assertFalse((self.out / release.JSON).exists())
+
+    def test_migration_pair_rejects_link_in_full_archive(self):
+        _, _, approved = self.migration_pair(tar_type=tarfile.SYMTYPE)
+        with self.assertRaises(ValueError):
+            release.create(self.out, VERSION, approved, NOTES)
+        self.assertFalse((self.out / release.JSON).exists())
+
     def test_reject_unsafe_members_before_signing(self):
         for i, options in enumerate([{'zip_link': True}, {'escape': True},
                                      {'tar_type': tarfile.SYMTYPE}, {'tar_type': tarfile.LNKTYPE}]):

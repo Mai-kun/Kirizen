@@ -39,7 +39,8 @@ pub fn ink(color: u32) -> u32 {
     }
 }
 
-fn native(rgb: u32) -> u32 {
+/// Exchange red and blue to convert between RGB hex and a Windows COLORREF.
+pub fn native(rgb: u32) -> u32 {
     (rgb & 0x00ff00) | ((rgb & 255) << 16) | ((rgb >> 16) & 255)
 }
 

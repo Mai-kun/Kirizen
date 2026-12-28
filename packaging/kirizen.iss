@@ -24,6 +24,10 @@ UsePreviousAppDir=yes
 DisableDirPage=auto
 DisableProgramGroupPage=yes
 UsePreviousTasks=yes
+; The helper updates exactly the installed set. Preserve the existing
+; uninstaller, its data file, registration, link digests and task choices.
+Uninstallable=not HelperUpgrade
+CreateUninstallRegKey=not HelperUpgrade
 UninstallDisplayIcon={uninstallexe}
 SetupMutex=Global\Kirizen-Setup-{#Identity}
 CloseApplications=no
@@ -60,6 +64,8 @@ en.BadPath=Choose an empty local folder without links. For all users, use the de
 ru.BadPath=Выберите пустую локальную папку без ссылок. Для всех пользователей используйте предложенную папку в Program Files. Храните переносные копии отдельно.
 en.BadVersion=Cannot replace a newer or unrecognized installation. Check the installed version and use its original folder.
 ru.BadVersion=Нельзя заменить более новую или неизвестную версию. Проверьте установленную версию и используйте исходную папку.
+en.PendingUpdate=An update may still be pending. Close Setup and open Kirizen Settings to finish recovery before trying again. Keep the installation folder intact.
+ru.PendingUpdate=Возможно, обновление ещё не завершено. Закройте установщик и откройте настройки Kirizen для восстановления. Затем повторите установку. Сохраните содержимое папки программы.
 en.LinkConflict=Kirizen cannot safely replace an existing shortcut. Move the conflicting shortcut and try again.
 ru.LinkConflict=Невозможно безопасно заменить существующий ярлык. Переместите конфликтующий ярлык и повторите попытку.
 en.StartConflict=The Kirizen startup entry is already in use or the path is too long. Review startup in Settings or choose a shorter path.
@@ -74,20 +80,24 @@ Name: "desktopicon"; Description: "{cm:DesktopLink}"; Flags: unchecked
 Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked; Check: OfferStartup
 
 [Files]
-Source: "{#Stage}\kirizen.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\kirizen-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\kirizen-listener.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\kirizen-recorder.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion
+; Stable lease for installed processes. Never replace the inode during an upgrade.
+Source: "{#Stage}\LICENSE"; DestDir: "{app}"; DestName: "kirizen.installed"; Flags: onlyifdoesntexist
+; Package entries are also the source of the helper's temporary extraction.
+; The original install owns the uninstall records for all four executables.
+Source: "{#Stage}\kirizen.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\kirizen-settings.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\kirizen-listener.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\kirizen-recorder.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
 
 [Icons]
 ; Only remove shortcuts whose bytes still match those created by Setup.
-Name: "{#Menu}\Kirizen Capture"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall
-Name: "{#Menu}\Kirizen Settings"; Filename: "{app}\kirizen-settings.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Settings}"; Flags: uninsneveruninstall
-Name: "{#Menu}\Kirizen Recorder"; Filename: "{app}\kirizen-recorder.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Recorder}"; Flags: uninsneveruninstall
-Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Tasks: desktopicon
+Name: "{#Menu}\Kirizen Capture"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
+Name: "{#Menu}\Kirizen Settings"; Filename: "{app}\kirizen-settings.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Settings}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
+Name: "{#Menu}\Kirizen Recorder"; Filename: "{app}\kirizen-recorder.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Recorder}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
+Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: not HelperUpgrade
 
 [Registry]
 ; Never log a blanket uninstall deletion. Settings can independently change
@@ -109,6 +119,33 @@ function FileAttributes(Path: String): Integer;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 function DriveType(Root: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
+function MovePayload(Source, Dest: String; Flags: Cardinal): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function HelperUpgrade: Boolean;
+begin
+  Result := ExpandConstant('{param:KIRIZENUPGRADE|0}') = '1';
+end;
+
+function PendingUpgrade(Path: String): Boolean;
+begin
+  Path := AddBackslash(Path);
+  Result := ((FileAttributes(Path + 'kirizen.installed') and (DirectoryFlag or ReparseFlag)) = 0)
+    and ((FileAttributes(Path + '.kirizen-pending-v1') and (DirectoryFlag or ReparseFlag)) = 0);
+end;
+
+{ A direct install could make the pending version too old to replay.
+  Only a missing file or directory establishes absence. Leave even a
+  damaged journal untouched for recovery by the installed application. }
+function JournalAbsent(Path: String): Boolean;
+var
+  Error: Integer;
+begin
+  Result := False;
+  if FileAttributes(AddBackslash(Path) + '.kirizen-pending-v1') <> -1 then Exit;
+  Error := DLLGetLastError;
+  Result := (Error = 2) or (Error = 3);
+end;
 
 function InitializeSetup: Boolean;
 var
@@ -251,11 +288,24 @@ begin
 
   Path := WizardDirValue;
   Existing := RegKeyExists(HKA, UninstallKey);
+  if HelperUpgrade and
+     (not Existing or IsAdminInstallMode) then begin
+    Result := CustomMessage('BadVersion');
+    Exit;
+  end;
   Result := CustomMessage('BadPath');
   if not SafeDestination(Path, Existing) then Exit;
   Result := CustomMessage('BadVersion');
   if Existing and not CanUpgrade(Path) then Exit;
+  if HelperUpgrade then begin
+    { The helper verifies the signed intent. Setup only checks the route.
+      No shell changes during recovery, even for user-edited links. }
+    if PendingUpgrade(Path) then Result := CheckProcesses;
+    Exit;
+  end;
 
+  Result := CustomMessage('PendingUpdate');
+  if not JournalAbsent(Path) then Exit;
   Result := CustomMessage('LinkConflict');
   for I := 0 to DesktopIndex do begin
     if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then Continue;
@@ -300,10 +350,71 @@ begin
   end;
 end;
 
+{ Inno's ordinary CopyFiles can delete the old executable before moving
+  its replacement. During a journalled update every launcher must remain
+  runnable at every interruption point. Only this authenticated Setup is
+  the source of bytes. Never reuse a previous stage, even after a crash. }
+procedure ReplaceProgram(Name: String);
+var
+  Source, Stage, Target, Digest: String;
+  Attempt, Error: Integer;
+begin
+  ExtractTemporaryFile(Name);
+  Source := ExpandConstant('{tmp}\') + Name;
+  Digest := GetSHA256OfFile(Source);
+  Target := AddBackslash(WizardDirValue) + Name;
+  Stage := AddBackslash(WizardDirValue) + '.kirizen-stage-' +
+    Copy(GetSHA256OfString(UTF8Encode(ExpandConstant('{tmp}'))), 1, 32) + '.tmp';
+  if not CopyFile(Source, Stage, True) then RaiseException(CustomMessage('BadPath'));
+  try
+    for Attempt := 1 to 150 do begin
+      if ((FileAttributes(Stage) and (DirectoryFlag or ReparseFlag)) <> 0) or
+         (GetSHA256OfFile(Stage) <> Digest) then RaiseException(CustomMessage('BadPath'));
+      { Same directory, REPLACE_EXISTING and WRITE_THROUGH. No copy fallback. }
+      if MovePayload(Stage, Target, 9) then begin
+        Stage := '';
+        Exit;
+      end;
+      Error := DLLGetLastError;
+      if (Error <> 5) and (Error <> 32) and (Error <> 33) then
+        RaiseException(SysErrorMessage(Error));
+      if Attempt = 1 then Log('Kirizen pending executable replacement: ' + Name);
+      Sleep(100);
+    end;
+    RaiseException(CustomMessage('Busy'));
+  finally
+    if Stage <> '' then
+      if ((FileAttributes(Stage) and (DirectoryFlag or ReparseFlag)) = 0) and
+         (GetSHA256OfFile(Stage) = Digest) then DeleteFile(Stage);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   I: Integer;
 begin
+  if HelperUpgrade then begin
+    if CurStep = ssInstall then begin
+      if IsAdminInstallMode or not CanUpgrade(WizardDirValue) or
+         not SafeDestination(WizardDirValue, True) or
+         not PendingUpgrade(WizardDirValue) then RaiseException(CustomMessage('BadVersion'));
+      ReplaceProgram('kirizen.exe');
+      ReplaceProgram('kirizen-settings.exe');
+      ReplaceProgram('kirizen-listener.exe');
+      ReplaceProgram('kirizen-recorder.exe');
+      ReplaceProgram('LICENSE');
+      ReplaceProgram('THIRD_PARTY_NOTICES.txt');
+      ReplaceProgram('USAGE.md');
+    end;
+    if CurStep = ssPostInstall then begin
+      if not CanUpgrade(WizardDirValue) or
+         not RegWriteStringValue(HKCU, UninstallKey, 'DisplayVersion', '{#ReleaseVersion}') then
+        RaiseException(CustomMessage('BadVersion'));
+    end;
+    Exit;
+  end;
+  if CurStep = ssInstall then
+    if not JournalAbsent(WizardDirValue) then RaiseException(CustomMessage('PendingUpdate'));
   if CurStep <> ssPostInstall then Exit;
   for I := 0 to DesktopIndex do begin
     if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then begin
@@ -408,8 +519,9 @@ begin
 
   if not IsAdminInstallMode then begin
     if not RemoveStartup then Kept := True;
+    if UninstallSilent then Exit;
     Profile := ExpandConstant('{localappdata}\Kirizen');
-    if not UninstallSilent and SafeFolder(Profile) and DirExists(Profile) and
+    if SafeFolder(Profile) and DirExists(Profile) and
        (SuppressibleMsgBox(FmtMessage(CustomMessage('RemovePreferences'), [Profile]),
          mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then begin
       if not RemovePreference(Profile + '\settings.ini', 32768, 'language=', 'theme=') then Kept := True;

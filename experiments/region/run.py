@@ -4,6 +4,7 @@ import ctypes as c
 from ctypes import wintypes as wt
 from contextlib import contextmanager, closing, ExitStack
 import hashlib
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import shutil
@@ -16,7 +17,13 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 BIN = HERE / "target/release"
-sys.path.extend(str(HERE.parent / n) for n in ("graphics", "phase1"))
+# A scratch driver can itself be named probe.py. Resolve our helpers first
+# and check the origin before importing, including any cached module.
+GRAPHICS = HERE.parent / "graphics"
+sys.path[:0] = [str(HERE), str(GRAPHICS), str(HERE.parent / "phase1")]
+_probe = find_spec("probe")
+if not _probe or not _probe.origin or Path(_probe.origin).resolve() != GRAPHICS / "probe.py":
+    raise ImportError("expected experiments/graphics/probe.py")
 from probe import Channel, require, sample, background
 from observer import FREQ, creation, qpc, snapshot, system_times, process_times, modules
 from listener import guard_listener, post

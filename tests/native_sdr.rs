@@ -21,6 +21,8 @@ use windows_sys::Win32::{
 // Compile the original direct-DIB control unchanged, without its worker or overlay.
 #[path = "../experiments/region/src/image.rs"]
 mod baseline;
+#[path = "../experiments/graphics/src/split_gdi.rs"]
+mod split_gdi;
 type Fail = &'static str;
 
 fn tick() -> i64 {
@@ -77,7 +79,13 @@ fn mismatches(bytes: &[u8], [l, t, r, b]: [u32; 4]) -> Result<usize, Fail> {
     Ok(bad)
 }
 
-fn attempt(row: &mut Value, production: bool) -> Result<(), Fail> {
+enum Route {
+    Production,
+    Baseline,
+    CompareRop { layered: bool },
+}
+
+fn attempt(row: &mut Value, route: Route) -> Result<(), Fail> {
     let [l, t, r, b] = CROP;
     let rect = Rect::new(l, t, r, b).unwrap();
     let layout = Layout::packed(3840, 1080).unwrap();
@@ -99,7 +107,7 @@ fn attempt(row: &mut Value, production: bool) -> Result<(), Fail> {
     let mut log = json!({});
     let (frozen, crop_start, crop_end, cleanup_start, cleanup_end);
     let request = tick();
-    if production {
+    if matches!(route, Route::Production) {
         let image = windows::capture().map_err(|_| "production capture")?;
         frozen = tick();
         let [start, blit, end, detached] = image.timings();
@@ -130,7 +138,10 @@ fn attempt(row: &mut Value, production: bool) -> Result<(), Fail> {
         if (desktop.x, desktop.y, desktop.w, desktop.h) != (-1920, 0, 3840, 1080) {
             return Err("changed control source");
         }
-        let image = baseline::capture(&desktop, false, true, &mut log)?;
+        // Compare the same direct-DIB control with only CAPTUREBLT toggled.
+        // Never retry on a capture failure or alter the application route.
+        let layered = !matches!(route, Route::CompareRop { layered: false });
+        let image = baseline::capture(&desktop, false, layered, &mut log)?;
         frozen = tick();
         crop_start = tick();
         let crop = baseline::crop(&desktop, &image, CROP.map(|i| i as i32))?;
@@ -146,6 +157,12 @@ fn attempt(row: &mut Value, production: bool) -> Result<(), Fail> {
         row["gdi_start"] = log["capture_start"].take();
         row["blit_start"] = log["blit_start"].take();
         row["blit_end"] = log["blit_end"].take();
+        if matches!(route, Route::CompareRop { .. }) {
+            row["flush"] = log["flush"].take();
+            if windows::discover().as_ref() != Ok(&source) {
+                return Err("display configuration changed");
+            }
+        }
         row["detached"] = Value::Null;
     }
     row["request"] = json!(request);
@@ -163,6 +180,16 @@ fn attempt(row: &mut Value, production: bool) -> Result<(), Fail> {
 #[test]
 #[ignore = "requires a verified full-desktop synthetic layered fixture"]
 fn native_sdr() {
+    compare(false);
+}
+
+#[test]
+#[ignore = "requires a verified full-desktop synthetic layered fixture"]
+fn compare_rop() {
+    compare(true);
+}
+
+fn compare(rop: bool) {
     assert!(std::env::var("KIRIZEN_FIXTURE").as_deref() == Ok("1"));
     let mut freq = 0;
     // SAFETY: writable frequency output. PMv2 is a valid thread context and
@@ -175,11 +202,15 @@ fn native_sdr() {
     let _restore = RestoreDpi(previous);
     for seq in 0..48 {
         let pair = seq / 2;
-        let production = seq % 2 != pair % 2;
-        let path = if production { "production" } else { "baseline" };
+        let (path, route) = match (rop, seq % 2 != pair % 2) {
+            (false, false) => ("baseline", Route::Baseline),
+            (false, true) => ("production", Route::Production),
+            (true, false) => ("captureblt", Route::CompareRop { layered: true }),
+            (true, true) => ("srccopy", Route::CompareRop { layered: false }),
+        };
         let mut row = json!({"seq":seq, "pair":pair, "path":path, "freq":freq,
                              "pid":std::process::id(), "status":"ok"});
-        let outcome = attempt(&mut row, production);
+        let outcome = attempt(&mut row, route);
         row["after"] = resources();
         if let Err(message) = outcome {
             row["status"] = json!("error");

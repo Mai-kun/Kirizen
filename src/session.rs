@@ -55,10 +55,7 @@ fn request(
     mark("capture");
     let frozen = windows::capture().map_err(capture_message)?;
     #[cfg(feature = "timing")]
-    for (name, tick) in ["gdi_start", "blit", "copied", "detached"]
-        .into_iter()
-        .zip(frozen.timings())
-    {
+    for &(name, tick) in frozen.timing_events() {
         crate::timing::record(name, tick);
     }
     mark("pixels");
@@ -304,14 +301,20 @@ fn revoked_or_unavailable_permissions_are_private() {
     assert_eq!(permitted(&all, Some(&local)), (true, false));
     assert_eq!(permitted(&local, Some(&all)), (true, false));
     assert_eq!(permitted(&all, None), (false, false));
-    assert_eq!(permitted(&all, Some(&Settings::default())), (false, false));
+    assert_eq!(permitted(&all, Some(&Settings::default())), (true, false));
+    let private = Settings {
+        clipboard_history: false,
+        ..Settings::default()
+    };
+    assert_eq!(permitted(&all, Some(&private)), (false, false));
+    assert_eq!(permitted(&private, Some(&local)), (false, false));
 }
 fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str) -> Outputs {
     let copy = (matches!(action, Action::Copy | Action::Both)
         && (!image.has_alpha()
             || confirm(tr((
-                "Copy on an opaque white background? PNG preserves transparency.",
-                "Скопировать на белом фоне? PNG сохраняет прозрачность.",
+                "Copy a transparent PNG and a bitmap on white? Some apps paste only the bitmap.",
+                "Скопировать прозрачный PNG и изображение на белом фоне? Некоторые приложения вставляют только второй вариант.",
             )))))
     .then(|| {
         let (history, cloud) = permitted(settings, kirizen::config::load().ok().as_ref());
@@ -372,8 +375,24 @@ impl Outputs {
 
 fn copy_error(failure: ClipboardError) -> &'static str {
     match failure {
+        ClipboardError::PartialTransfer { .. } => tr((
+            "Windows received the PNG but rejected the bitmap. Check the paste result in an app that accepts PNG.",
+            "Windows приняла PNG, но отклонила растровую копию. Проверьте вставку в приложении с поддержкой PNG.",
+        )),
         ClipboardError::AfterTransfer { .. } => tr(key::WINDOWS_RECEIVED_THE_IMAGE_BUT),
         ClipboardError::BeforeTransfer { cause, .. } => match cause {
+            ClipboardFailure::BudgetExceeded | ClipboardFailure::Allocation(_) => tr((
+                "This image needs more memory to copy. Save a PNG or copy a smaller selection.",
+                "Для копирования не хватает памяти. Сохраните PNG или скопируйте меньшую область.",
+            )),
+            ClipboardFailure::EncodePng | ClipboardFailure::RegisterPng(_) => tr((
+                "Could not prepare a transparent PNG. The clipboard is unchanged.",
+                "Не удалось подготовить прозрачный PNG. Буфер обмена не изменён.",
+            )),
+            ClipboardFailure::RegisterMarker(_) => tr((
+                "Could not apply clipboard privacy preferences. The clipboard is unchanged.",
+                "Не удалось применить настройки приватности. Буфер обмена не изменён.",
+            )),
             ClipboardFailure::Unavailable(_) => tr(key::THE_CLIPBOARD_IS_BUSY),
             ClipboardFailure::SetMarker(_) | ClipboardFailure::SetImage(_) => {
                 tr(key::COPY_FAILED_AFTER_CLEARING_THE)
@@ -576,6 +595,10 @@ mod tests {
         let uncertain = Err(ClipboardError::AfterTransfer {
             cleanup: ClipboardFailure::Close(5),
         });
+        let partial = Err(ClipboardError::PartialTransfer {
+            cause: ClipboardFailure::SetBitmapAfterPng(8),
+            cleanup: None,
+        });
         for (copy, save, expected) in [
             (None, Ok(false), (false, false)),
             (Some(Ok(())), Ok(true), (true, true)),
@@ -584,6 +607,8 @@ mod tests {
             (Some(failed), Ok(true), (false, true)),
             (Some(uncertain), Ok(true), (false, true)),
             (Some(uncertain), Err("write"), (false, false)),
+            (Some(partial), Ok(true), (false, true)),
+            (Some(partial), Ok(false), (false, false)),
         ] {
             let results = Outputs {
                 copy,

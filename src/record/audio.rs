@@ -388,6 +388,52 @@ impl Mix {
     }
 }
 
+// Exercise the real timestamp queue and mixer independently of device access.
+#[cfg(all(test, feature = "timing"))]
+#[derive(Default)]
+pub(crate) struct SoftwarePair([Queue; 2]);
+
+#[cfg(all(test, feature = "timing"))]
+type MixedBlock = (Vec<i16>, [u64; 2], [u16; 2]);
+
+#[cfg(all(test, feature = "timing"))]
+pub(crate) fn simulated_removal() -> String {
+    failure(AUDCLNT_E_DEVICE_INVALIDATED.into())
+}
+
+#[cfg(all(test, feature = "timing"))]
+impl SoftwarePair {
+    pub(crate) fn read(
+        &mut self,
+        start: usize,
+        count: usize,
+        gains: [u8; 2],
+        lost: bool,
+    ) -> Result<MixedBlock, String> {
+        let mut output = vec![0; 2 * count];
+        for (i, q) in self.0.iter_mut().enumerate() {
+            if !(i == 1 && lost) {
+                let frames: Vec<_> = (start..start + count)
+                    .map(|t| [crate::loop_fixture::tone((t % RATE) as u32, i as u32 + 1); 2])
+                    .collect();
+                q.append(
+                    start as i64,
+                    Some(start as i64),
+                    false,
+                    count,
+                    Some(&frames),
+                )?;
+            }
+            q.mix(&mut output, gains[i]);
+        }
+        Ok((
+            output,
+            self.0.each_ref().map(|q| q.packets),
+            self.0.each_ref().map(|q| q.peak),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

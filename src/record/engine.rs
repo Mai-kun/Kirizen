@@ -1,5 +1,7 @@
 //! A single acquisition thread owns DXGI and WASAPI. Only complete owned
 //! samples cross to the encoder. Neither COM apartment lends out interfaces.
+#[cfg(all(test, feature = "timing"))]
+use crate::desktop::timeline;
 use crate::{animation, audio, desktop, mp4};
 use kirizen::{
     locale::tr,
@@ -8,7 +10,7 @@ use kirizen::{
 use std::{
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU8, AtomicU64, Ordering::Relaxed},
         mpsc::{self, TrySendError},
     },
@@ -21,6 +23,8 @@ pub const PAUSE: u8 = 1;
 pub const PAUSED: u8 = 3;
 #[derive(Default)]
 pub struct Control {
+    step: AtomicU8,
+    pub encoder: OnceLock<&'static str>,
     pub mode: AtomicU8,
     pub publish: AtomicU8,
     pub millis: AtomicU64,
@@ -29,6 +33,83 @@ pub struct Control {
     // Set only after post-gain PCM from each enabled endpoint reaches the mixer.
     pub signal: AtomicU8,
     pub receiving: AtomicU8,
+}
+
+// Only the writer advances these diagnostics. Neither thread retains a
+// device identity, path or sample in shared status. The phase can race with
+// a deadline and is never used to authorize publication.
+pub mod step {
+    pub const MF_START: u8 = 1;
+    pub const OPEN: u8 = 2;
+    pub const CREATE: u8 = 3;
+    pub const NEGOTIATE: u8 = 4;
+    pub const BEGIN: u8 = 5;
+    pub const IDENTIFY: u8 = 6;
+    pub const WAIT: u8 = 7;
+    pub const VIDEO: u8 = 8;
+    pub const AUDIO: u8 = 9;
+    pub const FINALIZE: u8 = 10;
+    pub const PUBLISH: u8 = 11;
+}
+
+impl Control {
+    pub fn step(&self, step: u8) {
+        self.step.store(step, Relaxed);
+    }
+
+    fn location(&self) -> &'static str {
+        match self.step.load(Relaxed) {
+            step::MF_START => "MFStartup",
+            step::OPEN => tr(("Open output", "Открытие файла")),
+            step::CREATE => "MFCreateSinkWriterFromURL",
+            step::NEGOTIATE => tr(("Stream negotiation", "Согласование потоков")),
+            step::BEGIN => "BeginWriting",
+            step::IDENTIFY => tr(("Encoder identification", "Определение кодировщика")),
+            step::WAIT => tr(("Waiting for capture", "Ожидание захвата")),
+            step::VIDEO => tr(("Video write", "Запись видео")),
+            step::AUDIO => tr(("Audio write", "Запись звука")),
+            step::FINALIZE => tr(("Finalization", "Завершение записи")),
+            step::PUBLISH => tr(("File publication", "Сохранение файла")),
+            _ => tr(("Prepare output", "Подготовка файла")),
+        }
+    }
+
+    fn timeout(&self, message: (&'static str, &'static str), auto: bool) -> String {
+        let earlier = self.publish.swap(2, Relaxed);
+        if earlier == 1 {
+            // The final no-replace rename has already been submitted. The
+            // kernel may still finish it. Never promise a failed or saved file.
+            return tr((
+                "Saving timed out. Check both the destination and the incomplete file.",
+                "Сохранение не завершено вовремя. Проверьте целевой и незавершённый файлы.",
+            ))
+            .into();
+        }
+        let mut reason = stall_advice(tr(message).into(), auto);
+        reason.push('\n');
+        reason.push_str(self.location());
+        reason
+    }
+
+    pub fn permit_publish(&self) -> bool {
+        self.publish
+            .compare_exchange(0, 1, Relaxed, Relaxed)
+            .is_ok()
+    }
+
+    pub fn abort_stalled_job(&self) -> String {
+        // A driver may still be inside a synchronous call. Veto late publication
+        // before requesting stop. Never terminate a thread or release its handles.
+        let warning = self.timeout(
+            (
+                "Recording is unresponsive. Close this warning to exit the recorder and release devices. Check the incomplete file.",
+                "Запись не отвечает. Закройте предупреждение, чтобы выйти из программы записи и освободить устройства. Проверьте незавершённый файл.",
+            ),
+            false,
+        );
+        self.mode.store(STOP, Relaxed);
+        warning
+    }
 }
 pub struct Plan {
     pub desktop: Desktop,
@@ -45,9 +126,9 @@ pub struct Plan {
     pub palette: bool,
     pub seconds: u32,
     pub path: PathBuf,
-    #[cfg(feature = "timing")]
+    #[cfg(all(feature = "timing", test))]
     pub pattern: bool,
-    #[cfg(feature = "timing")]
+    #[cfg(test)]
     pub check_scene: bool,
 }
 fn bounds() -> String {
@@ -101,22 +182,21 @@ pub fn size(rect: [i32; 4], limit: u32, gif: bool) -> Result<(u32, u32), String>
 pub struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Apartment {
     pub fn start() -> Result<Self, String> {
-        use windows::Win32::System::Com::*;
-        // SAFETY: this thread alone balances its successful MTA initialization.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-            .ok()
-            .map_err(|e| e.to_string())?;
+        use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+        // SAFETY: balance this thread's MTA initialization at worker exit.
+        // WinRT and COM stay initialized across all capture pool recreations.
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
         Ok(Self(std::marker::PhantomData))
     }
 }
 impl Drop for Apartment {
     fn drop(&mut self) {
         // SAFETY: private thread-local guard scoped around all dependent objects.
-        unsafe { windows::Win32::System::Com::CoUninitialize() }
+        unsafe { windows::Win32::System::WinRT::RoUninitialize() }
     }
 }
 struct Packet {
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
     audio: Vec<i16>,
     start: i64,
     end: i64,
@@ -127,7 +207,22 @@ enum Message {
 }
 #[derive(Default, Debug)]
 pub struct Stats {
+    #[cfg(all(feature = "timing", test))]
+    read_us: u128,
+    #[cfg(all(feature = "timing", test))]
+    oracle_us: u128,
+    #[cfg(all(feature = "timing", test))]
+    scale_us: u128,
+    #[cfg(all(feature = "timing", test))]
+    queue_full: u64,
+    #[cfg(all(feature = "timing", test))]
+    catchup_candidates: u64,
+    #[cfg(all(feature = "timing", test))]
+    catchup_attempts: u64,
+    #[cfg(all(feature = "timing", test))]
+    oracle_crossings: u64,
     pub samples: u64,
+    pub acquired: u64,
     pub duplicate: u64,
     pub dropped: u64,
     pub init_ms: u128,
@@ -252,6 +347,7 @@ fn encode(
     rx: mpsc::Receiver<Message>,
     c: &Control,
     ready: mpsc::Sender<()>,
+    recycle: mpsc::SyncSender<Vec<u8>>,
 ) -> Result<u128, String> {
     let _apt = Apartment::start()?;
     let (w, h) = (p.width, p.height);
@@ -260,58 +356,69 @@ fn encode(
     let stage = crate::file::Stage::new(&p.path, p.gif)?;
     stage.check()?;
     if p.gif {
-        gif = Some(animation::Animation::open(stage.path(), w, h, p.palette)?)
+        c.step(step::OPEN);
+        gif = Some(animation::Animation::open(stage.path(), w, h, p.palette)?);
+        let _ = c.encoder.set("GIF");
     } else {
-        video = Some(mp4::Mp4::open(
-            stage.path(),
-            w,
-            h,
-            p.fps,
-            p.bitrate,
-            p.system.is_some() || p.mic.is_some(),
-            p.hardware,
-        )?)
+        video = Some(mp4::Mp4::open(stage.path(), p, c)?);
     }
+    c.step(step::WAIT);
     ready.send(()).map_err(|_| slow())?;
     let mut next = 0;
     loop {
+        c.step(step::WAIT);
         match rx.recv().map_err(|_| slow())? {
             Message::End => break,
             Message::Frame(pkt) => {
                 c.queued.fetch_sub(1, Relaxed);
                 if pkt.start >= next {
+                    c.step(step::OPEN);
                     stage.check()?;
                     next = pkt.start + 10_000_000;
                 }
+                c.step(step::VIDEO);
                 if let Some(v) = video.as_mut() {
                     v.video(&pkt.pixels, pkt.start, pkt.end - pkt.start)?;
                     if !pkt.audio.is_empty() {
+                        c.step(step::AUDIO);
                         v.audio(&pkt.audio, pkt.start)?
                     }
                 }
                 if let Some(g) = gif.as_mut() {
                     g.frame(&pkt.pixels, pkt.start, pkt.end)?
                 }
+                // Neither encoder borrows pixels after submission. Never
+                // block the writer on an interrupted capture or paused UI.
+                if let Some(buffer) = Arc::into_inner(pkt.pixels) {
+                    let _ = recycle.try_send(buffer);
+                }
             }
         }
     }
     let end = Instant::now();
+    c.step(step::FINALIZE);
     let finalized = if let Some(v) = video {
         v.finish()?
     } else {
         gif.ok_or_else(slow)?.finish()?
     };
-    if c.publish.compare_exchange(0, 1, Relaxed, Relaxed).is_err() {
-        return Err(slow());
-    }
-    stage.publish(finalized)?;
+    c.step(step::PUBLISH);
+    stage.publish_if(finalized, || c.permit_publish())?;
     Ok(end.elapsed().as_millis())
 }
-fn scaled(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
+fn scaled(
+    src: Arc<Vec<u8>>,
+    w: usize,
+    h: usize,
+    ow: usize,
+    oh: usize,
+    spare: impl FnOnce() -> Vec<u8>,
+) -> Arc<Vec<u8>> {
     if (w, h) == (ow, oh) {
-        return src.to_vec();
+        return src;
     }
-    let mut out = vec![0; ow * oh * 4];
+    let mut out = spare();
+    out.resize(ow * oh * 4, 0);
     for y in 0..oh {
         let row = (y * 2 + 1) * h / (oh * 2) * w;
         for x in 0..ow {
@@ -320,7 +427,7 @@ fn scaled(src: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
             out[i..i + 4].copy_from_slice(&src[offset..offset + 4]);
         }
     }
-    out
+    Arc::new(out)
 }
 fn tick(n: u64, fps: u32) -> i64 {
     (n * 10_000_000 / fps as u64) as i64
@@ -329,12 +436,17 @@ fn tick(n: u64, fps: u32) -> i64 {
 // cycle at 48 kHz. Reject extraneous energy before crossing the queue.
 #[cfg(all(test, feature = "timing"))]
 pub(crate) fn validate_test_audio(pcm: &[i16]) -> Result<(), String> {
+    validate_tone(pcm, 1)
+}
+
+#[cfg(all(test, feature = "timing"))]
+pub(crate) fn validate_tone(pcm: &[i16], khz: usize) -> Result<(), String> {
     if pcm.iter().any(|s| s.unsigned_abs() > 600) || !pcm.len().is_multiple_of(2) {
         return Err("invalid PCM".into());
     }
     // Reference samples satisfy this second-order recurrence at every
     // phase, including partial cycles. Allow quantization and 5 ms fades.
-    let a = 2. * (std::f64::consts::TAU / 48.).cos();
+    let a = 2. * (std::f64::consts::TAU * khz as f64 / 48.).cos();
     for window in pcm.windows(5) {
         // Stereo interleaving places consecutive same-channel samples two apart.
         if (f64::from(window[4]) - a * f64::from(window[2]) + f64::from(window[0])).abs() > 10. {
@@ -344,31 +456,230 @@ pub(crate) fn validate_test_audio(pcm: &[i16]) -> Result<(), String> {
     Ok(())
 }
 
-fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats, String> {
+#[cfg(test)]
+fn full_motion_id(raw: &[u8]) -> usize {
+    let mut index = 0usize;
+    for bit in (0..12).rev() {
+        let guess = usize::from(raw[bit * 32 * 4 + 1] == 192);
+        index = (index << 1) | ((index & 1) ^ guess);
+    }
+    index
+}
+
+#[cfg(test)]
+fn full_motion_matches(raw: &[u8], width: usize) -> bool {
+    if !motion_layout(raw, width) {
+        return false;
+    }
+    // Validate every RGB sample, including the Gray-coded marker. A tear
+    // between marker and moving body must fail before crossing the queue.
+    let index = full_motion_id(raw);
+    let code = index ^ (index >> 1);
+    for (y, row) in raw.chunks_exact(4 * width).enumerate() {
+        let phase = (y + 3 * index) as u8;
+        let green = 64 + phase.min(255 - phase);
+        let pixels = row.as_chunks::<4>().0;
+        let red = (17 * (y >> 8) + 37) as u32;
+        let marker = if y < 64 { 384 } else { 0 };
+        for (x, pixel) in pixels[..marker].iter().enumerate() {
+            let g = 64 + 128 * ((code >> (x / 32)) & 1);
+            if pixel[..3] != [x as u8, g as u8, (red + (x >> 8) as u32) as u8] {
+                return false;
+            }
+        }
+        // A branchless reduction over the body lets LLVM vectorize the
+        // complete RGB oracle. Never sample a subset for timing runs.
+        let mut mismatch = 0u32;
+        for (x, pixel) in pixels[marker..].iter().enumerate() {
+            let x = (x + marker) as u32;
+            let expected = (x & 255) | (u32::from(green) << 8) | ((red + (x >> 8)) << 16);
+            mismatch |= u32::from_le_bytes(*pixel) ^ expected;
+        }
+        if mismatch & 0x00ff_ffff != 0 {
+            return false;
+        }
+    }
+    raw.len().is_multiple_of(width * 4)
+}
+
+// The active epoch restarts at base on resume. Work with ns * fps so
+// fractional periods never accumulate rounding error across a recording.
+fn next_slot(base: u64, n: u64, max: u64, elapsed: u128) -> u64 {
+    (base + (elapsed / 1_000_000_000) as u64 + 1)
+        .max(n + 1)
+        .min(max)
+}
+
+// Never skip a still-usable slot just because the previous image finished
+// a few milliseconds late. Keep the original epoch and require at least half
+// a slot for the next acquisition. A long stall still advances the clock.
+fn recoverable(base: u64, n: u64, next: u64, elapsed: u128) -> bool {
+    let deadline = u128::from(n + 1 - base) * 1_000_000_000;
+    next > n + 1 && elapsed <= deadline + 500_000_000
+}
+
+fn paced_output(fps: u32, source: (usize, usize), output: (u32, u32), single_wgc: bool) -> bool {
+    single_wgc
+        && fps == 60
+        && source == (output.0 as usize, output.1 as usize)
+        && source.0 * source.1 <= 1920 * 1080
+}
+
+// Keep the trial counters independent of whether recovery is enabled.
+#[cfg(all(test, feature = "timing"))]
+fn trial_slot(
+    stats: &mut Stats,
+    enabled: bool,
+    base: u64,
+    n: u64,
+    next: u64,
+    elapsed: u128,
+) -> u64 {
+    if recoverable(base, n, next, elapsed) {
+        stats.catchup_candidates += 1;
+        if enabled {
+            stats.catchup_attempts += 1;
+            return n + 1;
+        }
+    }
+    next
+}
+
+// Timing fixture only. Two reversed three-way comparisons share one
+// presentation surface, capture session and encoder. Keep the epoch and
+// scheduled frame number continuous across all six two-second blocks.
+#[cfg(all(test, feature = "timing"))]
+fn crossover_policy(n: u64) -> (bool, Duration) {
+    let arm = [0, 1, 2, 2, 1, 0][(n / 120) as usize];
+    (
+        arm != 0,
+        Duration::from_millis(if arm == 2 { 11 } else { 8 }),
+    )
+}
+
+#[cfg(test)]
+fn motion_layout(raw: &[u8], width: usize) -> bool {
+    (384..=1920).contains(&width)
+        && raw.len() >= 128 * width * 4
+        && raw.len().is_multiple_of(width * 4)
+}
+
+#[cfg(all(test, feature = "timing"))]
+fn mismatch_class(raw: &[u8], width: usize) -> &'static str {
+    // Called only on abort. Never emit bytes, coordinates or unknown IDs.
+    // Distinguish broken fixed signatures from inconsistent motion data.
+    if !motion_layout(raw, width) {
+        return "layout";
+    }
+    let mut marker = false;
+    let mut body = false;
+    let id = full_motion_id(raw);
+    // Keep a candidate only if every differing pixel agrees with that
+    // same adjacent presentation. This is diagnostic only, never a pass.
+    let mut adjacent = [true, true];
+    for (i, p) in raw.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (i % width, i / width);
+        if p[0] != x as u8 || p[2] != ((x >> 8) + 17 * (y >> 8) + 37) as u8 {
+            return "signature";
+        }
+        let header = y < 64 && x < 384;
+        let green = |n: usize| {
+            if header {
+                64 + 128 * (((n ^ (n >> 1)) >> (x / 32)) & 1) as u8
+            } else {
+                let phase = (y + 3 * n) as u8;
+                64 + phase.min(255 - phase)
+            }
+        };
+        if p[1] != green(id) {
+            marker |= header;
+            body |= !header;
+            adjacent[0] &= p[1] == green((id + 4095) & 4095);
+            adjacent[1] &= p[1] == green((id + 1) & 4095);
+        }
+    }
+    if (marker || body) && adjacent.contains(&true) {
+        return "adjacent-compatible";
+    }
+    match (marker, body) {
+        (true, false) => "marker",
+        (false, true) => "body",
+        (true, true) => "both",
+        _ => "layout",
+    }
+}
+
+fn acquire(
+    p: &Plan,
+    c: &Control,
+    tx: mpsc::SyncSender<Message>,
+    spare: mpsc::Receiver<Vec<u8>>,
+) -> Result<Stats, String> {
     let start = Instant::now();
     let _apt = Apartment::start()?;
     let mut stats = Stats::default();
     let [l, t, r, b] = p.rect;
     let (w, h) = ((r - l) as usize, (b - t) as usize);
     let mut raw = vec![0; w * h * 4];
-    #[cfg(feature = "timing")]
+    #[cfg(all(feature = "timing", test))]
     let pattern = p.pattern;
-    #[cfg(not(feature = "timing"))]
+    #[cfg(not(all(feature = "timing", test)))]
     let pattern = false;
-    let mut grab = None;
     let mut n = 0;
     let fps = p.fps;
     let max = u64::from(p.seconds) * u64::from(fps);
     let mut topology = Instant::now();
     let mut previous = None;
     let mut mix = None;
-    #[cfg(all(test, feature = "timing"))]
+    #[cfg(test)]
     let fixture = std::env::var("KIRIZEN_SAMPLE").unwrap_or_default();
+    // At 60 Hz a non-blocking read can miss a present by a fraction of a
+    // refresh. The cutoff stays relative to the slot, even on a late wake.
+    let grace = if fps == 60 {
+        Duration::from_millis(8)
+    } else {
+        Duration::ZERO
+    };
+    #[cfg(test)]
+    let grace = if fixture.split(',').any(|s| s == "immediate") {
+        Duration::ZERO
+    } else {
+        grace
+    };
     #[cfg(all(test, feature = "timing"))]
     let sample = fixture.split(',').nth(4);
-    #[cfg(all(not(test), feature = "timing"))]
-    let sample: Option<&str> = None;
-    #[cfg(feature = "timing")]
+    // Exercise the same recovery branch with synthetic video and software
+    // PCM only. No desktop or audio endpoint participates in this probe.
+    #[cfg(all(test, feature = "timing"))]
+    let sync_probe = pattern && fixture == "320,240,60,30,dual,software,pause,half-input,recovery";
+    #[cfg(all(test, feature = "timing"))]
+    let mut recovered = false;
+    #[cfg(test)]
+    let full = fixture.split(',').any(|s| s == "full");
+    #[cfg(all(test, feature = "timing"))]
+    let motion = p.check_scene && full && fixture.split(',').any(|s| s == "moving8");
+    #[cfg(all(test, feature = "timing"))]
+    let _trace = (motion && std::env::var("KIRIZEN_FRAME_TRACE").as_deref() == Ok("1"))
+        .then(timeline::Trace::start);
+    #[cfg(all(test, feature = "timing"))]
+    let catchup =
+        motion && fps == 60 && std::env::var("KIRIZEN_PACING").as_deref() == Ok("catchup");
+    #[cfg(all(test, feature = "timing"))]
+    let crossover = motion
+        && timeline::enabled()
+        && !catchup
+        && max == 720
+        && fps == 60
+        && fixture == "1920,1080,60,12,fixture,auto,moving8,full,crossover";
+    #[cfg(all(test, feature = "timing"))]
+    if motion {
+        println!(
+            "timing_counters=motion shared_frames=true catchup={catchup} crossover={crossover} trace={}",
+            timeline::enabled()
+        );
+    }
+    let mut grab = None;
+    #[cfg(all(test, feature = "timing"))]
     let loop_test = pattern && sample == Some("loopback");
     #[cfg(all(test, feature = "timing"))]
     let loop_test = loop_test
@@ -377,6 +688,8 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
             && fixture.split(',').any(|s| s == "loopback"));
     #[cfg(all(test, feature = "timing"))]
     let mut playback: Option<crate::loop_fixture::Playback> = None;
+    #[cfg(all(test, feature = "timing"))]
+    let mut software = audio::SoftwarePair::default();
     #[cfg(all(test, feature = "timing"))]
     let mut pinned = None;
     let mut totals = [0u64; 2];
@@ -400,6 +713,7 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
             #[cfg(all(test, feature = "timing"))]
             {
                 playback = None;
+                software = audio::SoftwarePair::default();
             }
             previous = None;
             last = None;
@@ -414,38 +728,135 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
             topology = Instant::now();
         }
         if !pattern && grab.is_none() {
-            grab = Some(desktop::Grabber::new(&p.desktop, p.rect, p.cursor)?);
+            let high_rate = fps == 60;
+            grab = Some(desktop::Grabber::new(
+                &p.desktop, p.rect, p.cursor, high_rate,
+            )?);
         }
-        let reused = match &mut grab {
-            Some(g) => !g.read(&mut raw)?,
-            None => false,
+        // Keep one absolute cutoff across preemption, device dispatch and
+        // the optional second read. Startup uses its own first-frame timeout.
+        let due = previous.map(|(base, epoch): (u64, Instant)| {
+            epoch + Duration::from_nanos((n - base) * 1_000_000_000 / fps as u64)
+        });
+        // Single-output WGC delivered notifications 9.3–12.4 ms
+        // after the scheduled read on the dual-SDR fixture. Reserve the
+        // last 3.67 ms for readback. Larger or scaled frames, duplication
+        // and multi-output sessions keep their original budgets.
+        let paced = paced_output(
+            fps,
+            (w, h),
+            (p.width, p.height),
+            grab.as_ref()
+                .is_some_and(desktop::Grabber::single_compositor),
+        );
+        #[cfg(test)]
+        let paced = paced && !grace.is_zero(); // Preserve the immediate-read control.
+        // The instrumented moving8 profiles reproduce the archived control
+        // and its crossover experiments. The default-build probe below uses
+        // exactly the production path, with the additional full RGB check.
+        #[cfg(all(test, feature = "timing"))]
+        let paced = (paced && !motion) || sync_probe;
+        let grace = if paced {
+            Duration::from_millis(13)
+        } else {
+            grace
         };
-        if reused {
-            stats.duplicate += 1;
+        #[cfg(test)]
+        if n == 0 && paced {
+            println!("wgc_slot_budget_us=13000 bounded_recovery=true");
         }
-        #[cfg(feature = "timing")]
-        // Unchanged frames are byte copies of the validated private cache.
-        // On changes check each pixel before retaining any sample. Test fixture
-        // motion is a 48px stripe whose red component is exactly 32 brighter.
+        #[cfg(all(test, feature = "timing"))]
+        let (catchup, grace) = if crossover {
+            crossover_policy(n)
+        } else {
+            (catchup, grace)
+        };
+        let until = due.filter(|_| !grace.is_zero()).map(|at| at + grace);
+        #[cfg(all(feature = "timing", test))]
+        let before_read = Instant::now();
+        #[cfg(all(feature = "timing", test))]
+        if timeline::enabled() {
+            timeline::mark("read", n);
+            let late = due.map_or(Duration::ZERO, |at| {
+                before_read.saturating_duration_since(at)
+            });
+            timeline::mark("late_us", late.as_micros() as u64);
+            if crossover {
+                timeline::mark("policy", grace.as_millis() as u64 * 10 + u64::from(catchup));
+            }
+        }
+        // A still-busy encoder may own the previous allocation. Reclaim
+        // only same-size spares here. Smaller buffers belong to the scaler.
+        if raw.is_empty() {
+            if (w, h) == (p.width as usize, p.height as usize) {
+                raw = spare.try_recv().unwrap_or_default();
+            }
+            if raw.is_empty() {
+                raw.try_reserve_exact(w * h * 4).map_err(|_| bounds())?;
+                raw.resize(w * h * 4, 0);
+            }
+        }
+        let (changed, image) = match &mut grab {
+            Some(g) => g.read(&mut raw, until)?,
+            None => {
+                #[cfg(all(test, feature = "timing"))]
+                {
+                    raw.fill(if n % (fps as u64) < 3 { 235 } else { 20 });
+                    let x = (n * 5 % w as u64) as usize;
+                    for row in raw.chunks_exact_mut(w * 4) {
+                        row[x * 4..x * 4 + 4].fill(170)
+                    }
+                }
+                (true, Arc::new(std::mem::take(&mut raw)))
+            }
+        };
+        let reused = !changed;
+        #[cfg(all(feature = "timing", test))]
+        let before_oracle = {
+            stats.read_us += before_read.elapsed().as_micros();
+            timeline::mark("reused", u64::from(reused));
+            Instant::now()
+        };
+        #[cfg(test)]
+        // Unchanged frames share the validated immutable cache.
+        // The small-marker profile can change only the red channel by 32.
         if p.check_scene && (!reused || n == 0) {
-            for (y, row) in raw.chunks_exact(4 * w).enumerate() {
-                for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
-                    let red = ((x >> 8) + 17 * (y >> 8) + 37) as u8;
-                    if pixel[0] != x as u8
-                        || pixel[1] != y as u8
-                        || !matches!(pixel[2].wrapping_sub(red), 0 | 32)
-                    {
-                        return Err("Fixture mismatch".to_owned());
+            if full {
+                if !full_motion_matches(&image, w) {
+                    #[cfg(feature = "timing")]
+                    println!("fixture_rejected={}", mismatch_class(&image, w));
+                    return Err("Full-motion fixture mismatch".to_owned());
+                }
+            } else {
+                for (y, row) in image.chunks_exact(4 * w).enumerate() {
+                    for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+                        let red = ((x >> 8) + 17 * (y >> 8) + 37) as u8;
+                        if pixel[0] != x as u8
+                            || pixel[1] != y as u8
+                            || !matches!(pixel[2].wrapping_sub(red), 0 | 32)
+                        {
+                            return Err("Fixture mismatch".to_owned());
+                        }
                     }
                 }
             }
         }
-        #[cfg(feature = "timing")]
-        if pattern {
-            raw.fill(if n % (fps as u64) < 3 { 235 } else { 20 });
-            let x = (n * 5 % w as u64) as usize;
-            for row in raw.chunks_exact_mut(w * 4) {
-                row[x * 4..x * 4 + 4].fill(170)
+        #[cfg(all(feature = "timing", test))]
+        {
+            let after_oracle = Instant::now();
+            stats.oracle_us += after_oracle.duration_since(before_oracle).as_micros();
+            if p.check_scene
+                && (!reused || n == 0)
+                && let Some((base, epoch)) = previous
+            {
+                let due = u128::from(n + 1 - base) * 1_000_000_000;
+                let elapsed = |at: Instant| at.duration_since(epoch).as_nanos() * u128::from(fps);
+                if elapsed(before_oracle) < due && elapsed(after_oracle) >= due {
+                    stats.oracle_crossings += 1;
+                }
+            }
+            if timeline::enabled() {
+                timeline::mark("id", full_motion_id(&image) as u64);
             }
         }
         if c.mode.load(Relaxed) != 0 {
@@ -483,14 +894,55 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
                 .push(now.duration_since(prev).as_micros() as u32)
         }
         let (base, epoch) = *previous.get_or_insert((n, now));
-        let elapsed = epoch.elapsed().as_nanos() * fps as u128 / 1_000_000_000;
-        let next = (base + elapsed as u64 + 1).max(n + 1).min(max);
+        // Delay real work well away from a flash boundary. Keep the actual
+        // monotonic clock, including any overshoot in a busy guest.
+        #[cfg(all(test, feature = "timing"))]
+        let delayed = sync_probe && n % 120 == 90;
+        #[cfg(all(test, feature = "timing"))]
+        if delayed {
+            let late = epoch
+                + Duration::from_nanos((n + 1 - base) * 1_000_000_000 / fps as u64)
+                + Duration::from_millis(4);
+            thread::sleep(late.saturating_duration_since(Instant::now()));
+        }
+        let elapsed_ns = epoch.elapsed().as_nanos();
+        let elapsed = elapsed_ns * fps as u128;
+        let next = next_slot(base, n, max, elapsed);
+        let next = if paced && recoverable(base, n, next, elapsed) {
+            #[cfg(all(test, feature = "timing"))]
+            if delayed && !recovered {
+                recovered = true;
+                println!("recovery_exercised=true");
+            }
+            n + 1
+        } else {
+            next
+        };
+        #[cfg(all(test, feature = "timing"))]
+        let next = {
+            timeline::mark("schedule_ns", elapsed_ns as u64);
+            if motion && fps == 60 {
+                trial_slot(&mut stats, catchup, base, n, next, elapsed)
+            } else {
+                next
+            }
+        };
+        #[cfg(all(test, feature = "timing"))]
+        timeline::mark("ready", next);
         if next - n > fps as u64 / 2 + 1 {
             return Err(slow());
         }
-        let pixels = retained
-            .take()
-            .unwrap_or_else(|| scaled(&raw, w, h, p.width as usize, p.height as usize));
+        #[cfg(all(feature = "timing", test))]
+        let before_scale = Instant::now();
+        let pixels = retained.take().unwrap_or_else(|| {
+            scaled(image, w, h, p.width as usize, p.height as usize, || {
+                spare.try_recv().unwrap_or_default()
+            })
+        });
+        #[cfg(all(feature = "timing", test))]
+        {
+            stats.scale_us += before_scale.elapsed().as_micros();
+        }
         let deadline = epoch + Duration::from_nanos((next - base) * 1_000_000_000 / fps as u64);
         while c.mode.load(Relaxed) == 0 && Instant::now() < deadline {
             thread::sleep(
@@ -499,6 +951,8 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
                     .min(Duration::from_millis(12)),
             );
         }
+        #[cfg(all(test, feature = "timing"))]
+        timeline::mark("wake", deadline.elapsed().as_micros() as u64);
         if c.mode.load(Relaxed) != 0 {
             if held.is_some() {
                 retained = Some(pixels)
@@ -506,19 +960,38 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
             continue;
         }
         let count = (next - n) as usize * 48000 / fps as usize;
-        if let Some(m) = mix.as_mut() {
+        let block = if let Some(m) = mix.as_mut() {
             let pcm = m.read(count)?;
             #[cfg(all(test, feature = "timing"))]
             if let Some(tone) = playback.as_ref() {
                 tone.check(&m.loop_id()?)?;
                 validate_test_audio(&pcm)?;
             }
+            Some((pcm, m.packets(), m.peaks()))
+        } else {
+            None
+        };
+        #[cfg(all(test, feature = "timing"))]
+        let block = if pattern && sample == Some("dual") {
+            let (Some((_, sys)), Some((_, mic))) = (&p.system, &p.mic) else {
+                return Err(bounds());
+            };
+            let lose_input = fixture.split(',').any(|s| s == "lost") && n >= u64::from(fps);
+            if n >= u64::from(fps) && fixture.split(',').any(|s| s == "invalidated") {
+                return Err(audio::simulated_removal());
+            }
+            let start = n as usize * (48000 / fps as usize);
+            Some(software.read(start, count, [*sys, *mic], lose_input)?)
+        } else {
+            block
+        };
+        if let Some((pcm, packets, levels)) = block {
             let mixed = pcm
                 .iter()
                 .map(|s| s.unsigned_abs())
                 .max()
                 .unwrap_or_default();
-            health.observe(count, m.packets(), m.peaks(), mixed, c);
+            health.observe(count, packets, levels, mixed, c);
             for (i, peak) in health.peak.iter().copied().enumerate() {
                 stats.packets[i] = totals[i] + health.packets[i];
                 stats.source_peaks[i] = stats.source_peaks[i].max(peak);
@@ -526,8 +999,8 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
             stats.mix_peak = stats.mix_peak.max(mixed);
             audio.extend(pcm);
         }
-        #[cfg(feature = "timing")]
-        if pattern && !loop_test && p.system.is_some() {
+        #[cfg(all(test, feature = "timing"))]
+        if pattern && !loop_test && sample != Some("dual") && p.system.is_some() {
             let quiet = sample == Some("quiet");
             let missing_test = sample == Some("silent");
             if quiet {
@@ -565,12 +1038,22 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
                 held = None;
             }
             Err(TrySendError::Full(Message::Frame(pkt))) => {
+                #[cfg(all(feature = "timing", test))]
+                {
+                    stats.queue_full += 1;
+                }
                 c.queued.fetch_sub(1, Relaxed);
                 retained = Some(pkt.pixels);
                 audio = pkt.audio;
             }
             Err(_) => return Err(slow()),
         }
+        // Count only completed acquisition intervals. Pausing mid-read
+        // discards that sample, while a full channel coalesces its time.
+        #[cfg(all(test, feature = "timing"))]
+        timeline::mark("sent", u64::from(held.is_none()));
+        stats.acquired += 1;
+        stats.duplicate += u64::from(reused);
         n = next;
         stats.dropped = n - stats.samples;
         c.dropped.store(stats.dropped, Relaxed);
@@ -603,7 +1086,7 @@ fn acquire(p: &Plan, c: &Control, tx: mpsc::SyncSender<Message>) -> Result<Stats
     stats.duration_ms = c.millis.load(Relaxed);
     let quality = health.finish(requested, &mut stats.warning);
     if quality.is_err() {
-        c.publish.store(3, Relaxed);
+        let _ = c.publish.compare_exchange(0, 3, Relaxed, Relaxed);
     }
     drain(&tx, Message::End)?;
     quality?;
@@ -652,35 +1135,51 @@ pub fn run(p: Plan, c: Arc<Control>) -> Result<Stats, String> {
     size(p.rect, 2160, false)?;
     let p = Arc::new(p);
     let (tx, rx) = mpsc::sync_channel(3);
+    let (recycle, spare) = mpsc::sync_channel(2);
     let (done, result) = mpsc::channel();
     let shared = p.clone();
     let counter = c.clone();
     let (ready, go) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = done.send(encode(&shared, rx, &counter, ready));
-    });
-    // A timed-out startup is different from a missed frame or a writer
-    // blocked in Finalize. Dropping tx prevents the writer seeing End.
+    thread::Builder::new()
+        .spawn(move || {
+            let _ = done.send(encode(&shared, rx, &counter, ready, recycle));
+        })
+        .map_err(|_| {
+            tr((
+                "Could not start the writer.",
+                "Не удалось запустить запись файла.",
+            ))
+        })?;
+    let auto = p.hardware && !p.gif;
+    #[cfg(all(feature = "timing", test))]
+    let begin = Instant::now();
     let stats = match go.recv_timeout(Duration::from_secs(10)) {
-        Ok(()) => acquire(&p, &c, tx),
+        Ok(()) => {
+            #[cfg(all(feature = "timing", test))]
+            println!("encoder_ready_ms={}", begin.elapsed().as_millis());
+            acquire(&p, &c, tx, spare)
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             drop(tx);
             Err(slow())
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            drop(tx);
-            Err(tr(START_TIMEOUT).into())
+            // No input was ever acquired. Drop both channels and refuse all
+            // later publication. The UI closes this recorder process after
+            // reporting the failure, even if a driver never returns.
+            return Err(c.timeout(START_TIMEOUT, auto));
         }
     };
     let elapsed = match result.recv_timeout(Duration::from_secs(20)) {
         Ok(value) => value,
-        Err(_) if c.publish.compare_exchange(0, 2, Relaxed, Relaxed) != Err(1) => {
-            return Err(stall_advice(
-                stats.err().unwrap_or_else(|| tr(WRITE_TIMEOUT).into()),
-                p.hardware && !p.gif,
-            ));
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let timeout = c.timeout(WRITE_TIMEOUT, auto);
+            return Err(match stats {
+                Err(e) if e != slow() => format!("{e}\n{timeout}"),
+                _ => timeout,
+            });
         }
-        Err(_) => result.recv().map_err(|_| slow())?,
+        Err(mpsc::RecvTimeoutError::Disconnected) => return Err(stall_advice(slow(), auto)),
     };
     match (stats, elapsed) {
         (Ok(s), Ok(finalize_ms)) => Ok(Stats { finalize_ms, ..s }),
@@ -702,10 +1201,206 @@ fn stall_advice(mut reason: String, auto: bool) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn paced_output_preserves_other_capture_paths() {
+        let hd = (1920, 1080);
+        assert!(paced_output(60, hd, (1920, 1080), true));
+        assert!(!paced_output(30, hd, (1920, 1080), true));
+        assert!(!paced_output(60, hd, (1920, 1080), false));
+        assert!(!paced_output(60, hd, (1280, 720), true));
+        assert!(!paced_output(60, (3840, 2160), (3840, 2160), true));
+    }
+
+    #[test]
+    fn bounded_recovery_after_resume_or_pack_delay() {
+        for base in [0, 120] {
+            let n = base + 1;
+            let max = base + 1800;
+            let due = 2_000_000_000;
+            for (overrun, recover) in [
+                (4_308_000 * 60, true),
+                (500_000_000, true),
+                (500_000_001, false),
+                (36_000_000_000, false),
+            ] {
+                let elapsed = due + overrun;
+                let next = next_slot(base, n, max, elapsed);
+                assert_eq!(recoverable(base, n, next, elapsed), recover);
+                assert!(!recoverable(base, n, n + 1, elapsed));
+            }
+        }
+    }
+
+    #[cfg(feature = "timing")]
+    #[test]
+    fn late_read_experiment_requires_half_of_next_slot_remaining() {
+        let max = 60 * 7200;
+        for (base, n) in [(0, 3), (123, 124), (0, max - 2)] {
+            let due = u128::from(n + 1 - base) * 1_000_000_000;
+            for (elapsed, candidate) in [
+                (due - 1, false),
+                (due, true),
+                (due + 500_000_000, true),
+                (due + 500_000_001, false),
+                (due + 1_000_000_000, false),
+            ] {
+                let next = next_slot(base, n, max, elapsed);
+                for enabled in [false, true] {
+                    let mut stats = Stats::default();
+                    let end = trial_slot(&mut stats, enabled, base, n, next, elapsed);
+                    assert_eq!(end, if enabled && candidate { n + 1 } else { next });
+                    assert_eq!(stats.catchup_candidates, u64::from(candidate));
+                    assert_eq!(stats.catchup_attempts, u64::from(candidate && enabled));
+                }
+            }
+        }
+        let mut stats = Stats::default();
+        let end = next_slot(max - 1, max - 1, max, 1_100_000_000);
+        assert_eq!(
+            trial_slot(&mut stats, true, max - 1, max - 1, end, 1_100_000_000),
+            max
+        );
+        assert_eq!(stats.catchup_candidates, 0);
+    }
+    #[cfg(feature = "timing")]
+    #[test]
+    fn intermittent_overruns_recover_without_extending_the_clock() {
+        // Virtual acquisition only. A 17 ms read every third slot followed
+        // by a 4 ms read can catch up. No assumption of fresh source pixels.
+        for enabled in [false, true] {
+            let mut stats = Stats::default();
+            let mut n = 0;
+            let mut now = 0u128;
+            let mut frames = 0;
+            let mut ticks = 0;
+            while n < 180 {
+                let cost_ns = if n % 3 == 1 { 17_000_000 } else { 4_000_000 };
+                now = now.max(u128::from(n) * 1_000_000_000) + cost_ns * 60;
+                let next = next_slot(0, n, 180, now);
+                let end = trial_slot(&mut stats, enabled, 0, n, next, now);
+                assert!(n < end && end <= 180);
+                ticks += tick(end, 60) - tick(n, 60);
+                frames += 1;
+                n = end;
+            }
+            assert_eq!(ticks, 30_000_000);
+            assert_eq!(stats.catchup_candidates, 60);
+            assert_eq!(stats.catchup_attempts, if enabled { 60 } else { 0 });
+            assert_eq!(frames, if enabled { 180 } else { 120 });
+        }
+    }
+    #[cfg(feature = "timing")]
+    #[test]
+    fn catchup_cannot_hide_a_long_stall() {
+        let mut stats = Stats::default();
+        let elapsed = 600_000_000 * 60;
+        let next = next_slot(0, 1, 180, elapsed);
+        assert_eq!(trial_slot(&mut stats, true, 0, 1, next, elapsed), 37);
+        assert_eq!(stats.catchup_attempts, 0);
+    }
+    #[cfg(feature = "timing")]
+    #[test]
+    fn crossover_pairs_are_symmetric_and_keep_equal_slot_counts() {
+        let mut totals = [0; 3];
+        for n in 0..720 {
+            let policy = crossover_policy(n);
+            assert_eq!(policy, crossover_policy(719 - n));
+            let index = match (policy.0, policy.1.as_millis()) {
+                (false, 8) => 0,
+                (true, 8) => 1,
+                (true, 11) => 2,
+                _ => panic!("unexpected policy"),
+            };
+            totals[index] += 1;
+        }
+        assert_eq!(totals, [240; 3]);
+    }
+
+    #[test]
+    fn full_motion_checks_every_pixel_including_marker_and_last_row() {
+        let mut pixels = vec![0u8; 384 * 128 * 4];
+        assert!(!full_motion_matches(&pixels, 0));
+        #[cfg(feature = "timing")]
+        assert_eq!(mismatch_class(&[], 384), "layout");
+        for n in [0usize, 1, 21, 512, 4095] {
+            let code = n ^ (n / 2);
+            for (p, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (x, y) = (p % 384, p / 384);
+                let t = (y + 3 * n) % 256;
+                let green = if y < 64 {
+                    64 + 128 * ((code >> (x / 32)) & 1)
+                } else {
+                    64 + t.min(255 - t)
+                };
+                pixel[..3].copy_from_slice(&[x as u8, green as u8, 37 + (x / 256) as u8]);
+            }
+            assert!(full_motion_matches(&pixels, 384));
+            #[cfg(feature = "timing")]
+            if n == 0 {
+                let body = 384 * 64 * 4 + 1;
+                pixels[body] += 3;
+                assert!(!full_motion_matches(&pixels, 384));
+                assert_eq!(mismatch_class(&pixels, 384), "adjacent-compatible");
+                pixels[body + 4] -= 3;
+                assert_eq!(mismatch_class(&pixels, 384), "body");
+                pixels[body] -= 3;
+                pixels[body + 4] += 3;
+                pixels.push(0);
+                assert!(!full_motion_matches(&pixels, 384));
+                pixels.pop();
+            }
+            pixels[1] ^= 128;
+            assert!(!full_motion_matches(&pixels, 384));
+            pixels[1] ^= 128;
+            #[cfg(feature = "timing")]
+            {
+                pixels[5] ^= 1;
+                assert_eq!(mismatch_class(&pixels, 384), "marker");
+                pixels[5] ^= 1;
+                let last = pixels.len() - 3;
+                let saved = pixels[last];
+                pixels[last] = 0; // Outside every synthetic green range.
+                assert_eq!(mismatch_class(&pixels, 384), "body");
+                pixels[last] = saved;
+            }
+            pixels[384 * 128 * 4 - 2] ^= 1;
+            assert!(!full_motion_matches(&pixels, 384));
+            #[cfg(feature = "timing")]
+            assert_eq!(mismatch_class(&pixels, 384), "signature");
+        }
+    }
+    #[test]
     fn stall_fallback_is_advice_only_for_auto() {
         assert_ne!(stall_advice(slow(), true), slow());
         assert_eq!(stall_advice(slow(), false), slow());
         assert_eq!(stall_advice("audio".into(), true), "audio");
+    }
+    #[test]
+    fn startup_timeout_identifies_the_step_and_vetoes_late_publication() {
+        let control = Control::default();
+        control.step(step::BEGIN);
+        let message = control.timeout(START_TIMEOUT, true);
+        assert!(message.contains("BeginWriting"));
+        assert!(!control.permit_publish());
+        assert_eq!(control.publish.load(Relaxed), 2);
+    }
+
+    #[test]
+    fn stalled_acquisition_vetoes_publication_and_requests_stop() {
+        let control = Control::default();
+        control.mode.store(PAUSE, Relaxed);
+        let warning = control.abort_stalled_job();
+        assert!(!warning.is_empty());
+        assert_eq!(control.mode.load(Relaxed), STOP);
+        assert!(!control.permit_publish());
+    }
+
+    #[test]
+    fn timeout_during_rename_reports_an_uncertain_destination() {
+        let control = Control::default();
+        assert!(control.permit_publish());
+        let message = control.timeout(WRITE_TIMEOUT, true);
+        assert!(!message.contains(tr(WRITE_TIMEOUT)));
+        assert_eq!(control.publish.load(Relaxed), 2);
     }
     #[test]
     fn drain_after_full_queue() {
@@ -769,6 +1464,11 @@ mod tests {
     }
     #[test]
     fn sample_centers() {
-        assert_eq!(scaled(&[1, 1, 1, 1, 3, 3, 3, 3], 2, 1, 1, 1), [3; 4])
+        let raw = Arc::new(vec![1, 1, 1, 1, 3, 3, 3, 3]);
+        let small = scaled(raw.clone(), 2, 1, 1, 1, || vec![7; 4]);
+        assert_eq!(&**small, &[3; 4]);
+        let frame = scaled(raw.clone(), 2, 1, 2, 1, || unreachable!());
+        assert!(Arc::ptr_eq(&frame, &raw));
+        assert_eq!(&**frame, &[1, 1, 1, 1, 3, 3, 3, 3]);
     }
 }

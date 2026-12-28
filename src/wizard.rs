@@ -115,6 +115,7 @@ impl Form {
             SendDlgItemMessageW(self.hwnd, MODIFIER, CB_SETCURSEL, modifier, 0);
             SendDlgItemMessageW(self.hwnd, KEY, CB_SETCURSEL, key, 0);
             SendDlgItemMessageW(self.hwnd, PRINT, BM_SETCHECK, 0, 0);
+            SendDlgItemMessageW(self.hwnd, SNIPPING, BM_SETCHECK, 0, 0);
             if let Some(setup) = &mut self.setup {
                 setup.draft.resident = false;
             } else {
@@ -172,8 +173,8 @@ impl Form {
             WELCOME => {
                 self.language(page, cfg)?;
                 self.text(page, HELP, tr((
-                    "Capture, annotate and save screenshots locally. Choose how Kirizen works or skip setup to keep your current preferences. You can reopen setup from General.",
-                    "Создавайте, редактируйте и сохраняйте снимки на устройстве. Пропустите настройку, чтобы оставить текущие параметры. Вернуться можно из раздела «Общие».",
+                    "New profiles allow copied images in Win+V. Cloud sync and Kirizen history start off. Skip keeps your current preferences. Reopen setup from General at any time.",
+                    "В новом профиле для снимков разрешён журнал Win+V. Облако и история Kirizen выключены. Пропуск сохранит текущие настройки. Вернуться можно в разделе «Общие».",
                 )), 168, 80)?;
                 self.child(
                     page,
@@ -189,16 +190,16 @@ impl Form {
                 )?;
                 if setup.tour {
                     self.text(page, 0, tr((
-                        "1   Run kirizen.exe to freeze all visible screens.\r\n2   Drag to select. M selects a monitor. Esc cancels.\r\n3   Ctrl+C copies, Ctrl+S saves, Ctrl+E opens the editor.\r\n      O reads text. P samples a color.\r\n4   Open kirizen-recorder.exe for video or GIF.",
-                        "1   Запустите kirizen.exe для снимка всех экранов.\r\n2   Выделите область. M — монитор, Esc — отмена.\r\n3   Ctrl+C — копия, Ctrl+S — файл, Ctrl+E — редактор.\r\n      O — текст, P — цвет.\r\n4   Для записи запустите kirizen-recorder.exe.",
+                        "1   Choose Take screenshot on the General page.\r\n2   Drag a region. M monitor, A all, W window, F freeform.\r\n3   Ctrl+C copies, Ctrl+S saves, Ctrl+E opens the editor.\r\n      O reads text offline. P samples a color. Esc cancels.\r\n4   Choose Screen recorder for video or GIF.",
+                        "1   В разделе «Общие» нажмите «Сделать снимок».\r\n2   Выделите область. M — экран, A — все, W — окно.\r\n3   Ctrl+C — копия, Ctrl+S — файл, Ctrl+E — редактор.\r\n      O — текст, P — цвет, F — контур, Esc — отмена.\r\n4   Для видео или GIF выберите «Запись экрана».",
                     )), 309, 116)?;
                 }
             }
             STYLE_STEP => self.appearance(page, cfg)?,
             LAUNCH => {
                 self.text(page, HELP, tr((
-                    "On demand, run kirizen.exe for one capture and exit. Background mode keeps a listener ready for your shortcut.",
-                    "Для одного снимка запустите kirizen.exe. В фоновом режиме Kirizen остаётся в памяти и ждёт нажатия горячих клавиш.",
+                    "Take screenshots from General at any time. Turn on background mode to use your shortcut when Settings is closed.",
+                    "Сделать снимок можно в разделе «Общие». Включите фоновый режим, чтобы горячие клавиши работали и после закрытия настроек.",
                 )), 83, 75)?;
                 self.modes(page, cfg.resident, cfg.tray, setup.startup)?;
                 self.text(page, HELP, tr((
@@ -220,8 +221,8 @@ impl Form {
                     page,
                     HISTORY,
                     tr((
-                        "Keep screenshot history on this device",
-                        "Хранить историю снимков на этом устройстве",
+                        "Keep local screenshot history in Kirizen",
+                        "Хранить историю снимков в Kirizen на устройстве",
                     )),
                     263,
                     cfg.history,
@@ -305,6 +306,7 @@ impl Form {
             (tr(("Start at sign-in", "Автозапуск")), startup),
             (tr(("Shortcut", "Сочетание")), shortcut.as_str()),
             ("Print Screen", state(cfg.print_screen)),
+            ("Win+Shift+S", state(cfg.snipping_hook)),
             ("Enter", action),
             (tr(("Local history", "История снимков")), state(cfg.history)),
             (
@@ -318,9 +320,9 @@ impl Form {
             (tr(("Updates", "Обновления")), policy),
         ];
         for (index, (name, value)) in rows.into_iter().enumerate() {
-            let y = 78 + index as i32 * 25;
-            self.child(REVIEW, HELP, w!("STATIC"), name, 0, [236, y, 184, 25])?;
-            self.child(REVIEW, 0, w!("STATIC"), value, 0, [430, y, 282, 25])?;
+            let y = 78 + index as i32 * 23;
+            self.child(REVIEW, HELP, w!("STATIC"), name, 0, [236, y, 184, 23])?;
+            self.child(REVIEW, 0, w!("STATIC"), value, 0, [430, y, 282, 23])?;
         }
         Ok(())
     }
@@ -346,6 +348,7 @@ impl Form {
             KEYS => {
                 cfg.hotkey = self.hotkey()?;
                 cfg.print_screen = self.checked(PRINT);
+                cfg.snipping_hook = self.checked(SNIPPING);
             }
             OUTPUT => {
                 cfg.action = *ACTIONS.get(self.selected(ACTION)).ok_or(invalid)?;

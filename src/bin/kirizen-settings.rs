@@ -21,19 +21,21 @@ use windows_sys::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
             Gdi::*,
         },
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
         UI::{
             Controls::{
-                DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT,
-                ODS_COMBOBOXEDIT, ODS_SELECTED, ODT_COMBOBOX, WM_MOUSELEAVE,
+                DRAWITEMSTRUCT,
+                Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW},
+                EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT, ODS_COMBOBOXEDIT, ODS_SELECTED,
+                ODT_COMBOBOX, WM_MOUSELEAVE,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::{
                 EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, TME_LEAVE,
-                TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_SHIFT, VK_TAB,
+                TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_RETURN, VK_SHIFT, VK_TAB,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -74,12 +76,38 @@ const CLIP_CLOUD: i32 = 177;
 const UPDATES: i32 = 178;
 const PRINT: i32 = 180;
 const OPTIONS: i32 = 181;
+const SNIPPING: i32 = 182;
 const SELECTION_HELP: i32 = 179;
 const LANGUAGE: i32 = 110;
 const RESIDENT: i32 = 111;
 const TRAY: i32 = 112;
 const STARTUP: i32 = 113;
 const OPEN: i32 = 125;
+const ISOLATED: i32 = 183;
+const HDR_MONITOR: i32 = 184;
+const ACTION_PANEL: i32 = 185;
+const NEW_CAPTURE: i32 = 186;
+const CHOOSE: i32 = 187;
+const SWATCH: i32 = 188;
+const PRESETS: [u32; 7] = [
+    0x14796c, 0x1673c9, 0x5652be, 0x9543af, 0xb93e68, 0xc35520, 0x54762b,
+];
+
+fn preset(id: i32) -> Option<u32> {
+    PRESETS.get((id - SWATCH) as usize).copied()
+}
+
+#[test]
+fn swatches_round_trip_through_windows_colors_without_claiming_other_commands() {
+    assert_eq!(preset(CHOOSE), None);
+    assert_eq!(preset(WELCOME), None);
+    assert_eq!(preset(SWATCH), Some(Settings::default().accent));
+    for (i, &color) in PRESETS.iter().enumerate() {
+        assert_eq!(preset(SWATCH + i as i32), Some(color));
+        assert_eq!(theme::native(theme::native(color)), color);
+    }
+    assert_eq!(theme::native(0x1673C9), 0xC97316);
+}
 const RECORDER: i32 = 126;
 const ACTION: i32 = 120;
 const FOLDER: i32 = 121;
@@ -185,6 +213,8 @@ fn toggle(id: i32) -> bool {
                 | CLIP_HISTORY
                 | CLIP_CLOUD
                 | PRINT
+                | SNIPPING
+                | ACTION_PANEL
     )
 }
 
@@ -506,6 +536,36 @@ impl Paint {
             SetDCBrushColor(dc, base);
             FillRect(dc, &area, brush);
             let focused = GetFocus() == item.hwndItem;
+            if let Some(rgb) = preset(id) {
+                let fill = theme::native(rgb);
+                let ring = if focused {
+                    self.text
+                } else if hot || pressed {
+                    self.accent
+                } else {
+                    base
+                };
+                round(dc, area, px(9), base, ring, px(2));
+                InflateRect(&mut area, -px(4), -px(4));
+                round(dc, area, px(6), fill, mix(fill, self.text, 25), px(1));
+                if self.accent == fill {
+                    let x = (area.left + area.right) / 2;
+                    let y = (area.top + area.bottom) / 2;
+                    let ink = theme::ink(fill);
+                    line(
+                        dc,
+                        &[
+                            (x - px(6), y),
+                            (x - px(2), y + px(4)),
+                            (x + px(6), y - px(4)),
+                        ],
+                        ink,
+                        px(2),
+                    );
+                }
+                RestoreDC(dc, saved);
+                return;
+            }
             let (edge, width) = if focused {
                 (self.text, px(2))
             } else if !navigation && id != IDOK {
@@ -921,13 +981,23 @@ impl Form {
                 "Also try Print Screen · experimental",
                 "Также пробовать Print Screen · эксперимент",
             )),
-            231,
+            223,
             cfg.print_screen,
         )?;
+        self.check(
+            page,
+            SNIPPING,
+            tr((
+                "Try Win+Shift+S · keyboard hook if needed · experimental",
+                "Win+Shift+S · возможен перехват клавиш · тест",
+            )),
+            256,
+            cfg.snipping_hook,
+        )?;
         self.text(page, HELP, tr((
-            "Win+Shift+S stays with Windows. Turn off Windows snipping for Print Screen first. Reset stops the listener and restores Ctrl+Alt+F8. Sign-in is separate.",
-            "Win+Shift+S остаётся в Windows. Сначала отключите вызов «Ножниц» по Print Screen. Сброс выключит фоновый режим и вернёт Ctrl+Alt+F8. Автозапуск настраивается отдельно."
-        )),268,85)?;
+            "First turn off Windows snipping for Print Screen. Saving a reset stops the listener and restores Ctrl+Alt+F8. Sign-in is separate.",
+            "Отключите «Ножницы» для Print Screen в Windows. Сохраните сброс, чтобы отключить фоновый режим и вернуть Ctrl+Alt+F8. Автозапуск — отдельно."
+        )),290,63)?;
         self.child(
             page,
             OPTIONS,
@@ -940,7 +1010,7 @@ impl Form {
             page,
             RESTORE,
             w!("BUTTON"),
-            tr(("Restore Windows shortcuts", "Вернуть сочетания Windows")),
+            tr(("Reset Kirizen shortcuts", "Сбросить сочетания Kirizen")),
             WS_TABSTOP | BS_OWNERDRAW as u32,
             [236, 396, 275, 36],
         )?;
@@ -963,8 +1033,8 @@ impl Form {
             page,
             CLIP_HISTORY,
             tr((
-                "Allow image copies in Windows clipboard history",
-                "Разрешить снимки в журнале буфера обмена Windows",
+                "Allow screenshots in clipboard history (Win+V)",
+                "Разрешить снимки в журнале буфера обмена (Win+V)",
             )),
             top + 28,
             cfg.clipboard_history,
@@ -973,15 +1043,15 @@ impl Form {
             page,
             CLIP_CLOUD,
             tr((
-                "Allow Windows to sync images across devices",
-                "Разрешить Windows синхронизацию снимков",
+                "Allow cloud sync across Windows devices",
+                "Разрешить синхронизацию снимков через облако",
             )),
             top + 65,
             cfg.clipboard_cloud,
         )?;
         self.text(page, HELP, tr((
-            "Off requests exclusion. Windows controls retention and cloud sync. Other apps can read the clipboard. Kirizen requests exclusion for text.",
-            "При отключении запрашиваем исключение. Хранением и облачной синхронизацией управляет Windows. Буфер доступен другим приложениям. Для текста просим исключение.",
+            "Windows settings stay unchanged. Kirizen asks Windows to exclude text from both. Other apps can read the clipboard. With sync off, CopyQ may treat images as secret.",
+            "Параметры Windows не меняются. Для текста запрашиваем исключение из журнала и облака. Буфер доступен другим программам. Без синхронизации CopyQ может считать снимок секретным.",
         )), top+103, 80)
     }
 
@@ -996,8 +1066,8 @@ impl Form {
             top + 28,
         )?;
         self.text(page, HELP, tr((
-            "Automatic modes check GitHub when Settings opens. Portable updates apply on close if all other Kirizen processes have exited. Setup requires manual installation.",
-            "Автопроверка при открытии настроек. Portable обновляется при закрытии, если другие процессы Kirizen завершены. Setup обновляется вручную.",
+            "Automatic modes check GitHub when Settings opens. Portable and per-user Setup updates apply on close. Quit other Kirizen tools first. All-user installs require manual setup.",
+            "Автопроверка на GitHub при открытии настроек. При закрытии обновляются Portable и личная установка. Закройте другие окна Kirizen. Общая установка обновляется вручную.",
         )), top+72, 81)
     }
 
@@ -1014,26 +1084,46 @@ impl Form {
         )?;
         self.text(page, 0, tr(key::ACCENT_COLOR_RRGGBB), 165, 23)?;
         self.edit(page, ACCENT, &format!("#{:06X}", cfg.accent), 236, 194, 210)?;
+        let button = WS_TABSTOP | BS_OWNERDRAW as u32;
+        self.child(
+            page,
+            CHOOSE,
+            w!("BUTTON"),
+            tr(("Choose color…", "Выбрать цвет…")),
+            button,
+            [458, 191, 248, 34],
+        )?;
+        for (index, rgb) in PRESETS.iter().enumerate() {
+            let i = index as i32;
+            self.child(
+                page,
+                SWATCH + i,
+                w!("BUTTON"),
+                &format!("#{rgb:06X}"),
+                button,
+                [232 + i * 69, 232, 64, 36],
+            )?;
+        }
         self.check(
             page,
             ANIMATIONS,
             tr(key::ANIMATE_SETTINGS_NAVIGATION),
-            248,
+            277,
             cfg.animations,
         )?;
         self.check(
             page,
             SOUND,
             tr(key::PLAY_A_SYSTEM_SOUND_AFTER),
-            290,
+            316,
             cfg.sound,
         )?;
         self.text(
             page,
             HELP,
             tr(key::ANIMATIONS_RESPECT_REDUCED_MOTION_IN),
-            342,
-            68,
+            356,
+            64,
         )?;
 
         Ok(())
@@ -1075,6 +1165,14 @@ impl Form {
             [20, 439, 164, 40],
         )?;
         self.language(GENERAL, &cfg)?;
+        self.child(
+            GENERAL,
+            NEW_CAPTURE,
+            w!("BUTTON"),
+            tr(("Take screenshot", "Сделать снимок")),
+            button,
+            [478, 114, 232, 36],
+        )?;
         self.modes(GENERAL, running, cfg.tray, self.startup)?;
         self.text(GENERAL, HELP, tr(key::APPLY_STARTS_OR_STOPS_THE), 292, 89)?;
         self.child(
@@ -1127,20 +1225,30 @@ impl Form {
             188,
             470,
         )?;
-        self.text(CAPTURE, HELP, tr(key::LEAVE_BLANK_TO_CHOOSE_A), 225, 65)?;
+        self.text(CAPTURE, HELP, tr(key::LEAVE_BLANK_TO_CHOOSE_A), 223, 43)?;
         self.check(
             CAPTURE,
             HINTS,
             tr(key::SHOW_SHORTCUT_HINTS_DURING_SELECTION),
-            298,
+            268,
             cfg.hints,
         )?;
         self.check(
             CAPTURE,
             NOTICES,
             tr(key::NOTIFY_ME_AFTER_COPYING_OR),
-            338,
+            303,
             cfg.notifications,
+        )?;
+        self.check(
+            CAPTURE,
+            ACTION_PANEL,
+            tr((
+                "Show action buttons after selection",
+                "Показывать кнопки действий после выделения",
+            )),
+            338,
+            cfg.action_panel,
         )?;
 
         self.child(
@@ -1149,7 +1257,23 @@ impl Form {
             w!("BUTTON"),
             tr(key::OPEN_PNG),
             button,
-            [236, 378, 210, 32],
+            [236, 378, 128, 32],
+        )?;
+        self.child(
+            CAPTURE,
+            ISOLATED,
+            w!("BUTTON"),
+            tr(("Isolated window…", "Отдельное окно…")),
+            button,
+            [370, 378, 176, 32],
+        )?;
+        self.child(
+            CAPTURE,
+            HDR_MONITOR,
+            w!("BUTTON"),
+            tr(("HDR monitor…", "HDR-экран…")),
+            button,
+            [552, 378, 158, 32],
         )?;
         self.bindings(BINDINGS, &cfg)?;
         self.appearance(APPEARANCE, &cfg)?;
@@ -1193,8 +1317,8 @@ impl Form {
             FILES,
             HISTORY,
             tr((
-                "Keep screenshot history on this device",
-                "Хранить историю снимков на этом устройстве",
+                "Keep local screenshot history in Kirizen",
+                "Хранить историю снимков в Kirizen на устройстве",
             )),
             78,
             cfg.history,
@@ -1559,6 +1683,8 @@ impl Form {
         Ok(Settings {
             onboarded: true,
             print_screen: self.checked(PRINT),
+            snipping_hook: self.checked(SNIPPING),
+            action_panel: self.checked(ACTION_PANEL),
             clipboard_history: self.checked(CLIP_HISTORY),
             clipboard_cloud: self.checked(CLIP_CLOUD),
             updates: self.policy()?,
@@ -1600,6 +1726,18 @@ impl Form {
     }
 
     fn commit(&mut self, next: Settings, requested: Option<bool>) -> Result<(), ()> {
+        if next.snipping_hook
+            && !self.current.snipping_hook
+            && !ask(
+                self.hwnd,
+                tr((
+                    "Try Win+Shift+S whenever the listener runs? If Windows refuses registration, a keyboard hook receives events for ALL keys, including sensitive input. Kirizen does not log or transmit them. Other apps can conflict and Windows can silently remove the hook. To stop it, clear this option and apply, or quit with Ctrl+Alt+F9.",
+                    "Пробовать Win+Shift+S в фоновом режиме? Если Windows откажет в регистрации, перехватчик получит события ВСЕХ клавиш, включая ввод паролей. Kirizen их не записывает и не передаёт. Возможны конфликты с программами и отключение перехвата без предупреждения. Для отмены снимите флажок и примените или нажмите Ctrl+Alt+F9.",
+                )),
+            )
+        {
+            return Ok(());
+        }
         if next.print_screen
             && !self.current.print_screen
             && !ask(
@@ -1617,8 +1755,8 @@ impl Form {
             && !ask(
                 self.hwnd,
                 tr((
-                    "Allow verified portable downloads and installation on closing Settings without asking again? Change this in About. Installed copies require manual updates.",
-                    "Загружать и устанавливать проверенные обновления Portable без запроса при закрытии настроек? Изменить выбор можно в разделе «О программе». Для Setup нужна ручная установка.",
+                    "Allow verified updates to download and install without asking again when Settings closes? This applies to Portable and per-user Setup. Change this in About.",
+                    "Загружать и устанавливать проверенные обновления без запроса при закрытии настроек? Это касается Portable и установки для одного пользователя. Изменить выбор можно в разделе «О программе».",
                 )),
             )
         {
@@ -1683,11 +1821,37 @@ impl Form {
     fn command(&mut self, wp: usize) -> Result<bool, ()> {
         let id = (wp & 0xffff) as i32;
         let event = (wp >> 16) as u32;
+        if event == 0 && (id == CHOOSE || preset(id).is_some()) {
+            let rgb = if let Some(value) = preset(id) {
+                value
+            } else {
+                let mut custom = [0xffffffu32; 16];
+                let mut dialog = CHOOSECOLORW {
+                    lStructSize: size_of::<CHOOSECOLORW>() as u32,
+                    hwndOwner: self.hwnd,
+                    rgbResult: theme::native(self.accent().unwrap_or(self.current.accent)),
+                    lpCustColors: custom.as_mut_ptr(),
+                    Flags: CC_FULLOPEN | CC_RGBINIT,
+                    ..Default::default()
+                };
+                // SAFETY: the owner and all 16 custom colors outlive the modal call.
+                if unsafe { ChooseColorW(&mut dialog) } == 0 {
+                    return Ok(true);
+                }
+                theme::native(dialog.rgbResult)
+            };
+            // SAFETY: the edit copies this UTF-16 string synchronously. Its normal
+            // EN_CHANGE path updates the preview, including during onboarding.
+            unsafe {
+                SetDlgItemTextW(self.hwnd, ACCENT, wide(&format!("#{rgb:06X}")).as_ptr());
+            }
+            return Ok(true);
+        }
         if id == OPTIONS && event == 0 {
             kirizen::notice::show(
                 tr((
-                    "Print Screen requires the listener. First turn off screen snipping for Print Screen in Windows Settings → Accessibility → Keyboard. Registering can fail or Windows may still take precedence. Win+Shift+S remains reserved. Restore resets Kirizen and stops the listener. Restore your Windows preference separately.",
-                    "Для Print Screen нужен фоновый режим. Сначала выключите вызов «Ножниц» в параметрах Windows → Специальные возможности → Клавиатура. Windows может не отдать клавишу. Win+Shift+S недоступно. Сброс отключит фоновый режим. Верните параметр Windows отдельно.",
+                    "For Print Screen, turn off snipping in Windows Settings → Accessibility → Keyboard. Windows can still copy the screen. Try Win+Shift+S only as a last resort. Its fallback receives all keyboard events. Other apps can conflict. If it stops working, apply again or use the ordinary shortcut. Reset stops the listener. Restore Windows settings separately.",
+                    "Для Print Screen отключите «Ножницы» в параметрах Windows → Специальные возможности → Клавиатура. Windows всё ещё может скопировать экран. Win+Shift+S — крайняя мера. Перехватчик получает события всех клавиш. Возможны конфликты. При сбое примените ещё раз или используйте обычное сочетание. Сброс выключит фоновый режим. Верните параметры Windows отдельно.",
                 )),
                 MB_ICONINFORMATION,
             );
@@ -1706,6 +1870,23 @@ impl Form {
             }
         }
         match id {
+            NEW_CAPTURE if event == 0 => {
+                // SAFETY: minimize our own window before the child freezes the desktop.
+                unsafe {
+                    ShowWindow(self.hwnd, SW_MINIMIZE);
+                    DwmFlush();
+                }
+                if integration::capture().is_err() {
+                    // SAFETY: the form remains live across the failed launch.
+                    unsafe {
+                        ShowWindow(self.hwnd, SW_RESTORE);
+                    }
+                    error(tr((
+                        "Cannot start a screenshot.",
+                        "Не удалось начать захват экрана.",
+                    )))
+                }
+            }
             SETUP if event == 0 => self.open_setup()?,
             RESTORE if event == 0 => self.restore_shortcuts(),
             SELECTION_HELP if event == 0 => {
@@ -1725,6 +1906,22 @@ impl Form {
                     error(tr((
                         "Cannot open screenshot history.",
                         "Не удалось открыть историю снимков.",
+                    )))
+                }
+            }
+            HDR_MONITOR if event == 0 => {
+                if integration::hdr_monitor().is_err() {
+                    error(tr((
+                        "Cannot start HDR capture.",
+                        "Не удалось запустить захват HDR.",
+                    )))
+                }
+            }
+            ISOLATED if event == 0 => {
+                if integration::isolated_window().is_err() {
+                    error(tr((
+                        "Cannot start window capture.",
+                        "Не удалось запустить захват окна.",
                     )))
                 }
             }
@@ -1805,6 +2002,22 @@ impl Form {
                     }
                     let delta = if back { 6 } else { 1 };
                     self.navigate(GENERAL + (PAINT.get().section - GENERAL + delta) % 7, true);
+                    continue;
+                }
+                // Owner-drawn buttons lack the native default-pushbutton style.
+                // Enter on a focused navigation, Skip or Close button must
+                // never fall through to an implicit Apply or Finish.
+                if msg.message == WM_KEYDOWN
+                    && msg.wParam == VK_RETURN as usize
+                    && !msg.hwnd.is_null()
+                    && GetFocus() == msg.hwnd
+                    && GetParent(msg.hwnd) == self.hwnd
+                    && GetWindowLongW(msg.hwnd, GWL_STYLE) & BS_TYPEMASK == BS_OWNERDRAW
+                    && SendMessageW(msg.hwnd, WM_GETDLGCODE, 0, 0) & DLGC_BUTTON as isize != 0
+                {
+                    if msg.lParam & (1 << 30) == 0 {
+                        SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+                    }
                     continue;
                 }
                 if IsDialogMessageW(self.hwnd, &msg) == 0 {

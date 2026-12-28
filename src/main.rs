@@ -9,6 +9,7 @@ mod delay;
 mod editor;
 mod feedback;
 mod history;
+mod isolated;
 mod lasso;
 mod modes;
 mod ocr;
@@ -41,7 +42,9 @@ fn request() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     if let Some(ref arg) = command
-        && !(arg == "--open" && args.len() <= 1 || arg == "--history" && args.len() == 0)
+        && !(arg == "--open" && args.len() <= 1
+            || (arg == "--history" || arg == "--window" || arg == "--hdr-monitor")
+                && args.len() == 0)
     {
         error(tr(key::BAD_PNG));
         return ExitCode::FAILURE;
@@ -72,7 +75,9 @@ fn request() -> ExitCode {
             }
         };
     }
-    if command.is_some() {
+    let hdr = command.as_deref() == Some(std::ffi::OsStr::new("--hdr-monitor"));
+    let optional = hdr || command.as_deref() == Some(std::ffi::OsStr::new("--window"));
+    if command.is_some() && !optional {
         let path = match args.next() {
             Some(path) => Ok(Some(std::path::PathBuf::from(path))),
             None => session::picker(true),
@@ -111,6 +116,30 @@ fn request() -> ExitCode {
     if status == ERROR_ALREADY_EXISTS {
         return ExitCode::from(2);
     }
+    if optional {
+        return match isolated::select(&settings, hdr) {
+            Ok(None) => ExitCode::SUCCESS,
+            Ok(Some(image)) => {
+                if history::record(image.view(), &settings).is_err() {
+                    error(tr((
+                        "Could not update local history. Check access and space.",
+                        "Не удалось обновить историю. Проверьте права и место.",
+                    )));
+                }
+                drop(guard);
+                if editor::run(&settings, image, true).is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    error(tr(key::EDIT_FAILED));
+                    ExitCode::FAILURE
+                }
+            }
+            Err(reason) => {
+                error(&reason);
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     // SAFETY: private pointer-free dismissal only, never close an output dialog.
     unsafe {
@@ -132,10 +161,31 @@ fn request() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    mark("entry");
     if !kirizen::updates::lease() {
-        return ExitCode::FAILURE;
+        // No worker UI has started. The listener distinguishes this from a
+        // reported request error (1) and an existing capture session (2).
+        return ExitCode::from(3);
     }
     mark("main");
+    // The timing harness owns both anonymous pipes. A blocked read consumes
+    // no idle CPU. EOF, an invalid byte or an absent controller cancels the
+    // request before loading preferences or acquiring any desktop resources.
+    #[cfg(feature = "timing")]
+    if std::env::var_os("KIRIZEN_TIMING_WAIT").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        use std::io::{Read, Write};
+        let mut trigger = [0u8];
+        let mut ready = std::io::stdout().lock();
+        if std::env::args_os().len() != 1
+            || ready.write_all(b"R").is_err()
+            || ready.flush().is_err()
+            || std::io::stdin().read_exact(&mut trigger).is_err()
+            || trigger != *b"C"
+        {
+            return ExitCode::FAILURE;
+        }
+        mark("resumed");
+    }
     set_language(config::Language::System);
     let result = request();
     mark("exit");

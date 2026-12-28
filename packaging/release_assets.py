@@ -11,9 +11,9 @@ import candidate
 import manifest132
 from notices import assemble
 
-VERSION = "0.1.1"
-APPROVED = ["portable", "inno", "stills", "appimage"]
-REF = Path("docs/research/release_0_1_1")
+VERSION = "0.1.6"
+APPROVED = ["portable", "inno", "full", "appimage"]
+REF = Path("docs/research/release_0_1_6")
 
 
 def build(root):
@@ -43,7 +43,7 @@ def build(root):
         raise ValueError("Runtime notices changed")
     members = [Path("LICENSE"), Path("THIRD_PARTY_NOTICES.txt"), sbom, REF/"COMPONENTS.md",
                Path("docs/APPIMAGE.md"), Path("target/COPYRIGHT-library.html"),
-               Path("src/release-1.der"), runtime]
+               Path("src/release-1.der"), runtime, REF/"PIPEWIRE.txt"]
     archive = dest/"release-metadata.zip"
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
         for p in members:

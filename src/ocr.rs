@@ -16,16 +16,18 @@ use windows::{
     core::HSTRING,
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+    Foundation::{FreeLibrary, HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
         Gdi::*,
     },
-    System::LibraryLoader::GetModuleHandleW,
+    System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    },
     UI::{
         Controls::{
-            DRAWITEMSTRUCT, EM_GETSEL, EM_SETLIMITTEXT, EM_SETSEL, ODS_DISABLED, ODS_SELECTED,
-            WM_MOUSELEAVE,
+            DRAWITEMSTRUCT, EM_GETLINECOUNT, EM_GETRECT, EM_GETSEL, EM_SETLIMITTEXT, EM_SETSEL,
+            ODS_DISABLED, ODS_SELECTED, ShowScrollBar, WM_MOUSELEAVE,
         },
         HiDpi::{
             AdjustWindowRectExForDpi, DDC_DISABLE_CONTROL_RELAYOUT, GetDpiForWindow,
@@ -39,12 +41,27 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
+use windows_sys::core::{s, w};
 
 fn unavailable() -> &'static str {
     tr((
-        "Windows OCR is unavailable here. Check the installed recognition language.",
-        "Распознавание Windows недоступно. Проверьте установленный язык распознавания.",
+        "Windows OCR is unavailable to this app. Recognition needs a local Windows OCR engine.",
+        "Не удалось запустить распознавание текста. Проверьте, установлен ли компонент OCR Windows.",
     ))
+}
+
+fn missing_language(language: &str) -> &'static str {
+    if language == "ru" {
+        tr((
+            "Russian OCR is unavailable. Check the Russian language features in Windows Settings.",
+            "Распознавание русского текста недоступно. Проверьте компоненты русского языка в параметрах Windows.",
+        ))
+    } else {
+        tr((
+            "English OCR is unavailable. Check the English language features in Windows Settings.",
+            "Распознавание английского текста недоступно. Проверьте компоненты английского языка в параметрах Windows.",
+        ))
+    }
 }
 
 fn failed() -> &'static str {
@@ -91,7 +108,7 @@ fn run(image: ImageView<'_>, language: &str) -> Result<String, &'static str> {
     let _apartment = Apartment;
     let lang = Language::CreateLanguage(&HSTRING::from(language)).map_err(|_| unavailable())?;
     if !OcrEngine::IsLanguageSupported(&lang).map_err(|_| unavailable())? {
-        return Err(unavailable());
+        return Err(missing_language(language));
     }
     let layout = image.layout();
     let max = OcrEngine::MaxImageDimension().map_err(|_| unavailable())?;
@@ -338,6 +355,7 @@ unsafe extern "system" fn control(
             }
             let result = DefSubclassProc(hwnd, msg, wp, lp);
             match msg {
+                WM_SETTEXT | WM_SETFONT => scrollbar(hwnd),
                 EM_SETSEL | WM_KEYUP | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_CAPTURECHANGED
                 | WM_KILLFOCUS => update_selection(hwnd),
                 _ => {}
@@ -420,8 +438,17 @@ fn finish(hwnd: HWND) {
         match result {
             Ok(text) => {
                 let units = wide(&text);
+                let label = if language == RUSSIAN {
+                    tr(("Recognized text · Russian", "Распознанный текст · русский"))
+                } else {
+                    tr((
+                        "Recognized text · English",
+                        "Распознанный текст · английский",
+                    ))
+                };
                 if SetWindowTextW(edit, units.as_ptr()) == 0
                     || GetWindowTextLengthW(edit) as usize != units.len() - 1
+                    || SetDlgItemTextW(hwnd, LABEL, wide(label).as_ptr()) == 0
                 {
                     EndDialog(hwnd, -1);
                     return;
@@ -452,6 +479,65 @@ fn px(dpi: u32, n: i32) -> i32 {
     (n * dpi as i32 + 48) / 96
 }
 
+// Keep native keyboard, wheel, hit targets and accessibility behavior. Do
+// not add a theme DLL to the startup imports of every capture process.
+fn theme_edit(edit: HWND, p: theme::Palette) {
+    // SAFETY: resolve only the documented System32 export with its exact ABI.
+    // This thread owns the edit. The static theme name outlives the call.
+    unsafe {
+        let module = LoadLibraryExW(w!("uxtheme.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module.is_null() {
+            return;
+        }
+        if let Some(proc) = GetProcAddress(module, s!("SetWindowTheme")) {
+            let apply = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                unsafe extern "system" fn(HWND, *const u16, *const u16) -> i32,
+            >(proc);
+            // This Windows theme name is best-effort. Restore the native
+            // default in contrast themes or when Windows rejects it.
+            if !p.dark
+                || p.background == p.surface
+                || apply(edit, w!("DarkMode_Explorer"), null()) < 0
+            {
+                apply(edit, null(), null());
+            }
+        }
+        FreeLibrary(module);
+    }
+}
+
+fn needs_scrollbar(lines: i32, height: i32, line_height: i32) -> bool {
+    lines <= 0 || line_height <= 0 || lines > height / line_height
+}
+
+fn scrollbar(edit: HWND) {
+    // SAFETY: the dialog owns the EDIT and its font. Query its current
+    // formatting rectangle and wrapped line count without copying OCR text.
+    // Restore the borrowed DC before releasing it. Only run after layout or
+    // text/font replacement, never from WM_VSCROLL or the edit's WM_SIZE.
+    unsafe {
+        let mut r = RECT::default();
+        SendMessageW(edit, EM_GETRECT, 0, std::ptr::from_mut(&mut r) as LPARAM);
+        let lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0) as i32;
+        let mut metrics = TEXTMETRICW::default();
+        let font = SendMessageW(edit, WM_GETFONT, 0, 0) as HGDIOBJ;
+        let dc = GetDC(edit);
+        if !dc.is_null() {
+            let old = SelectObject(dc, font);
+            if !old.is_null() {
+                GetTextMetricsW(dc, &mut metrics);
+                SelectObject(dc, old);
+            }
+            ReleaseDC(edit, dc);
+        }
+        let show = needs_scrollbar(lines, r.bottom - r.top, metrics.tmHeight);
+        if show != (GetWindowLongW(edit, GWL_STYLE) as u32 & WS_VSCROLL != 0) {
+            ShowScrollBar(edit, SB_VERT, i32::from(show));
+        }
+    }
+}
+
 fn refresh_theme(hwnd: HWND) {
     let settings = config::load().unwrap_or_default();
     let palette = theme::palette(settings.theme, settings.accent);
@@ -466,6 +552,7 @@ fn refresh_theme(hwnd: HWND) {
             std::ptr::from_ref(&dark).cast(),
             4,
         );
+        theme_edit(GetDlgItem(hwnd, TEXT), palette);
         RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
 }
@@ -493,6 +580,7 @@ fn layout(hwnd: HWND) {
         position(RUSSIAN, right - s(108), left, s(108), button);
         position(LABEL, left, s(72), width, s(24));
         position(TEXT, left + s(12), s(110), width - s(24), bottom - s(184));
+        scrollbar(GetDlgItem(hwnd, TEXT));
         position(STATUS, left, bottom - s(52), width, s(48));
         position(COPY_SELECTED, left, bottom, s(208), button);
         position(COPY_ALL, left + s(216), bottom, s(152), button);
@@ -505,6 +593,14 @@ fn blend(a: u32, b: u32, weight: u32) -> u32 {
     let channel =
         |shift: u32| (((a >> shift) & 255) * (100 - weight) + ((b >> shift) & 255) * weight) / 100;
     channel(0) | (channel(8) << 8) | (channel(16) << 16)
+}
+
+fn focus_edge(p: theme::Palette) -> u32 {
+    if p.background == p.surface {
+        p.text
+    } else {
+        blend(p.accent, p.text, 65)
+    }
 }
 
 fn button(item: &DRAWITEMSTRUCT) {
@@ -549,7 +645,9 @@ fn button(item: &DRAWITEMSTRUCT) {
         } else {
             p.muted
         };
-        let edge = if focus || hot || high_contrast {
+        let edge = if focus {
+            focus_edge(p)
+        } else if hot || high_contrast {
             p.text
         } else if primary {
             fill
@@ -559,18 +657,20 @@ fn button(item: &DRAWITEMSTRUCT) {
         let mut r = item.rcItem;
         SetDCBrushColor(dc, p.background);
         FillRect(dc, &r, GetStockObject(DC_BRUSH));
+        // A separate ring remains visible even when the chosen accent and
+        // focus ink are similar. The label stays centered within the button.
+        if focus {
+            smooth::round(dc, r, px(dpi, 9), p.background, edge, px(dpi, 2));
+            InflateRect(&mut r, -px(dpi, 4), -px(dpi, 4));
+        }
         smooth::round(
             dc,
             r,
-            px(dpi, 8),
+            px(dpi, if focus { 5 } else { 8 }),
             fill,
-            edge,
-            px(dpi, if focus { 2 } else { 1 }),
+            if focus && !high_contrast { fill } else { edge },
+            px(dpi, 1),
         );
-        if focus {
-            InflateRect(&mut r, -px(dpi, 4), -px(dpi, 4));
-            // The doubled, antialiased edge above is the keyboard focus indicator.
-        }
         SelectObject(dc, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HGDIOBJ);
         SetTextColor(dc, ink);
         SetBkMode(dc, TRANSPARENT as i32);
@@ -605,7 +705,9 @@ fn background(hwnd: HWND) {
                 let dpi = GetDpiForWindow(hwnd).max(96);
                 InflateRect(&mut r, px(dpi, 12), px(dpi, 10));
                 let focus = GetFocus() == edit;
-                let edge = if focus || p.background == p.surface {
+                let edge = if focus {
+                    focus_edge(p)
+                } else if p.background == p.surface {
                     p.text
                 } else {
                     blend(p.surface, p.text, 36)
@@ -613,7 +715,7 @@ fn background(hwnd: HWND) {
                 smooth::round(
                     dc,
                     r,
-                    px(dpi, 9),
+                    px(dpi, 10),
                     p.surface,
                     edge,
                     px(dpi, if focus { 2 } else { 1 }),
@@ -782,8 +884,8 @@ fn prompt() -> isize {
         0x82,
         0,
         tr((
-            "Choose a language to recognize text on this device.",
-            "Выберите язык для распознавания текста на этом устройстве.",
+            "Choose the language in the image. Recognition runs on this device.",
+            "Выберите язык текста на снимке. Распознавание выполняется на этом устройстве.",
         )),
     );
     item(
@@ -859,6 +961,23 @@ mod tests {
     use super::*;
     use kirizen::image::Layout;
     #[test]
+    fn native_scrollbar_tracks_wrapped_lines_and_fails_visible() {
+        assert!(!needs_scrollbar(1, 21, 21));
+        assert!(!needs_scrollbar(4, 84, 21));
+        assert!(needs_scrollbar(4, 83, 21));
+        assert!(needs_scrollbar(5, 84, 21));
+        assert!(needs_scrollbar(2, 200, 0));
+        assert!(needs_scrollbar(0, 200, 21));
+    }
+
+    #[test]
+    fn missing_language_and_unavailable_engine_are_distinct() {
+        assert_ne!(missing_language("ru"), missing_language("en-US"));
+        for language in ["ru", "en-US"] {
+            assert_ne!(missing_language(language), unavailable());
+        }
+    }
+    #[test]
     fn selection_uses_full_unicode_edit_offsets() {
         let mut units = vec![0x41; 65536];
         units.extend("Я\r\n🌱".encode_utf16());
@@ -905,12 +1024,12 @@ mod tests {
                     start.elapsed().as_micros(),
                     result.is_ok()
                 );
-                errors += usize::from(result.is_err());
+                errors += usize::from(!exact);
             }
         }
         assert_eq!(
             errors, 0,
-            "Windows could not recognize one or more synthetic fixtures"
+            "Windows OCR did not exactly match one or more synthetic fixtures"
         );
     }
 }

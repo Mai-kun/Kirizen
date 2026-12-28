@@ -10,6 +10,10 @@ use kirizen::{
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "timing")]
+use windows_sys::Win32::UI::Input::Ime::{
+    HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
+};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -19,6 +23,8 @@ use windows_sys::{
     },
     core::{PCWSTR, w},
 };
+mod panel;
+use panel::{ActionPanel, Choice};
 
 const CLASS: PCWSTR = w!("KirizenOverlay");
 const CANCEL: u32 = WM_APP;
@@ -28,6 +34,8 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 // Windows can dispatch focus and display changes synchronously, including
 // during GetMessage. Wake the loop and invalidate pending confirmations.
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    #[cfg(feature = "timing")]
+    let _callback = crate::timing::show::enter(msg);
     // SAFETY: Stateless HWND callback on the window thread. No allocation,
     // indexing, user pointers or unwind. Forward only original parameters.
     unsafe {
@@ -56,6 +64,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 struct Popup {
     hwnd: HWND,
     instance: HINSTANCE,
+    #[cfg(feature = "timing")]
+    initial: std::cell::Cell<bool>,
+    #[cfg(feature = "timing")]
+    previous_context: HIMC,
 }
 
 impl Popup {
@@ -82,8 +94,14 @@ impl Popup {
             if RegisterClassW(&class) == 0 {
                 return Err(());
             }
+            #[cfg(feature = "timing")]
+            crate::mark("registered");
             let popup = Popup {
                 instance,
+                #[cfg(feature = "timing")]
+                initial: std::cell::Cell::new(true),
+                #[cfg(feature = "timing")]
+                previous_context: null_mut(),
                 hwnd: CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                     CLASS,
@@ -102,6 +120,8 @@ impl Popup {
             if popup.hwnd.is_null() {
                 return Err(());
             }
+            #[cfg(feature = "timing")]
+            crate::mark("created_window");
             for (key, value) in [
                 (DWMWA_TRANSITIONS_FORCEDISABLED, 1i32),
                 (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND),
@@ -130,6 +150,8 @@ impl Popup {
     }
 
     fn present(&self, frame: &Frame<'_>) -> Result<(), ()> {
+        #[cfg(feature = "timing")]
+        let initial = self.initial.replace(false);
         let w = frame.w;
         let h = frame.h;
         let info = packed_info(w, h);
@@ -140,6 +162,10 @@ impl Popup {
             let dc = GetDC(self.hwnd);
             if dc.is_null() {
                 return Err(());
+            }
+            #[cfg(feature = "timing")]
+            if initial {
+                crate::mark("paint_dc");
             }
             let rows = SetDIBitsToDevice(
                 dc,
@@ -155,7 +181,15 @@ impl Popup {
                 &info,
                 DIB_RGB_COLORS,
             );
+            #[cfg(feature = "timing")]
+            if initial {
+                crate::mark("paint_uploaded");
+            }
             let flush = GdiFlush();
+            #[cfg(feature = "timing")]
+            if initial {
+                crate::mark("paint_flushed");
+            }
             let released = ReleaseDC(self.hwnd, dc);
             if rows != h || flush == 0 || released != 1 || ValidateRect(self.hwnd, null()) == 0 {
                 return Err(());
@@ -164,12 +198,50 @@ impl Popup {
         Ok(())
     }
 
+    #[cfg(feature = "timing")]
+    fn detach_context(&mut self) {
+        crate::mark("context_request");
+        // SAFETY: Only our hidden, non-text popup on its creating thread.
+        // The previous context belongs to IMM and outlives this popup. No
+        // other window or thread has its input association changed.
+        self.previous_context = unsafe { ImmAssociateContext(self.hwnd, null_mut()) };
+        crate::mark(if self.previous_context.is_null() {
+            "no_context_missing"
+        } else {
+            "no_context"
+        });
+    }
+
+    #[cfg(feature = "timing")]
+    fn restore_context(&mut self) {
+        let previous = std::mem::replace(&mut self.previous_context, null_mut());
+        if previous.is_null() {
+            return;
+        }
+        crate::mark("restore_context_request");
+        // SAFETY: Restore the same IMM-owned context to its original live
+        // window on this thread. Release every non-null verification loan
+        // on this HWND, including a mismatch. Never destroy the context.
+        let restored = unsafe {
+            ImmAssociateContext(self.hwnd, previous);
+            let current = ImmGetContext(self.hwnd);
+            !current.is_null() && ImmReleaseContext(self.hwnd, current) != 0 && current == previous
+        };
+        crate::mark(if restored {
+            "restored_context"
+        } else {
+            "restore_context_failed"
+        });
+    }
+
     fn close(&mut self) -> Result<(), ()> {
         // SAFETY: Sole owner on the creating thread. Release only this
         // popup's capture. Unregister even if creation failed.
         unsafe {
             if !self.hwnd.is_null() {
                 let release_failed = GetCapture() == self.hwnd && ReleaseCapture() == 0;
+                #[cfg(feature = "timing")]
+                self.restore_context();
                 if DestroyWindow(self.hwnd) == 0 {
                     return Err(());
                 }
@@ -251,7 +323,6 @@ struct Hints {
 
 impl Hints {
     fn new(hwnd: HWND, d: &Desktop, settings: &Settings) -> Result<Self, ()> {
-        use crate::tr;
         // SAFETY: hwnd belongs to this worker and is alive throughout selection.
         let dpi = unsafe { GetDpiForWindow(hwnd) }.clamp(96, 480) as i32;
         let scale = |v: i32| (v * dpi + 48) / 96;
@@ -263,13 +334,8 @@ impl Hints {
         if d.layout().byte_len() > (MAX_LIVE_BYTES - cost) / 2 {
             return Err(());
         }
-        let mut hints = Self {
-            width,
-            line,
-            shortcuts,
-            placements: Vec::new(),
-            ..Default::default()
-        };
+        let colors = palette(settings.theme, settings.accent);
+        let mut hints = Self::canvas(width, line, shortcuts, scale(14), colors)?;
         let (x, y) = d.origin();
         for output in d.outputs() {
             let [l, t, r, b] = output.bounds;
@@ -283,7 +349,26 @@ impl Hints {
                 other: area((b - y) as u32 - h - margin)?,
             });
         }
-        let colors = palette(settings.theme, settings.accent);
+        hints.labels(settings, colors)?;
+        Ok(hints)
+    }
+
+    fn canvas(
+        width: i32,
+        line: i32,
+        shortcuts: bool,
+        font_height: i32,
+        colors: kirizen::theme::Palette,
+    ) -> Result<Self, ()> {
+        let mut hints = Self {
+            width,
+            line,
+            shortcuts,
+            placements: Vec::new(),
+            ..Default::default()
+        };
+        let height = line * if shortcuts { 3 } else { 1 };
+        let cost = width as usize * height as usize * 4;
         // SAFETY: The private memory DC, bitmap and font belong to this UI
         // thread. Positive, bounded dimensions give exactly cost packed bytes.
         // Initialize even X before selecting. No bits are borrowed while
@@ -308,7 +393,7 @@ impl Hints {
             hints.bits = bits.cast();
             hints.bits.write_bytes(0, cost);
             hints.font = CreateFontW(
-                -scale(14),
+                -font_height,
                 0,
                 0,
                 0,
@@ -332,7 +417,12 @@ impl Hints {
                 return Err(());
             }
         }
-        if shortcuts {
+        Ok(hints)
+    }
+
+    fn labels(&self, settings: &Settings, colors: kirizen::theme::Palette) -> Result<(), ()> {
+        use crate::tr;
+        if self.shortcuts {
             let primary = match settings.action {
                 Action::Copy => tr(key::COPY_LABEL),
                 Action::Save => tr(key::SAVE),
@@ -344,49 +434,53 @@ impl Hints {
                 Action::Scroll => tr(("Scroll", "Прокрутка")),
             };
             let commands = tr(key::CTRL_C_COPY_CTRL_S);
-            hints.text(1, &format!("Enter  {primary}      {commands}"))?;
-            hints.text(
+            self.text(1, &format!("Enter  {primary}      {commands}"))?;
+            self.text(
                 2,
                 &format!("{}    {}", tr(key::MODE_HINT), tr(("F Lasso", "F Лассо"))),
             )?;
-            hints.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
+            self.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
         }
         // SAFETY: One bounded opaque accent strip. No text data requested.
         // Keep the remaining first row as the dynamic text region.
         let stripe = RECT {
             left: 0,
             top: 0,
-            right: width,
+            right: self.width,
             bottom: 2,
         };
         unsafe {
-            if SetBkColor(hints.dc, colors.accent) == CLR_INVALID
-                || ExtTextOutW(hints.dc, 0, 0, ETO_OPAQUE, &stripe, null(), 0, null()) == 0
-                || SetBkColor(hints.dc, colors.surface) == CLR_INVALID
+            if SetBkColor(self.dc, colors.accent) == CLR_INVALID
+                || ExtTextOutW(self.dc, 0, 0, ETO_OPAQUE, &stripe, null(), 0, null()) == 0
+                || SetBkColor(self.dc, colors.surface) == CLR_INVALID
                 || GdiFlush() == 0
             {
                 return Err(());
             }
         }
-        Ok(hints)
+        Ok(())
     }
 
     fn text(&self, line: i32, label: &str) -> Result<(), ()> {
-        let chars: Vec<_> = label.encode_utf16().collect();
-        let mut size = SIZE::default();
         let area = RECT {
             left: 0,
             top: (line * self.line).max(2),
             right: self.width,
             bottom: (line + 1) * self.line,
         };
+        self.text_in(area, label)
+    }
+
+    fn text_in(&self, area: RECT, label: &str) -> Result<(), ()> {
+        let chars: Vec<_> = label.encode_utf16().collect();
+        let mut size = SIZE::default();
         // SAFETY: Valid private DC and font. Bounded static labels and
         // dimensions. UTF-16 data lives for both synchronous calls.
         unsafe {
             if GetTextExtentPoint32W(self.dc, chars.as_ptr(), chars.len() as i32, &mut size) == 0
                 || ExtTextOutW(
                     self.dc,
-                    (self.width - size.cx) / 2,
+                    (area.left + area.right - size.cx) / 2,
                     (area.top + area.bottom - size.cy) / 2,
                     ETO_OPAQUE | ETO_CLIPPED,
                     &area,
@@ -457,6 +551,10 @@ impl Hints {
         } else if !self.shortcuts {
             return Ok(());
         }
+        self.stamp(frame)
+    }
+
+    fn stamp(&self, frame: &mut Frame<'_>) -> Result<(), ()> {
         let stride = self.width as usize * 4;
         let len = stride * self.line as usize * if self.shortcuts { 3 } else { 1 };
         if self.bits.is_null() {
@@ -541,6 +639,8 @@ impl<'a> Frame<'a> {
         let source = view.bytes();
         let mut display = Vec::new();
         display.try_reserve_exact(source.len()).map_err(|_| ())?;
+        #[cfg(feature = "timing")]
+        crate::mark("frame_reserved");
         // Initialize exactly once. Each BGRX byte halves independently, as
         // in darken() when restoring a dirty rectangle.
         display.extend(source.iter().map(|channel| channel >> 1));
@@ -688,16 +788,168 @@ fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Actio
 
 type Selection = (Rect, Action, Option<lasso::Mask>);
 
+enum FramePlan<'a> {
+    #[cfg(any(test, feature = "timing"))]
+    Local(ImageView<'a>),
+    Pending(std::sync::mpsc::Receiver<Frame<'a>>),
+}
+
+impl<'a> FramePlan<'a> {
+    // The popup and hints are always created, used and dropped by the
+    // selecting thread. Neither arm exposes a window until both are ready.
+    fn prepare<T>(self, hidden: impl FnOnce() -> Result<T, ()>) -> Result<(Frame<'a>, T), ()> {
+        match self {
+            #[cfg(any(test, feature = "timing"))]
+            Self::Local(view) => {
+                let frame = Frame::new(view)?;
+                crate::mark("frame");
+                Ok((frame, hidden()?))
+            }
+            Self::Pending(receiver) => {
+                let surface = hidden()?;
+                let frame = receiver.recv().map_err(|_| ())?;
+                crate::mark("frame_received");
+                Ok((frame, surface))
+            }
+        }
+    }
+}
+
 pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Selection>, ()> {
-    let mut frame = Frame::new(frozen.view())?;
-    crate::mark("frame");
-    CANCELLED.store(false, Ordering::Relaxed);
-    let mut popup = Popup::open(frozen.source())?;
+    // Frozen and its detached bitmap stay on the acquiring thread. Only
+    // initialized, immutable pixels and plain data are borrowed until join.
+    let view = frozen.view();
+    let desktop = frozen.source();
+    view.validate_layout(desktop.layout()).map_err(|_| ())?;
+    #[cfg(feature = "timing")]
+    if std::env::var_os("KIRIZEN_TIMING_SELECTION_THREAD").as_deref()
+        != Some(std::ffi::OsStr::new("1"))
+    {
+        return select_view(FramePlan::Local(view), desktop, settings);
+    }
+
+    std::thread::scope(|scope| {
+        // Fill the dimmed buffer on the acquiring thread while the existing
+        // selection thread prepares its hidden popup. No additional worker.
+        let parallel = || {
+            crate::mark("overlap_begin");
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            (Some(tx), FramePlan::Pending(rx))
+        };
+        #[cfg(not(feature = "timing"))]
+        let (sender, plan) = parallel();
+        #[cfg(feature = "timing")]
+        let (sender, plan) = if std::env::var_os("KIRIZEN_TIMING_OVERLAP").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            parallel()
+        } else {
+            (None, FramePlan::Local(view))
+        };
+        let selection = std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let result = select_on_thread(plan, desktop, settings);
+                #[cfg(feature = "timing")]
+                let result = (result, crate::timing::SelectionTrace::take());
+                result
+            })
+            .map_err(|_| ())?;
+        if let Some(tx) = sender {
+            // Transfer only a Vec and the immutable borrow. The one slot
+            // cannot fill before this sole send. A preparation failure drops
+            // the sender before join and a popup failure drops the receiver.
+            crate::mark("frame_begin");
+            if let Ok(frame) = Frame::new(view) {
+                crate::mark("frame");
+                let _ = tx.send(frame);
+            }
+        }
+        let result = selection.join().map_err(|_| ())?;
+        #[cfg(feature = "timing")]
+        let result = {
+            result.1.merge();
+            crate::mark("selection_joined");
+            result.0
+        };
+        result
+    })
+}
+
+fn select_on_thread(
+    plan: FramePlan<'_>,
+    desktop: &Desktop,
+    settings: &Settings,
+) -> Result<Option<Selection>, ()> {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            Input::Ime::ImmDisableIME,
+        },
+    };
+
+    crate::mark("selection_thread");
+    // SAFETY: This fresh thread owns only the non-text selection popup and
+    // exits immediately after its teardown. Set PMv2 before any window or
+    // coordinate access. Never pass a process-wide sentinel to IMM. Editor
+    // and dialog input stays on the caller, including after cancellation.
+    let disabled = unsafe {
+        if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
+            return Err(());
+        }
+        let id = GetCurrentThreadId();
+        id != 0 && id != u32::MAX && ImmDisableIME(id) != 0
+    };
+    // Failure retains normal Windows activation, including all focus checks.
+    crate::mark(if disabled {
+        "selection_ime_off"
+    } else {
+        "selection_ime_failed"
+    });
+    select_view(plan, desktop, settings)
+}
+
+fn select_view(
+    plan: FramePlan<'_>,
+    desktop: &Desktop,
+    settings: &Settings,
+) -> Result<Option<Selection>, ()> {
+    let (mut frame, (mut popup, mut hints)) = plan.prepare(|| {
+        CANCELLED.store(false, Ordering::Relaxed);
+        let popup = Popup::open(desktop)?;
+        crate::mark("window");
+        let hints = Hints::new(popup.hwnd, desktop, settings)?;
+        crate::mark("hints");
+        Ok((popup, hints))
+    })?;
     let hwnd = popup.hwnd;
-    crate::mark("window");
-    let mut hints = Hints::new(hwnd, frozen.source(), settings)?;
-    crate::mark("hints");
     hints.compose(&mut frame, None, false)?;
+    #[cfg(feature = "timing")]
+    if std::env::var_os("KIRIZEN_TIMING_NO_CONTEXT").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        popup.detach_context();
+    }
+    // Timing builds can separate activation from the first upload. Count
+    // any wait that moves into SetForegroundWindow against readiness too.
+    #[cfg(feature = "timing")]
+    let show = if std::env::var_os("KIRIZEN_TIMING_SPLIT_SHOW").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        crate::mark("split_show");
+        SW_SHOWNOACTIVATE
+    } else {
+        SW_SHOW
+    };
+    #[cfg(not(feature = "timing"))]
+    let show = SW_SHOW;
+    // The hidden popup may have received a synchronous focus, display or
+    // close notification during setup. Do not expose a canceled selection.
+    if CANCELLED.load(Ordering::Relaxed) {
+        popup.close()?;
+        hints.close()?;
+        return Ok(None);
+    }
+    #[cfg(feature = "timing")]
+    crate::timing::show::ACTIVE.set(true);
     crate::mark("composed");
 
     // Prepare everything before exposing a brushless popup. Submit immediately
@@ -705,21 +957,38 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
     // SAFETY: HWND belongs to this UI thread. Show uses the normal activation
     // rules and never attaches to another application's input queue.
     unsafe {
-        ShowWindow(hwnd, SW_SHOW);
+        ShowWindow(hwnd, show);
     }
     crate::mark("submit");
+    #[cfg(feature = "timing")]
+    crate::timing::show::ACTIVE.set(false);
+    // ShowWindow can dispatch the same callbacks before returning. Leave
+    // without uploading the captured pixels or requesting foreground focus.
+    if CANCELLED.load(Ordering::Relaxed) {
+        popup.close()?;
+        hints.close()?;
+        return Ok(None);
+    }
     popup.present(&frame)?;
     crate::mark("returned");
     // SAFETY: Try foreground activation once. SetFocus targets only the local
     // popup and only while our process is foreground. Fail closed on denial.
     unsafe {
         if GetForegroundWindow() != hwnd {
+            #[cfg(feature = "timing")]
+            crate::mark("foreground_request");
             SetForegroundWindow(hwnd);
+            #[cfg(feature = "timing")]
+            crate::mark("foreground_returned");
         }
         if GetForegroundWindow() != hwnd {
             return Err(());
         }
+        #[cfg(feature = "timing")]
+        crate::mark("foreground");
         if GetFocus() != hwnd {
+            #[cfg(feature = "timing")]
+            crate::mark("focus_request");
             SetFocus(hwnd);
         }
         if GetFocus() != hwnd {
@@ -728,11 +997,18 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
     }
     let mut msg = MSG::default();
     let mut anchor = None;
-    let desktop = frozen.source();
     let mut zoom = None;
     let mut lens = None;
     let mut path: Option<lasso::Path> = None;
     let mut mask: Option<lasso::Mask> = None;
+    // Internal readiness only. A visible response still requires the
+    // independent marker and selection-edge checks in the controller.
+    #[cfg(feature = "timing")]
+    if !CANCELLED.load(Ordering::Relaxed) {
+        crate::mark("input_ready");
+    }
+    // Keep panel allocation, monitor lookup and drawing off the activation path.
+    let mut panel: Option<ActionPanel> = None;
     let outcome = loop {
         // SAFETY: Writable MSG on the sole window thread. Sent callbacks may
         // run here. A cancellation takes precedence over queued completion.
@@ -747,6 +1023,7 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
         let mut next = current;
         let mut next_zoom = zoom;
         let mut miss = None;
+        let mut confirm = None;
         let mut redraw = false;
         if msg.hwnd != hwnd {
             // SAFETY: Other windows on this thread retain their own messages.
@@ -772,6 +1049,16 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                 }
                 let p = point(msg.lParam, frame.w, frame.h);
                 anchor = Some(p);
+                if let Some(buttons) = panel.as_mut() {
+                    if buttons.hit(p).is_some() {
+                        buttons.highlight(&mut frame, p, anchor)?;
+                        popup.present(&frame)?;
+                        continue;
+                    }
+                    frame.remove_lens(buttons.area());
+                    panel = None;
+                    redraw = true;
+                }
                 if let Some(trace) = path.as_mut() {
                     if let Some(old) = frame.rect.take() {
                         frame.restore(old);
@@ -785,7 +1072,14 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                     next = Some(Rect::from_drag(p, p).map_err(|_| ())?);
                 }
             }
-            WM_MOUSEMOVE if anchor.is_none() => {}
+            WM_MOUSEMOVE if anchor.is_none() => {
+                let p = point(msg.lParam, frame.w, frame.h);
+                if let Some(buttons) = panel.as_mut()
+                    && buttons.highlight(&mut frame, p, anchor)?
+                {
+                    popup.present(&frame)?;
+                }
+            }
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 let Some(start) = anchor else { continue };
                 // SAFETY: Check the owner before accepting movement. Release
@@ -804,7 +1098,20 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                     }
                 }
                 let p = point(msg.lParam, frame.w, frame.h);
-                if let Some(trace) = path.as_mut() {
+                if let Some(buttons) = panel.as_mut() {
+                    // A drag that began inside the panel never changes the
+                    // selected pixels. Commit only over the original button.
+                    if anchor.is_none()
+                        && let Some(choice) = panel::release(buttons.area(), start, p)
+                    {
+                        let Choice::Publish(action) = choice else {
+                            break None;
+                        };
+                        confirm = Some(action);
+                    } else if buttons.highlight(&mut frame, p, anchor)? {
+                        popup.present(&frame)?;
+                    }
+                } else if let Some(trace) = path.as_mut() {
                     trace.push(p, &mut frame.display, frame.w as u32)?;
                     if anchor.is_none() {
                         mask = trace.finish().ok();
@@ -826,6 +1133,7 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                     redraw = true;
                 } else {
                     next = Some(Rect::from_drag(start, p).map_err(|_| ())?);
+                    redraw = settings.action_panel && anchor.is_none();
                 }
             }
             LOST => {
@@ -852,7 +1160,23 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                     let p = modes::cursor(desktop).ok_or(())?;
                     break Some((Rect::from_drag(p, p).map_err(|_| ())?, Action::Sample, None));
                 }
-                if !ctrl && !shift && !repeat && keycode == VK_F {
+                if keycode == VK_TAB
+                    && !ctrl
+                    && let Some(buttons) = panel.as_mut()
+                {
+                    buttons.tab(&mut frame, shift)?;
+                    popup.present(&frame)?;
+                } else if matches!(keycode, VK_RETURN | VK_SPACE)
+                    && !ctrl
+                    && !shift
+                    && !repeat
+                    && let Some(choice) = panel.as_ref().and_then(|buttons| buttons.focus)
+                {
+                    let Choice::Publish(action) = choice else {
+                        break None;
+                    };
+                    confirm = Some(action);
+                } else if !ctrl && !shift && !repeat && keycode == VK_F {
                     next = None;
                     next_zoom = None;
                     mask = None;
@@ -924,21 +1248,10 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                         }));
                     }
                 } else if !shift
-                    && let Some(rect) = current
+                    && current.is_some()
                     && let Some(action) = action(msg.wParam, ctrl, repeat, settings.action)
                 {
-                    // SAFETY: Require a live, focused foreground popup.
-                    if unsafe { GetForegroundWindow() != hwnd || GetFocus() != hwnd }
-                        || CANCELLED.load(Ordering::Relaxed)
-                    {
-                        break None;
-                    }
-                    // A lasso can only publish a complete polygon. Never
-                    // substitute a rectangular crop after a failed trace.
-                    if path.is_some() != mask.is_some() {
-                        return Err(());
-                    }
-                    break Some((rect, action, mask));
+                    confirm = Some(action);
                 } else if !ctrl
                     && path.is_none()
                     && let Some(rect) = current
@@ -959,7 +1272,24 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
                 }
             }
         }
+        if let Some(action) = confirm {
+            // SAFETY: Require a live, focused foreground popup for both
+            // keyboard and pointer confirmation, including after release.
+            if unsafe { GetForegroundWindow() != hwnd || GetFocus() != hwnd }
+                || CANCELLED.load(Ordering::Relaxed)
+            {
+                break None;
+            }
+            // Never substitute a rectangular crop after a failed trace.
+            if path.is_some() != mask.is_some() {
+                return Err(());
+            }
+            break Some((current.ok_or(())?, action, mask));
+        }
         if redraw || current != next || zoom != next_zoom || miss.is_some() {
+            if let Some(buttons) = panel.take() {
+                frame.remove_lens(buttons.area());
+            }
             if let Some(area) = lens.take() {
                 frame.remove_lens(area);
             }
@@ -973,6 +1303,9 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
             {
                 lens = frame.lens(p, output);
             }
+            if settings.action_panel && zoom.is_none() && anchor.is_none() && next.is_some() {
+                panel = ActionPanel::show(hwnd, desktop, &hints, settings, &mut frame);
+            }
             popup.present(&frame)?;
         }
     };
@@ -984,6 +1317,248 @@ pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Sele
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hidden_gallery() -> bool {
+        use windows_sys::Win32::System::{StationsAndDesktops::*, Threading::GetCurrentThreadId};
+
+        fn name(handle: HANDLE) -> Option<String> {
+            let mut buffer = [0u16; 128];
+            let mut needed = 0;
+            // SAFETY: the caller keeps the station or desktop alive. Both
+            // outputs are writable and the buffer capacity is given in bytes.
+            if handle.is_null()
+                || unsafe {
+                    GetUserObjectInformationW(
+                        handle,
+                        UOI_NAME,
+                        buffer.as_mut_ptr().cast(),
+                        size_of_val(&buffer) as u32,
+                        &mut needed,
+                    )
+                } == 0
+            {
+                return None;
+            }
+            let end = buffer.iter().position(|&c| c == 0)?;
+            String::from_utf16(&buffer[..end])
+                .ok()
+                .filter(|s| !s.is_empty())
+        }
+
+        // SAFETY: borrow the station and thread desktop. Open only a read
+        // handle for the input name and close it even on a failed query.
+        // No desktop or input queue is switched or attached by this test.
+        unsafe {
+            if name(GetProcessWindowStation()).as_deref() != Some("WinSta0") {
+                return false;
+            }
+            let Some(current) = name(GetThreadDesktop(GetCurrentThreadId())) else {
+                return false;
+            };
+            if !current
+                .strip_prefix("KirizenGallery_")
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return false;
+            }
+            let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+            if input.is_null() {
+                return false;
+            }
+            let active = name(input);
+            CloseDesktop(input) != 0 && active.is_some_and(|s| !s.eq_ignore_ascii_case(&current))
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the isolated visual gallery desktop and synthetic landscape"]
+    fn gallery_overlay() {
+        use kirizen::config::{Language, Theme};
+        use std::{io::Read, os::windows::fs::OpenOptionsExt, path::PathBuf};
+        use windows_sys::Win32::{
+            Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        };
+
+        assert!(hidden_gallery());
+        let out = PathBuf::from(std::env::var_os("KIRIZEN_GALLERY").unwrap());
+        assert!(out.is_absolute() && out.is_dir());
+        let mut input = std::fs::File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(out.join("source.bgrx"))
+            .unwrap();
+        const W: usize = 896;
+        const H: usize = 504;
+        let mut landscape = vec![0; W * H * 4];
+        assert_eq!(input.metadata().unwrap().len(), landscape.len() as u64);
+        input.read_exact(&mut landscape).unwrap();
+
+        // SAFETY: PMv2 is local to this dedicated test thread and restored
+        // after destroying its popup. Discovery reads display metadata only.
+        let dpi =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        assert!(!dpi.is_null());
+        let desktop = kirizen::windows::discover().unwrap();
+        let layout = desktop.layout();
+        assert!(layout.byte_len() <= MAX_LIVE_BYTES / 4);
+        let (x, y) = desktop.origin();
+        let monitor = modes::monitor(&desktop, (x.unsigned_abs(), y.unsigned_abs())).unwrap();
+        let [l, t, r, b] = monitor.bounds();
+        let (width, height) = ((r - l) as usize, (b - t) as usize);
+        assert!(width >= 640 && height >= 360);
+        // Every pixel comes from the fixed landscape or zero-initialized
+        // storage. No capture, screen readback or user preferences are used.
+        let mut source = vec![0; layout.byte_len()];
+        for row in 0..height {
+            let offset = (t as usize + row) * layout.stride() + l as usize * 4;
+            for col in 0..width {
+                let i = (row * H / height * W + col * W / width) * 4;
+                let j = offset + col * 4;
+                source[j..j + 4].copy_from_slice(&landscape[i..i + 4]);
+            }
+        }
+        let at = |x: usize, y: usize| (l + (x * width / W) as u32, t + (y * height / H) as u32);
+        let selection = |x, y| Rect::from_drag(at(168, 105), at(x, y)).unwrap();
+        let selected = selection(711, 399);
+        let mut popup = Popup::open(&desktop).unwrap();
+        for (lang, language) in [("en", Language::English), ("ru", Language::Russian)] {
+            kirizen::locale::set_language(language);
+            for (style, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+                let settings = Settings {
+                    language,
+                    theme,
+                    hints: true,
+                    action_panel: true,
+                    ..Settings::default()
+                };
+                let mut hints = Hints::new(popup.hwnd, &desktop, &settings).unwrap();
+                let mut frame = Frame::new(ImageView::new(layout, &source).unwrap()).unwrap();
+                for (state, rect) in [
+                    ("ready", None),
+                    ("drag", Some(selection(390, 236))),
+                    ("selected", Some(selected)),
+                    ("lens", Some(selected)),
+                ] {
+                    hints.compose(&mut frame, rect, false).unwrap();
+                    let panel = (state == "selected").then(|| {
+                        ActionPanel::show(popup.hwnd, &desktop, &hints, &settings, &mut frame)
+                            .unwrap()
+                    });
+                    if state == "lens" {
+                        frame.lens(at(559, 145), monitor).unwrap();
+                    }
+                    assert!(hidden_gallery());
+                    if state == "ready" {
+                        // SAFETY: own popup on the checked private desktop.
+                        // Do not request keyboard focus or foreground access.
+                        unsafe { ShowWindow(popup.hwnd, SW_SHOWNOACTIVATE) };
+                    }
+                    popup.present(&frame).unwrap();
+                    // Export only the bytes just submitted by the application.
+                    let image = ImageView::new(layout, &frame.display)
+                        .unwrap()
+                        .crop(monitor)
+                        .unwrap();
+                    let file = out.join(format!("overlay-{lang}-{style}-{state}.png"));
+                    kirizen::export::save_png(image.view(), &file).unwrap();
+                    if let Some(panel) = panel {
+                        frame.remove_lens(panel.area());
+                    }
+                }
+                hints.close().unwrap();
+            }
+        }
+        popup.close().unwrap();
+        // SAFETY: restore the same thread's original PMv2 context token.
+        assert!(!unsafe { SetThreadDpiAwarenessContext(dpi) }.is_null());
+    }
+
+    #[test]
+    #[ignore = "prebuilt release frame preparation comparison, no screen or input"]
+    fn preparation_cost() {
+        use std::{hint::black_box, time::Instant};
+
+        // A simulated blit cannot reproduce driver contention. Time both
+        // complete CPU paths and expose the individual trial costs. No
+        // thread, acquisition or presentation time is included or deducted.
+        let layout = Layout::packed(3840, 1080).unwrap();
+        let source: Vec<u8> = (0..layout.byte_len())
+            .map(|i| (i ^ (i >> 8)) as u8)
+            .collect();
+        let view = ImageView::new(layout, &source).unwrap();
+        let expected: Vec<u8> = source.iter().map(|b| b / 2).collect();
+        let mut results = Vec::with_capacity(16);
+        for pair in 0..16 {
+            let first = pair % 2 == 1;
+            let mut baseline = 0;
+            let mut trial = [0; 4];
+            for pretouch in [first, !first] {
+                let input = black_box(view);
+                let start = Instant::now();
+                if pretouch {
+                    let (w, h) = (input.layout().width(), input.layout().height());
+                    assert!(w <= 32767 && h <= 32767 && input.bytes().len() <= MAX_LIVE_BYTES / 2);
+                    input
+                        .validate_layout(Layout::packed(w, h).unwrap())
+                        .unwrap();
+                    let mut display = Vec::new();
+                    display.try_reserve_exact(input.bytes().len()).unwrap();
+                    let reserved = Instant::now();
+                    display.resize(input.bytes().len(), 0);
+                    // Make every initialized byte observable before overwriting it.
+                    black_box(display.as_slice());
+                    let touched = Instant::now();
+                    darken(&mut display, input.bytes());
+                    black_box(display.as_slice());
+                    let end = Instant::now();
+                    trial = [
+                        (reserved - start).as_nanos(),
+                        (touched - reserved).as_nanos(),
+                        (end - touched).as_nanos(),
+                        (end - start).as_nanos(),
+                    ];
+                    assert!(display == expected);
+                } else {
+                    let frame = Frame::new(input).unwrap();
+                    black_box(frame.display.as_slice());
+                    baseline = start.elapsed().as_nanos();
+                    assert!(frame.display == expected);
+                }
+            }
+            results.push((pair, first, baseline, trial));
+        }
+        for (pair, first, baseline, [reserve, touch, dim, total]) in results {
+            println!(
+                "pair={pair} pretouch_first={first} baseline_ns={baseline} reserve_ns={reserve} \
+                 touch_ns={touch} dim_ns={dim} total_ns={total}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlap_lends_source_and_closes_on_either_failure() {
+        use std::sync::mpsc::sync_channel;
+        let src = [3, 5, 7, 0, 254, 17, 25, 0];
+        let view = ImageView::new(Layout::packed(2, 1).unwrap(), &src).unwrap();
+        let (local, ()) = FramePlan::Local(view).prepare(|| Ok(())).unwrap();
+        std::thread::scope(|scope| {
+            let (tx, rx) = sync_channel(1);
+            let ui = scope.spawn(move || FramePlan::Pending(rx).prepare(|| Ok(())).unwrap());
+            assert!(tx.send(Frame::new(view).unwrap()).is_ok());
+            let (received, ()) = ui.join().unwrap();
+            assert!(std::ptr::eq(received.source, local.source));
+            assert_eq!(received.display, local.display);
+        });
+
+        let (tx, rx) = sync_channel(1);
+        drop(tx);
+        assert!(FramePlan::Pending(rx).prepare(|| Ok(())).is_err());
+        let (tx, rx) = sync_channel(1);
+        assert!(FramePlan::Pending(rx).prepare(|| Err::<(), _>(())).is_err());
+        assert!(tx.send(Frame::new(view).unwrap()).is_err());
+    }
+
     #[test]
     fn drag_and_move() {
         assert_eq!(point(-1, 3840, 1080), (0, 0));

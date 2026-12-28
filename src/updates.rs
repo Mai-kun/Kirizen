@@ -3,6 +3,8 @@ mod archive;
 mod delivery;
 #[cfg(windows)]
 mod helper;
+#[cfg(windows)]
+mod installed;
 mod transaction;
 use delivery::check;
 #[cfg(windows)]
@@ -10,6 +12,8 @@ pub use delivery::commit;
 pub use delivery::lease;
 #[cfg(windows)]
 pub use helper::dispatch;
+#[cfg(windows)]
+const AFTER_UPDATE: &str = "--after-update";
 use semver::Version;
 use serde_json::Value;
 use std::{
@@ -116,10 +120,10 @@ fn client() -> Option<(PathBuf, &'static str)> {
 fn client() -> Option<(PathBuf, &'static str)> {
     Some((
         "/usr/bin/curl".into(),
-        if std::env::var_os("APPIMAGE").is_some() {
+        if delivery::image_path().is_some() {
             "experimental-linux-x86_64.AppImage"
         } else {
-            "experimental-linux-x86_64.tar.xz"
+            "experimental-linux-x86_64-full.tar.xz"
         },
     ))
 }
@@ -151,6 +155,29 @@ extern "C" fn kz_transfer(cancel: i32) -> usize {
 fn get(url: &str, limit: usize, redirect: bool) -> Result<Vec<u8>, ()> {
     if CANCEL.load(Ordering::Acquire) {
         return Err(());
+    }
+    #[cfg(all(windows, test))]
+    if let Ok(exe) = std::env::current_exe()
+        && exe.file_name().is_some_and(|n| n == "kirizen-settings.exe")
+    {
+        // A copied test harness never makes a network request. Only these
+        // four fixed local inputs can supply responses to its release client.
+        let read = |name: &str| std::fs::read(exe.with_file_name(name)).map_err(|_| ());
+        let raw = read("update.json")?;
+        let doc: Value = serde_json::from_slice(&raw).map_err(|_| ())?;
+        let tag = doc["version"].as_str().ok_or(())?;
+        let asset = format!("kirizen-{tag}-{}", client().ok_or(())?.1);
+        let bytes = if url == API {
+            serde_json::to_vec(&serde_json::json!([{"tag_name":format!("v{tag}"),"prerelease":true,"draft":false,"assets":[{"state":"uploaded","name":asset}]}])).map_err(|_| ())?
+        } else {
+            match url.rsplit('/').next().ok_or(())? {
+                "update.json" => raw,
+                "update.json.sig" => read("update.json.sig")?,
+                file if file == asset => read("package")?,
+                _ => return Err(()),
+            }
+        };
+        return (bytes.len() <= limit).then_some(bytes).ok_or(());
     }
     let (path, _) = client().ok_or(())?;
     let mut cmd = Command::new(path);
@@ -279,7 +306,9 @@ mod dialog {
         start(owner, ru, 0)
     }
     pub fn opportunistic(owner: HWND, ru: bool, policy: u8) {
-        if matches!(policy, 1 | 2) {
+        // The helper reopened Settings after a verified install. Don't chain
+        // another automatic download on that launch. Manual checks still work.
+        if matches!(policy, 1 | 2) && !std::env::args_os().skip(1).any(|arg| arg == AFTER_UPDATE) {
             start(owner, ru, policy)
         }
     }

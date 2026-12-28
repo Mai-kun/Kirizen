@@ -1,10 +1,13 @@
 #!/bin/sh
 set -eu
-APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+APPDIR=$(CDPATH= cd -- "${0%/*}" && pwd -P)
 export APPDIR
+# The loader supplied its executable and AppDir handles on 6 and 7 before
+# exec. AppRun's parent can be the desktop launcher or an extraction helper.
+unset KIRIZEN_APPIMAGE_RUNTIME_PID KIRIZEN_APPIMAGE_LEASE
 bin=$APPDIR/usr/bin
 case "${1:-}" in
-    --check-runtime) exec "$bin/check-runtime.sh" ;;
+    --check-runtime) exec "$bin/check-runtime.sh" 6<&- 7<&- ;;
     --settings|--history|--listen)
         # These entry points can launch tools which outlive the parent.
         # The runtime removes the mount/extraction when AppRun exits.

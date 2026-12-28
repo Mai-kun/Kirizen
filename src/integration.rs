@@ -35,13 +35,26 @@ mod logon;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
+const RELOAD: u32 = WM_APP + 20;
+const STOP: u32 = WM_APP + 21;
+pub const READY: u32 = WM_APP + 24;
+
 pub fn startup() -> Result<bool> {
     logon::enabled()
 }
 
+pub fn capture() -> std::io::Result<()> {
+    launch("kirizen.exe", None)
+}
 /// Only launch the trusted sibling with an explicit open-dialog request.
 pub fn open_png() -> std::io::Result<()> {
     worker("--open")
+}
+pub fn hdr_monitor() -> std::io::Result<()> {
+    worker("--hdr-monitor")
+}
+pub fn isolated_window() -> std::io::Result<()> {
+    worker("--window")
 }
 pub fn open_history() -> std::io::Result<()> {
     worker("--history")
@@ -158,7 +171,7 @@ fn conflict() -> &'static str {
     tr(key::SHORTCUT_UNAVAILABLE_CHOOSE_A_DIFFERENT)
 }
 impl Peer {
-    fn send(&self, reload: bool) -> Result<()> {
+    fn send(&self, command: u32) -> Result<()> {
         let mut pid = 0;
         let mut reply = 0;
         // SAFETY: recheck the PID. Send no pointers, strings or capabilities.
@@ -168,7 +181,7 @@ impl Peer {
                 || pid != self.pid
                 || SendMessageTimeoutW(
                     self.hwnd,
-                    WM_APP + if reload { 20 } else { 21 },
+                    command,
                     0,
                     0,
                     SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
@@ -180,7 +193,7 @@ impl Peer {
             }
         }
         // SAFETY: this is the pinned endpoint process, opened for synchronization.
-        if !reload
+        if command == STOP
             && reply == 1
             && unsafe { WaitForSingleObject(self._process.as_raw_handle(), 3500) } != WAIT_OBJECT_0
         {
@@ -189,6 +202,7 @@ impl Peer {
         match reply {
             1 => Ok(()),
             2 => Err(conflict()),
+            4 => Err(tr(key::SNIPPING_UNAVAILABLE)),
             _ => Err(unavailable()),
         }
     }
@@ -203,8 +217,10 @@ fn start() -> Result<()> {
     unsafe {
         WaitForInputIdle(child.as_raw_handle(), 3500);
     }
-    if peer()?.is_some_and(|p| p.pid == child.id()) {
-        Ok(())
+    if let Some(p) = peer()?.filter(|p| p.pid == child.id()) {
+        // The optional keyboard thread can become idle before the listener
+        // commits its bindings. Only the endpoint confirms listener startup.
+        p.send(READY)
     } else {
         Err(unavailable())
     }
@@ -229,7 +245,7 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
             changed = Some(enabled);
         }
         match &active {
-            Some(p) => p.send(next.resident),
+            Some(p) => p.send(if next.resident { RELOAD } else { STOP }),
             None if next.resident => start(),
             None => Ok(()),
         }
@@ -243,7 +259,7 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
         if let Some(p) = active
             && next.resident
         {
-            let _ = p.send(true);
+            let _ = p.send(RELOAD);
         }
         return Err(failure);
     }

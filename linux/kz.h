@@ -18,6 +18,7 @@ void pipe_stop(void);
 int pipe_alive(void);
 
 const char *video_encoder(int gif);
+const char *encoder_issue(void);
 int encode_begin(int fd,int width,int height,int fps,int gif,int audio,int kbps);
 int encode_video(const unsigned char *bgrx,int64_t slot);
 int encode_audio(const int16_t *stereo,int frames);
@@ -70,7 +71,13 @@ int confirm(const char *message);
 char *choose_path(const char *ext,int save);
 void style_init(void);
 void settings_window(void);
-int listener(void);
+int listener(int interactive);
+/* The caller owns fd when active is 1. An absent listener yields 0 and
+ * an unavailable endpoint yields -1. stop borrows the original connection. */
+typedef struct { int active, fd, bound; } ListenerSession;
+ListenerSession listener_pin(void);
+int listener_stop(ListenerSession session);
+int listener_quit(void);
 void history_window(void);
 void remember(Doc *doc);
 void edit_window(Doc *doc);
@@ -87,7 +94,6 @@ int doc_history(const Doc *doc);
 int pipe_dropped(void);
 int audio_levels(void);
 int pipe_pause(int paused);
-int listener_quit(void);
 typedef struct {
  int gif,fps[2],seconds[2],height[2],cursor[2],kbps,countdown,gain[2];
  char playback[512],mic[512],pause_key[64],stop_key[64];
