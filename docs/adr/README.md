@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [0019 · Windows Home](0019-home.md) · accepted for 0.1.7, including manual Setup migration.
+
 - [0013 · Per-format release gates and signed portable delivery](0013-signed-delivery.md) · selected for v0.1.0 early access.
 
 - [0001 · Product and runtime boundaries](0001-product-boundaries.md) — **Accepted**. Earlier platform scope **Superseded** by 0002. All other requirements stand.

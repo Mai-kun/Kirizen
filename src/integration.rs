@@ -2,7 +2,7 @@
 //! Preferences are validated a second time by the listener on reload.
 use crate::locale::key;
 use crate::{
-    config::{self, Settings},
+    config::{self, Hotkey, Settings},
     locale::tr,
 };
 use std::{
@@ -38,13 +38,33 @@ type Result<T> = std::result::Result<T, &'static str>;
 const RELOAD: u32 = WM_APP + 20;
 const STOP: u32 = WM_APP + 21;
 pub const READY: u32 = WM_APP + 24;
+pub const STATUS: u32 = WM_APP + 25;
+
+// The hub presents startup errors itself. Only a child started with this
+// argument returns the detailed failure codes instead of displaying a dialog.
+pub const FROM_HUB: &str = "--from-hub";
+pub const CAPTURE_BUSY: u8 = 10;
+pub const EXIT_BUSY: u8 = 11;
+pub const PRINT_BUSY: u8 = 12;
+pub const SNIPPING_BUSY: u8 = 13;
+pub const INVALID_SETTINGS: u8 = 14;
+pub const CAPTURE_UNAVAILABLE: u8 = 15;
 
 pub fn startup() -> Result<bool> {
     logon::enabled()
 }
 
 pub fn capture() -> std::io::Result<()> {
-    launch("kirizen.exe", None)
+    worker("--region")
+}
+pub fn fullscreen() -> std::io::Result<()> {
+    worker("--fullscreen")
+}
+pub fn home() -> std::io::Result<()> {
+    launch("kirizen-settings.exe", Some("--home"))
+}
+pub fn preferences(updates: bool) -> std::io::Result<()> {
+    launch("kirizen-settings.exe", updates.then_some("--updates"))
 }
 /// Only launch the trusted sibling with an explicit open-dialog request.
 pub fn open_png() -> std::io::Result<()> {
@@ -101,13 +121,35 @@ fn unavailable() -> &'static str {
 }
 
 fn peer() -> Result<Option<Peer>> {
+    // SAFETY: class name is static, no title filter.
+    let hwnd = unsafe { FindWindowW(w!("KirizenListener"), null()) };
+    if hwnd.is_null() {
+        return Ok(None);
+    }
+    identify(hwnd, listener()?).map(Some)
+}
+
+/// Never route an installed launcher to another portable profile, or vice versa.
+/// The returned handle pins the process while the caller activates its window.
+pub fn existing_ui(home: bool) -> Option<(HWND, OwnedHandle)> {
+    let class = if home {
+        w!("KirizenHome")
+    } else {
+        w!("KirizenSettings")
+    };
+    // SAFETY: class name is static, no title filter.
+    let hwnd = unsafe { FindWindowW(class, null()) };
+    if hwnd.is_null() {
+        return None;
+    }
+    let p = identify(hwnd, env::current_exe().ok()?).ok()?;
+    Some((p.hwnd, p._process))
+}
+
+fn identify(hwnd: HWND, expected: PathBuf) -> Result<Peer> {
     // SAFETY: class name is static, PID and path buffers are caller-owned.
     // Keep the process pinned until after the command. No remote memory access.
     unsafe {
-        let hwnd = FindWindowW(w!("KirizenListener"), null());
-        if hwnd.is_null() {
-            return Ok(None);
-        }
         let mut pid = 0;
         if GetWindowThreadProcessId(hwnd, &mut pid) == 0 {
             return Err(unavailable());
@@ -123,16 +165,19 @@ fn peer() -> Result<Option<Peer>> {
         let process = OwnedHandle::from_raw_handle(handle);
         let mut buf = vec![0u16; 32768];
         let mut len = buf.len() as u32;
+        let mut current = 0;
         if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) == 0
-            || OsString::from_wide(&buf[..len as usize]) != listener()?
+            || OsString::from_wide(&buf[..len as usize]) != expected
+            || GetWindowThreadProcessId(hwnd, &mut current) == 0
+            || pid != current
         {
             return Err(unavailable());
         }
-        Ok(Some(Peer {
+        Ok(Peer {
             hwnd,
             pid,
             _process: process,
-        }))
+        })
     }
 }
 
@@ -167,11 +212,49 @@ pub fn running() -> bool {
     matches!(peer(), Ok(Some(_)))
 }
 
+// Protocol v1 reports the committed ordinary binding, never a desired
+// preference or a claim that Windows delivered a physical keypress.
+const STATUS_V1: usize = 0x4b01_0000;
+
+pub fn status_reply(hotkey: Hotkey) -> isize {
+    (STATUS_V1 | ((hotkey.modifiers as usize) << 8) | hotkey.key as usize) as isize
+}
+
+fn decode_status(reply: usize) -> Result<Hotkey> {
+    let hotkey = Hotkey {
+        modifiers: ((reply >> 8) & 0xff) as u32,
+        key: (reply & 0xff) as u32,
+    };
+    if reply & !0xffff == STATUS_V1 && hotkey.valid() {
+        Ok(hotkey)
+    } else {
+        Err(unavailable())
+    }
+}
+
+/// A stopped listener has no endpoint. An unverified, old, busy or exiting
+/// peer is unknown, never assumed stopped or successfully registered.
+pub fn listener_status() -> Result<Option<Hotkey>> {
+    peer()?
+        .map(|p| decode_status(p.request(STATUS, 150)?))
+        .transpose()
+}
+
+/// Change this session only. Do not write settings or the sign-in entry.
+pub fn set_running(enabled: bool) -> Result<()> {
+    match (peer()?, enabled) {
+        (Some(p), false) => p.send(STOP),
+        (Some(p), true) => p.send(READY),
+        (None, false) => Ok(()),
+        (None, true) => start(true),
+    }
+}
+
 fn conflict() -> &'static str {
     tr(key::SHORTCUT_UNAVAILABLE_CHOOSE_A_DIFFERENT)
 }
 impl Peer {
-    fn send(&self, command: u32) -> Result<()> {
+    fn request(&self, command: u32, timeout: u32) -> Result<usize> {
         let mut pid = 0;
         let mut reply = 0;
         // SAFETY: recheck the PID. Send no pointers, strings or capabilities.
@@ -185,13 +268,18 @@ impl Peer {
                     0,
                     0,
                     SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
-                    3000,
+                    timeout,
                     &mut reply,
                 ) == 0
             {
                 return Err(unavailable());
             }
         }
+        Ok(reply)
+    }
+
+    fn send(&self, command: u32) -> Result<()> {
+        let reply = self.request(command, 3000)?;
         // SAFETY: this is the pinned endpoint process, opened for synchronization.
         if command == STOP
             && reply == 1
@@ -208,22 +296,65 @@ impl Peer {
     }
 }
 
-fn start() -> Result<()> {
-    let child = Command::new(listener()?)
+pub const PRINT_ERROR: crate::locale::Message = (
+    "Print Screen is unavailable. Turn it off in Kirizen Settings to use the other shortcut.",
+    "Клавиша Print Screen недоступна. Отключите её в настройках Kirizen, чтобы использовать другое сочетание.",
+);
+
+fn start_error(code: Option<u8>) -> &'static str {
+    match code {
+        Some(CAPTURE_BUSY) => tr((
+            "Shortcut conflict. Choose another shortcut in Settings.",
+            "Сочетание занято. Выберите другое в настройках.",
+        )),
+        Some(CAPTURE_UNAVAILABLE) => tr((
+            "Capture shortcut unavailable. Try another shortcut in Settings.",
+            "Сочетание для снимка недоступно. Выберите другое в настройках.",
+        )),
+        Some(EXIT_BUSY) => tr((
+            "Ctrl+Alt+F9 is unavailable. Free this shortcut to start the listener.",
+            "Ctrl+Alt+F9 недоступно. Освободите это сочетание для запуска фонового режима.",
+        )),
+        Some(PRINT_BUSY) => tr(PRINT_ERROR),
+        Some(SNIPPING_BUSY) => tr((
+            "Win+Shift+S is unavailable. Check Hotkeys in Settings.",
+            "Win+Shift+S недоступно. Проверьте раздел «Горячие клавиши» в настройках.",
+        )),
+        Some(INVALID_SETTINGS) => tr(key::CANNOT_READ_KIRIZEN_SETTINGS_OPEN),
+        _ => tr(key::CANNOT_START_THE_LISTENER),
+    }
+}
+
+fn start(from_hub: bool) -> Result<()> {
+    let mut child = Command::new(listener()?)
+        .args(from_hub.then_some(FROM_HUB))
         .spawn()
-        .map_err(|_| unavailable())?;
+        .map_err(|_| tr(key::CANNOT_START_THE_LISTENER))?;
     // SAFETY: live child handle. Wait only for this process to reach its
     // input queue. A conflict dialog may also satisfy this wait, so check PID.
     unsafe {
         WaitForInputIdle(child.as_raw_handle(), 3500);
     }
-    if let Some(p) = peer()?.filter(|p| p.pid == child.id()) {
+    // The endpoint can disappear during validation if the optional shortcut
+    // fails. Preserve the child's exit diagnostic even if peer() itself fails.
+    let result = peer().and_then(|endpoint| {
+        let p = endpoint
+            .filter(|p| p.pid == child.id())
+            .ok_or_else(unavailable)?;
         // The optional keyboard thread can become idle before the listener
         // commits its bindings. Only the endpoint confirms listener startup.
         p.send(READY)
-    } else {
-        Err(unavailable())
+    });
+    // SAFETY: wait only for the process this call launched. Registration can
+    // fail before the endpoint exists or while the hook thread starts.
+    if from_hub
+        && result.is_err()
+        && unsafe { WaitForSingleObject(child.as_raw_handle(), 250) } == WAIT_OBJECT_0
+    {
+        let code = child.try_wait().ok().flatten().and_then(|s| s.code());
+        return Err(start_error(code.and_then(|n| u8::try_from(n).ok())));
     }
+    result
 }
 
 /// A failed registration leaves the old binding live. Roll back saved preferences
@@ -246,7 +377,7 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
         }
         match &active {
             Some(p) => p.send(if next.resident { RELOAD } else { STOP }),
-            None if next.resident => start(),
+            None if next.resident => start(false),
             None => Ok(()),
         }
     })();
@@ -264,4 +395,46 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
         return Err(failure);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_distinguishes_shortcut_failures_and_unknown_exit_codes() {
+        let mut messages = std::collections::HashSet::new();
+        for code in [
+            CAPTURE_BUSY,
+            CAPTURE_UNAVAILABLE,
+            EXIT_BUSY,
+            PRINT_BUSY,
+            SNIPPING_BUSY,
+            INVALID_SETTINGS,
+        ] {
+            assert!(messages.insert(start_error(Some(code))));
+        }
+        assert!(messages.insert(start_error(None)));
+        assert_eq!(start_error(Some(1)), start_error(None));
+        assert_eq!(start_error(Some(255)), start_error(None));
+    }
+
+    #[test]
+    fn status_requires_a_versioned_valid_binding() {
+        let hotkey = Settings::default().hotkey;
+        assert_eq!(status_reply(hotkey), 0x4b01_0377);
+        assert_eq!(decode_status(status_reply(hotkey) as usize), Ok(hotkey));
+        for reply in [
+            0,
+            1,
+            2,
+            3,
+            0x4b02_0377,
+            0x4b01_0378,
+            0x4b01_0877,
+            usize::MAX,
+        ] {
+            assert!(decode_status(reply).is_err());
+        }
+    }
 }

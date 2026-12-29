@@ -27,3 +27,6 @@ docs/APPIMAGE.md text eol=lf
 
 docs/research/release_0_1_6/* text eol=lf
 docs/research/release_0_1_6/*.sig binary
+
+docs/research/release_0_1_7/* text eol=lf
+docs/research/release_0_1_7/*.sig binary

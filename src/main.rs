@@ -38,16 +38,63 @@ use windows_sys::{
     core::w,
 };
 
+// Explorer's direct open is the portable entry point. Query only our own
+// parent ID. Never inspect another process or use this hint for authorization.
+// CLI callers, legacy capture links and non-shell workers keep capture.
+fn shell_open() -> bool {
+    use windows_sys::{
+        Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
+        Win32::{System::Threading::*, UI::WindowsAndMessaging::*},
+    };
+    let mut startup = STARTUPINFOW::default();
+    let mut info = PROCESS_BASIC_INFORMATION::default();
+    let mut shell = 0;
+    // SAFETY: all outputs are correctly sized local values. The borrowed
+    // pseudo-handle is our own. Do not follow any returned pointers.
+    unsafe {
+        GetStartupInfoW(&mut startup);
+        startup.dwFlags & STARTF_TITLEISLINKNAME == 0
+            && GetWindowThreadProcessId(GetShellWindow(), &mut shell) != 0
+            && shell != 0
+            && NtQueryInformationProcess(
+                GetCurrentProcess(),
+                ProcessBasicInformation,
+                std::ptr::from_mut(&mut info).cast(),
+                size_of_val(&info) as u32,
+                std::ptr::null_mut(),
+            ) == 0
+            && info.InheritedFromUniqueProcessId == shell as usize
+    }
+}
+
 fn request() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     if let Some(ref arg) = command
         && !(arg == "--open" && args.len() <= 1
-            || (arg == "--history" || arg == "--window" || arg == "--hdr-monitor")
+            || (arg == "--history"
+                || arg == "--window"
+                || arg == "--hdr-monitor"
+                || arg == "--home"
+                || arg == "--region"
+                || arg == "--fullscreen")
                 && args.len() == 0)
     {
         error(tr(key::BAD_PNG));
         return ExitCode::FAILURE;
+    }
+    if command
+        .as_ref()
+        .map_or_else(shell_open, |arg| arg == "--home")
+    {
+        if kirizen::integration::home().is_err() {
+            error(tr((
+                "Keep kirizen-settings.exe beside kirizen.exe to open Kirizen.",
+                "Чтобы открыть Kirizen, поместите kirizen-settings.exe рядом с kirizen.exe.",
+            )));
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
     }
     // SAFETY: valid DPI context, local to this dedicated request thread until
     // it exits. No window creation or coordinate access precedes this call.
@@ -77,7 +124,7 @@ fn request() -> ExitCode {
     }
     let hdr = command.as_deref() == Some(std::ffi::OsStr::new("--hdr-monitor"));
     let optional = hdr || command.as_deref() == Some(std::ffi::OsStr::new("--window"));
-    if command.is_some() && !optional {
+    if command.as_deref() == Some(std::ffi::OsStr::new("--open")) {
         let path = match args.next() {
             Some(path) => Ok(Some(std::path::PathBuf::from(path))),
             None => session::picker(true),
@@ -149,7 +196,8 @@ fn request() -> ExitCode {
             PostMessageW(old, WM_APP + 42, 0, 0);
         }
     }
-    let (ok, copied, saved) = session::run(&settings, guard);
+    let fullscreen = command.as_deref() == Some(std::ffi::OsStr::new("--fullscreen"));
+    let (ok, copied, saved) = session::run(&settings, guard, fullscreen);
     if copied || saved {
         feedback::success(&settings, copied, saved);
     }

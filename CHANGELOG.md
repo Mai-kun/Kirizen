@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 · Windows early access
+
+[Kirizen Home](docs/research/release_0_1_7/RELEASE.md) brings capture, recording, editing, history, settings, updates and listener controls to a single Start entry. Use normal Setup to migrate installed copies. Portable updates remain available in Settings. Experimental Linux stays on v0.1.6.
+
 ## 0.1.6 · Early access
 
 See the [bilingual release notes and migration steps](docs/research/release_0_1_6/RELEASE.md). This release adds full experimental Linux recording, revised Windows capture and editing, separate clipboard permissions and recoverable updates.

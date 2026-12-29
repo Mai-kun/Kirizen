@@ -133,7 +133,8 @@ impl Presentation {
     }
 }
 
-/// Only a no-argument invocation can enter the resident listener.
+/// The entry point handles --from-hub separately. Other standalone
+/// listener launches take no arguments.
 pub fn menu_mode() -> Option<ExitCode> {
     let mut args = env::args_os().skip(1);
     if args.next()? != MODE {

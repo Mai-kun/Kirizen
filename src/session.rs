@@ -32,8 +32,9 @@ type Status = Result<bool, &'static str>;
 pub(crate) fn run(
     settings: &Settings,
     guard: std::os::windows::io::OwnedHandle,
+    fullscreen: bool,
 ) -> (bool, bool, bool) {
-    match request(settings, guard) {
+    match request(settings, guard, fullscreen) {
         Ok(done) => done,
         Err(message) => {
             error(message);
@@ -45,6 +46,7 @@ pub(crate) fn run(
 fn request(
     settings: &Settings,
     guard: std::os::windows::io::OwnedHandle,
+    fullscreen: bool,
 ) -> Result<(bool, bool, bool), &'static str> {
     if settings.delay > 0
         && !crate::delay::wait(settings.delay)
@@ -59,7 +61,14 @@ fn request(
         crate::timing::record(name, tick);
     }
     mark("pixels");
-    let selection = overlay::select(&frozen, settings);
+    let selection = if fullscreen {
+        let layout = frozen.view().layout();
+        kirizen::image::Rect::new(0, 0, layout.width(), layout.height())
+            .map(|rect| Some((rect, settings.action, None)))
+            .map_err(|_| ())
+    } else {
+        overlay::select(&frozen, settings)
+    };
     if let Ok(Some((rect, Action::Sample, _))) = selection {
         let [x, y, _, _] = rect.bounds();
         if windows::discover().as_ref() != Ok(frozen.source()) {
@@ -105,7 +114,7 @@ fn request(
                     .and_then(|mut image| {
                         if let Some(mask) = mask {
                             mask.apply(&mut image)?;
-                        } else {
+                        } else if !fullscreen {
                             crate::previous::remember(frozen.source(), rect);
                         }
                         let mode = if image.has_alpha() {

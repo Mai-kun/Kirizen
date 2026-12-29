@@ -2,7 +2,7 @@
 ; output directory and output name. Never include a portable marker here.
 #define Identity "CD913B3C-90FD-410E-B9A0-E2AB6366FC7B"
 #define Menu "{autoprograms}\Kirizen"
-#define Desktop "{autodesktop}\Kirizen Capture"
+#define Desktop "{autodesktop}\Kirizen"
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
 
 [Setup]
@@ -42,14 +42,10 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.Capture=Freeze all displays and select a region
-ru.Capture=Остановить изображение на всех экранах и выбрать область
-en.Settings=Open Kirizen Settings
-ru.Settings=Открыть настройки Kirizen
-en.Recorder=Open the screen recorder
-ru.Recorder=Открыть окно записи экрана
-en.DesktopLink=Create a Kirizen Capture desktop shortcut
-ru.DesktopLink=Создать на рабочем столе ярлык Kirizen Capture для снимков экрана
+en.Home=Open Kirizen
+ru.Home=Открыть Kirizen
+en.DesktopLink=Create a Kirizen desktop shortcut
+ru.DesktopLink=Создать ярлык Kirizen на рабочем столе
 en.StartAtSignIn=Start the Kirizen hotkey listener when I sign in
 ru.StartAtSignIn=Запускать обработчик горячих клавиш Kirizen при входе в систему
 en.WindowsOnly=Kirizen requires Windows 11 x64.
@@ -94,10 +90,9 @@ Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion; Check: not 
 
 [Icons]
 ; Only remove shortcuts whose bytes still match those created by Setup.
-Name: "{#Menu}\Kirizen Capture"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
-Name: "{#Menu}\Kirizen Settings"; Filename: "{app}\kirizen-settings.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Settings}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
-Name: "{#Menu}\Kirizen Recorder"; Filename: "{app}\kirizen-recorder.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Recorder}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
-Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}"; Comment: "{cm:Capture}"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: not HelperUpgrade
+; A single shell identity for Start, Search and the optional desktop link.
+Name: "{#Menu}\Kirizen"; Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; AppUserModelID: "Mai-kun.Kirizen.Home"; IconFilename: "{uninstallexe}"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
+Name: "{#Desktop}"; Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; AppUserModelID: "Mai-kun.Kirizen.Home"; IconFilename: "{uninstallexe}"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: not HelperUpgrade
 
 [Registry]
 ; Never log a blanket uninstall deletion. Settings can independently change
@@ -105,18 +100,29 @@ Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; IconFilename: "{uninstallexe}
 Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "Kirizen"; ValueData: """{app}\kirizen-listener.exe"""; Flags: createvalueifdoesntexist; Tasks: startup; Check: OfferStartup
 
 [Run]
-Filename: "{app}\kirizen-settings.exe"; Description: "{cm:Settings}"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser
+Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; Description: "{cm:Home}"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser; Check: not HelperUpgrade
 
 [Code]
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#Identity}}_is1';
   OldMsiFamily = '{8A638FAA-BA72-490B-BD21-2ED9095FA0C8}';
-  DesktopIndex = 3;
+  { Registry digest indices 0 through 3 belong to the legacy shortcuts. }
+  LegacyDesktopIndex = 3;
+  HomeIndex = 4;
+  DesktopIndex = 5;
   DirectoryFlag = $10;
   ReparseFlag = $400;
 
+type
+  TLinkStatus = (LinkUnknown, LinkUnowned, LinkOwned);
+
+var
+  PreviousLink: array[0..DesktopIndex] of String;
+
 function FileAttributes(Path: String): Integer;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+procedure NotifyShell(Event: Integer; Flags: Cardinal; Path: String; Unused: NativeUInt);
+  external 'SHChangeNotify@shell32.dll stdcall';
 function DriveType(Root: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 function MovePayload(Source, Dest: String; Flags: Cardinal): Boolean;
@@ -249,6 +255,8 @@ begin
     0: Result := ExpandConstant('{#Menu}\Kirizen Capture.lnk');
     1: Result := ExpandConstant('{#Menu}\Kirizen Settings.lnk');
     2: Result := ExpandConstant('{#Menu}\Kirizen Recorder.lnk');
+    LegacyDesktopIndex: Result := ExpandConstant('{autodesktop}\Kirizen Capture.lnk');
+    HomeIndex: Result := ExpandConstant('{#Menu}\Kirizen.lnk');
     DesktopIndex: Result := ExpandConstant('{#Desktop}.lnk');
   end;
 end;
@@ -258,17 +266,32 @@ begin
   Result := 'KirizenLink' + IntToStr(Index);
 end;
 
-function OwnLink(Index: Integer): Boolean;
+{ Do not discard ownership on a transient read failure. Explorer may still
+  have a link open just after installation or activation. }
+function LinkStatus(Index: Integer): TLinkStatus;
 var
   Digest, Path: String;
+  Attr, Error: Integer;
 begin
   Path := LinkPath(Index);
-  Result := False;
+  Result := LinkUnowned;
+  if not RegValueExists(HKA, UninstallKey, LinkKey(Index)) then Exit;
+  Result := LinkUnknown;
+  if not RegQueryStringValue(HKA, UninstallKey, LinkKey(Index), Digest) or
+     not SafeFolder(ExtractFileDir(Path)) then Exit;
+  Attr := FileAttributes(Path);
+  if Attr = -1 then begin
+    Error := DLLGetLastError;
+    if (Error = 2) or (Error = 3) then Result := LinkUnowned;
+    Exit;
+  end;
+  if (Attr and (DirectoryFlag or ReparseFlag)) <> 0 then begin
+    Result := LinkUnowned;
+    Exit;
+  end;
   try
-    Result := RegQueryStringValue(HKA, UninstallKey, LinkKey(Index), Digest) and
-      SafeFolder(ExtractFileDir(Path)) and
-      ((FileAttributes(Path) and (DirectoryFlag or ReparseFlag)) = 0) and
-      (GetSHA256OfFile(Path) = Digest);
+    if GetSHA256OfFile(Path) = Digest then Result := LinkOwned
+    else Result := LinkUnowned;
   except
     Log('Could not establish shortcut ownership.');
   end;
@@ -277,7 +300,7 @@ end;
 function ValidateInstall: String;
 var
   Path, Link, Listener: String;
-  I: Integer;
+  I, Error: Integer;
   Existing: Boolean;
 begin
   Result := CustomMessage('OtherInstall');
@@ -307,11 +330,14 @@ begin
   Result := CustomMessage('PendingUpdate');
   if not JournalAbsent(Path) then Exit;
   Result := CustomMessage('LinkConflict');
-  for I := 0 to DesktopIndex do begin
+  for I := HomeIndex to DesktopIndex do begin
     if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then Continue;
     Link := LinkPath(I);
     if not SafeFolder(ExtractFileDir(Link)) then Exit;
-    if (FileAttributes(Link) <> -1) and not OwnLink(I) then Exit;
+    if FileAttributes(Link) = -1 then begin
+      Error := DLLGetLastError;
+      if (Error <> 2) and (Error <> 3) then Exit;
+    end else if LinkStatus(I) <> LinkOwned then Exit;
   end;
 
   Result := CustomMessage('StartConflict');
@@ -325,9 +351,25 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I: Integer;
 begin
   Result := ValidateInstall;
-  if Result <> '' then Log(Result);
+  if Result <> '' then begin
+    Log(Result);
+    Exit;
+  end;
+  if HelperUpgrade then Exit;
+  { Inno recreates the uninstall key before ssPostInstall. Capture its
+    ownership records now, never the current (possibly user-edited) files. }
+  for I := 0 to DesktopIndex do begin
+    PreviousLink[I] := '';
+    if RegValueExists(HKA, UninstallKey, LinkKey(I)) then
+      if not RegQueryStringValue(HKA, UninstallKey, LinkKey(I), PreviousLink[I]) then begin
+        Result := CustomMessage('LinkConflict');
+        Exit;
+      end;
+  end;
 end;
 
 { The shell may still have the newly created link open. Do not retry
@@ -338,8 +380,19 @@ var
 begin
   Result := False;
   for Attempt := 1 to 30 do begin
-    if not OwnLink(Index) then Exit;
+    case LinkStatus(Index) of
+      LinkUnowned: begin
+        Result := True;
+        Exit;
+      end;
+      LinkUnknown: begin
+        Sleep(100);
+        Continue;
+      end;
+    end;
     if DeleteFile(LinkPath(Index)) then begin
+      { SHCNE_DELETE with SHCNF_PATHW for this one removed shell item. }
+      NotifyShell($4, $5, LinkPath(Index), 0);
       Result := True;
       Exit;
     end;
@@ -416,14 +469,26 @@ begin
   if CurStep = ssInstall then
     if not JournalAbsent(WizardDirValue) then RaiseException(CustomMessage('PendingUpdate'));
   if CurStep <> ssPostInstall then Exit;
-  for I := 0 to DesktopIndex do begin
-    if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then begin
-      if OwnLink(I) and not RemoveOwnLink(I) then
-        SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK)
-      else RegDeleteValue(HKA, UninstallKey, LinkKey(I));
-    end else if not RegWriteStringValue(HKA, UninstallKey, LinkKey(I),
+  { Record both new links before retiring any of the legacy shortcuts. }
+  for I := HomeIndex to DesktopIndex do begin
+    if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then Continue;
+    if not RegWriteStringValue(HKA, UninstallKey, LinkKey(I),
       GetSHA256OfFile(LinkPath(I))) then
       RaiseException(CustomMessage('LinkConflict'));
+  end;
+  for I := 0 to DesktopIndex do begin
+    if (I = HomeIndex) or
+       ((I = DesktopIndex) and WizardIsTaskSelected('desktopicon')) then Continue;
+    { Reconstitute only our old proof, then compare the on-disk bytes at
+      deletion time. This also covers a newly deselected desktop task. }
+    if PreviousLink[I] <> '' then
+      if not RegWriteStringValue(HKA, UninstallKey, LinkKey(I), PreviousLink[I]) then
+        RaiseException(CustomMessage('LinkConflict'));
+    { Leave user replacements and links without a digest alone. Retain the
+      digest on a sharing violation so a future repair can retry safely. }
+    if not RemoveOwnLink(I) then
+      SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK)
+    else RegDeleteValue(HKA, UninstallKey, LinkKey(I));
   end;
 end;
 
@@ -514,7 +579,7 @@ begin
   if CurUninstallStep <> usUninstall then Exit;
   Kept := False;
   for I := 0 to DesktopIndex do
-    if OwnLink(I) and not RemoveOwnLink(I) then Kept := True;
+    if not RemoveOwnLink(I) then Kept := True;
   if SafeFolder(ExpandConstant('{#Menu}')) then RemoveDir(ExpandConstant('{#Menu}'));
 
   if not IsAdminInstallMode then begin

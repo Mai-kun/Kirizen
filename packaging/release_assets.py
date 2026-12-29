@@ -11,9 +11,9 @@ import candidate
 import manifest132
 from notices import assemble
 
-VERSION = "0.1.6"
-APPROVED = ["portable", "inno", "full", "appimage"]
-REF = Path("docs/research/release_0_1_6")
+VERSION = "0.1.7"
+APPROVED = ["portable", "inno"]
+REF = Path("docs/research/release_0_1_7")
 
 
 def build(root):
@@ -23,6 +23,8 @@ def build(root):
         raise ValueError("Expected an empty release directory and the selected version")
     manifest132.verify(source, VERSION, APPROVED)
     pins = json.loads((REF/"manifest.json").read_bytes())["artifacts"]
+    if set(pins) != {manifest132.targets(VERSION)[k][2] for k in APPROVED}:
+        raise ValueError("Unexpected package names")
     for name in ("update.json", "update.json.sig"):
         if (source/name).read_bytes() != (REF/name).read_bytes():
             raise ValueError("Catalog changed")
@@ -38,12 +40,8 @@ def build(root):
             (p["name"], p["version"], p["checksum"]) for p in lock["package"] if "source" in p}:
         raise ValueError("Refresh the dependency inventory")
     assemble()  # checks the pinned toolchain license input
-    runtime = root/"meta/RUNTIME.txt"
-    if hashlib.sha256(runtime.read_bytes()).hexdigest() != "034d68be8a67c228d6e870ecba433b02bae72c786846315497b7e297c9866375":
-        raise ValueError("Runtime notices changed")
     members = [Path("LICENSE"), Path("THIRD_PARTY_NOTICES.txt"), sbom, REF/"COMPONENTS.md",
-               Path("docs/APPIMAGE.md"), Path("target/COPYRIGHT-library.html"),
-               Path("src/release-1.der"), runtime, REF/"PIPEWIRE.txt"]
+               Path("target/COPYRIGHT-library.html"), Path("src/release-1.der"), REF/"RELEASE.md"]
     archive = dest/"release-metadata.zip"
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
         for p in members:
@@ -52,7 +50,7 @@ def build(root):
         if z.namelist() != [p.name for p in members] or any(z.read(p.name) != p.read_bytes() for p in members):
             raise ValueError("Unexpected metadata archive contents")
     files = sorted(dest.iterdir())
-    if len(files) != 7:
+    if len(files) != 5:
         raise ValueError("Unexpected public inventory")
     with (dest/"SHA256SUMS.txt").open("x", encoding="ascii", newline="\n") as out:
         for p in files:

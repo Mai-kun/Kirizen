@@ -1,17 +1,18 @@
 """Prepare or independently verify the signed early-access update catalog.
 
 Use an exclusive local staging directory containing ONLY the approved packages.
-Example for the four independently cleared 0.1.6 formats
+Example for the Windows 0.1.7 release
 (Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.1.6 --approve portable inno full appimage --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.1.7 --approve portable inno --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.1.6 --approve portable inno full appimage
+  python -B packaging/manifest132.py verify DIR --version 0.1.7 --approve portable inno
 
+Verify v0.1.6 with --version 0.1.6 --approve portable inno full appimage.
 Verify v0.1.1 with --version 0.1.1 --approve portable inno stills appimage.
 For v0.1.0 use --version 0.1.0 --approve portable stills.
-Never regenerate either release.
+Never regenerate a published release.
 
 "stills" is the six-file archive recognized by v0.1.1. "full" adds a separate
 recorder under the -full archive stem. Reserve "native" for old fixtures that
@@ -147,6 +148,11 @@ def targets(version):
     available['stills'] = available['native']
     platform, arch, name = available['native']
     available['full'] = (platform, arch, name.removesuffix('.tar.xz') + '-full.tar.xz')
+    # Legacy installed clients discover Setup by exact filename before
+    # authentication. Home needs a normal migration with a new uninstaller.
+    if version == '0.1.7':
+        platform, arch, name = available['inno']
+        available['inno'] = (platform, arch, name.removesuffix('-setup.exe') + '-manual-setup.exe')
     return available
 
 

@@ -52,7 +52,7 @@ fn state(enabled: bool) -> &'static str {
 
 impl Form {
     pub(super) fn open_setup(&mut self) -> Result<(), ()> {
-        if self.current.onboarded {
+        if !self.controls.is_empty() {
             let mut active = self.current.clone();
             active.resident = self.initial_resident;
             let dirty = self.read().as_ref() != Ok(&active)

@@ -4,40 +4,31 @@
 
 Kirizen is a free, open-source screenshot app. Select part of the screen, annotate it, copy it or save it to a file. You can also recognize text and pick colors. On Windows, record an MP4 or a short silent GIF. These tools work offline, without an account or telemetry.
 
-## Download v0.1.6 · Early access
+## Download · Early access
 
-| Download | Platform · Платформа |
+| Download · Скачать | Platform · Платформа |
 |---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-windows-x64-setup.exe) | Windows 11 x64 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-windows-x64-portable.zip) | Windows 11 x64 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 |
+| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.1.7 |
+| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-portable.zip) | Windows 11 x64 · v0.1.7 |
+| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.1.6 |
+| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.1.6 |
 
-[Release and verification files](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6) · [Components and licenses](docs/research/release_0_1_6/COMPONENTS.md)
+[Release and verification files](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.7) · [Components and licenses](docs/research/release_0_1_7/COMPONENTS.md)
 
+Open **Kirizen** from Start or double-click `kirizen.exe` in Explorer. Home brings capture, recording, editing, history, settings and updates into one window. See the active shortcut and start or stop the background listener without changing what happens at sign-in. Closing Home leaves an active listener running.
 
+**Installed on Windows? Download Setup manually this time.** Save your work, back up your profile, stop the listener and close Kirizen. Run the linked installer in the same folder and with the same installation scope. Normal Setup updates the uninstaller and replaces the old shortcuts with one Start entry and an optional desktop shortcut. It preserves user-modified links. Older installed copies won’t offer this migration in Settings.
 
-Kirizen 0.1.6 adds a capture action panel, clearer editor and export controls, history thumbnails and an accent picker. Windows users can opt in to Win+Shift+S interception after reviewing the warning. Fresh profiles allow local Windows clipboard history and keep cloud sync and Kirizen history off. Existing choices are preserved. Kirizen leaves Windows settings alone. CopyQ may skip cloud-denied images in automatic history.
+**Portable** users on v0.1.6 can choose **Settings → About → Check for updates**. Stop the listener and close other Kirizen windows before applying the update. For a manual upgrade, extract the ZIP to a fresh folder and copy your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` before launch. Keep the original folder.
 
-Both Linux formats now include the experimental recorder. Recording needs compatible host services and an external FFmpeg installation. Read the [Linux requirements](linux/DEPENDENCIES.md) first.
+**Linux** stays on [v0.1.6](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6). Use that release’s signed catalog for both experimental downloads. Native desktop qualification remains pending.
 
-### Upgrade safely
-
-Save your work, stop the listener and close other Kirizen windows. Back up your profile and history. Keep the same installation type.
-
-- **Windows Portable v0.1.1** can use Check for updates in Settings. Close Settings to apply. For manual upgrades, extract into a fresh folder and copy your own `settings.ini`, `recorder.ini` and `Kirizen-History-v1` if present. Keep the original folder.
-- **Installed v0.1.1** needs one manual Setup upgrade in the existing per-user location. Leave the user profile in place. **v0.1.0** users should follow the manual portable steps.
-- **Linux** users should extract the full archive into a new directory or put the new AppImage in a writable location and mark it executable. Keep your XDG data. The old native client cannot discover the full archive. No bridge archive is published.
-- **Private v0.1.6** users should verify the public files manually. The updater skips equal versions.
-
-The approved packages retain their original bytes. This notice supersedes the bundled guides’ evaluation labels, test catalog references and Linux bridge instructions. Use only this release’s production-signed catalog. [Verification and migration](docs/DISTRIBUTION.md). Windows binaries lack Authenticode. Respect OS warnings.
-
-**Limits.** The minimal Windows listener passed the 1 MiB target. Interactive activation missed 50 ms and the 16.7 ms stretch goal. A 30-second 1080p60 test decoded 1,799 distinct images in 1,800 frames. Native Linux desktops, physical audio devices, HDR and mixed DPI remain incompletely qualified. Test noncritical content before relying on recording.
+**Verification.** Use the [verification guide](docs/DISTRIBUTION.md#trust) to check the Ed25519 signature on `update.json` and compare the file name, size and SHA-256. Windows executables lack Authenticode signatures. Respect Windows security warnings. The verified packages retain the original guide. These notes supersede its private evaluation label, update instructions and installer filename.
 
 ## First steps on Windows
 
-1. Open **Kirizen Settings** to choose English or Russian and select **Take a quick tour**. You can review appearance, launch mode, shortcuts, capture actions and privacy before saving with **Finish**. **Skip setup** keeps your current preferences. To return, choose **General → Run setup again**.
-2. Hide sensitive content on **all displays**. Open **Kirizen Capture** or run `kirizen.exe`. Kirizen freezes the visible desktop across all supported screens. No background process is required.
+1. Open **Kirizen → Settings** to choose English or Russian and select **Take a quick tour**. You can review appearance, launch mode, shortcuts, capture actions and privacy before saving with **Finish**. **Skip setup** keeps your current preferences. To return, choose **General → Run setup again**.
+2. Hide sensitive content on **all displays**. Open **Kirizen → Capture region** or run `kirizen.exe --region`. Kirizen freezes the visible desktop across all supported screens. No background process is required.
 3. Drag over the area you want. Press **Ctrl+S** to save a PNG, **Ctrl+E** to edit or **Esc** to cancel. **Enter** initially copies the selection, replacing your clipboard. Paste with **Ctrl+V** in the receiving app.
 
 ![Kirizen setup in English on Windows](docs/screenshots/setup.png)
@@ -69,7 +60,7 @@ To hide private information, use **Redact to PNG**. Drag a rectangle with a marg
 
 ## Record locally on Windows 11
 
-Open **Kirizen Recorder** or run `kirizen-recorder.exe`. Choose a visible region, monitor or desktop, then MP4 or silent GIF. Keep private windows out of view. For MP4, review system sound and microphone before each start. Both start off on first use. Kirizen can remember playback settings. Select the microphone again for every recording.
+Open **Kirizen → Record screen** or run `kirizen-recorder.exe`. Choose a visible region, monitor or desktop, then MP4 or silent GIF. Keep private windows out of view. For MP4, review system sound and microphone before each start. Both start off on first use. Kirizen can remember playback settings. Select the microphone again for every recording.
 
 ## Resources
 

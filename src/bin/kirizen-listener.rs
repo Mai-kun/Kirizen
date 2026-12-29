@@ -22,7 +22,10 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM},
+        Foundation::{
+            ERROR_HOTKEY_ALREADY_REGISTERED, GetLastError, HWND, LPARAM, LRESULT, SetLastError,
+            WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+        },
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
         System::LibraryLoader::GetModuleHandleW,
         System::Threading::{INFINITE, WaitForInputIdle, WaitForSingleObject},
@@ -126,9 +129,29 @@ mod timing {
     }
 }
 
-fn bind(id: i32, key: Hotkey) -> bool {
+fn try_bind(id: i32, key: Hotkey) -> Result<(), u32> {
     // SAFETY: calling thread's queue, private IDs. Never register for another process.
-    unsafe { RegisterHotKey(null_mut(), id, key.modifiers | MOD_NOREPEAT, key.key) != 0 }
+    // Clear stale thread errors because a refusal can leave last error unchanged.
+    unsafe {
+        SetLastError(0);
+        if RegisterHotKey(null_mut(), id, key.modifiers | MOD_NOREPEAT, key.key) != 0 {
+            Ok(())
+        } else {
+            Err(GetLastError())
+        }
+    }
+}
+
+fn bind(id: i32, key: Hotkey) -> bool {
+    try_bind(id, key).is_ok()
+}
+
+fn capture_failure(reason: u32) -> u8 {
+    if reason == ERROR_HOTKEY_ALREADY_REGISTERED {
+        integration::CAPTURE_BUSY
+    } else {
+        integration::CAPTURE_UNAVAILABLE
+    }
 }
 
 fn unbind(id: i32) -> bool {
@@ -325,6 +348,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if msg == integration::READY {
                 return if STOPPING.get() { 0 } else { 1 };
             }
+            if msg == integration::STATUS {
+                return if wp == 0 && lp == 0 && !STOPPING.get() {
+                    integration::status_reply(live.capture)
+                } else {
+                    0
+                };
+            }
             if msg == RELOAD {
                 return if STOPPING.get() { 3 } else { live.reload(hwnd) };
             }
@@ -410,6 +440,9 @@ fn check_worker() -> io::Result<()> {
 fn spawn(path: &Path) -> io::Result<Child> {
     check_program(path)?;
     let mut command = Command::new(path);
+    if path.ends_with(WORKER) {
+        command.arg("--region");
+    }
     #[cfg(feature = "timing")]
     if path.ends_with(WORKER) {
         timing::mark("spawn");
@@ -694,8 +727,12 @@ fn main() -> ExitCode {
     if !kirizen::updates::lease() {
         return ExitCode::FAILURE;
     }
+    // The hub requests a single startup result. Never accept extra arguments,
+    // paths or a registration supplied on the command line.
+    let from_hub = env::args_os().skip(1).eq([integration::FROM_HUB]);
     // The ignored test already validated the exact libtest argument list.
-    if !competing()
+    if !from_hub
+        && !competing()
         && let Some(result) = menu_mode()
     {
         return result;
@@ -709,6 +746,9 @@ fn main() -> ExitCode {
         ..
     }) = config::load()
     else {
+        if from_hub {
+            return ExitCode::from(integration::INVALID_SETTINGS);
+        }
         set_language(Language::System);
         error(tr(key::CANNOT_READ_KIRIZEN_SETTINGS_OPEN));
         return ExitCode::FAILURE;
@@ -716,26 +756,35 @@ fn main() -> ExitCode {
     set_language(language);
     // SAFETY: initialize this thread's message queue before registration.
     unsafe { PeekMessageW(&mut MSG::default(), null_mut(), 0, 0, PM_NOREMOVE) };
-    let first = bind(QUIT_ID, QUIT);
-    if !first || !bind(1, hotkey) {
-        if first {
+    let ordinary = if bind(QUIT_ID, QUIT) {
+        try_bind(1, hotkey).map_err(|reason| {
             unbind(QUIT_ID);
+            capture_failure(reason)
+        })
+    } else {
+        Err(integration::EXIT_BUSY)
+    };
+    if let Err(code) = ordinary {
+        if from_hub {
+            return ExitCode::from(code);
         }
         error(tr(key::THE_CAPTURE_SHORTCUT_OR_CTRL));
         return ExitCode::FAILURE;
     }
     if print_screen && !bind(PRINT_SCREEN_ID, PRINT_SCREEN) {
         release_shortcuts(1, false);
-        error(tr((
-            "Print Screen is unavailable. Turn it off in Kirizen Settings to use the other shortcut.",
-            "Клавиша Print Screen недоступна. Отключите её в настройках Kirizen, чтобы использовать другое сочетание.",
-        )));
+        if from_hub {
+            return ExitCode::from(integration::PRINT_BUSY);
+        }
+        error(tr(integration::PRINT_ERROR));
         return ExitCode::FAILURE;
     }
     let hwnd = endpoint();
     if hwnd.is_null() {
         release_shortcuts(1, print_screen);
-        error(tr(key::CANNOT_START_THE_LISTENER));
+        if !from_hub {
+            error(tr(key::CANNOT_START_THE_LISTENER));
+        }
         return ExitCode::FAILURE;
     }
     let mut live = Runtime {
@@ -751,6 +800,9 @@ fn main() -> ExitCode {
             // SAFETY: this thread owns the endpoint. No hook or tray survives.
             unsafe { DestroyWindow(hwnd) };
             release_shortcuts(1, print_screen);
+            if from_hub {
+                return ExitCode::from(integration::SNIPPING_BUSY);
+            }
             error(tr(key::SNIPPING_UNAVAILABLE));
             return ExitCode::FAILURE;
         };
@@ -859,6 +911,45 @@ mod tests {
         assert!(competition_desktop());
         COMPETITION.store(true, std::sync::atomic::Ordering::Release);
         assert_eq!(super::main(), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn only_a_reported_collision_confirms_an_occupied_shortcut() {
+        assert_eq!(
+            capture_failure(ERROR_HOTKEY_ALREADY_REGISTERED),
+            integration::CAPTURE_BUSY
+        );
+        for error in [0, 5, u32::MAX] {
+            assert_eq!(capture_failure(error), integration::CAPTURE_UNAVAILABLE);
+        }
+    }
+
+    #[test]
+    fn hub_queries_only_report_a_live_committed_shortcut() {
+        // SAFETY: this fixed query reads thread-local state only. It never
+        // uses the HWND or transfers a pointer to a window procedure.
+        let query = |wp, lp| unsafe { procedure(null_mut(), integration::STATUS, wp, lp) };
+        assert_eq!(query(0, 0), 3);
+        let capture = Hotkey {
+            modifiers: MOD_CONTROL | MOD_ALT,
+            key: 0x76,
+        };
+        LIVE.set(Some(Runtime {
+            id: 2,
+            capture,
+            print_screen: false,
+            snipping: None,
+            tray: None,
+            menu: None,
+        }));
+        assert_eq!(query(0, 0), integration::status_reply(capture));
+        assert_eq!(query(1, 0), 0);
+        assert_eq!(query(0, 1), 0);
+        LIVE.with_borrow_mut(|_| assert_eq!(query(0, 0), 3));
+        STOPPING.set(true);
+        assert_eq!(query(0, 0), 0);
+        STOPPING.set(false);
+        LIVE.set(None);
     }
 
     #[test]

@@ -1,47 +1,32 @@
-**Windows Portable v0.1.1 can update in Settings. Setup and Linux users should upgrade manually once.**
-**Windows Portable v0.1.1 можно обновить в настройках. Для установщика и Linux нужен один ручной переход.**
+Kirizen Home for Windows · Главная Kirizen для Windows
 
 | Download · Скачать | Platform · Платформа |
 |---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-windows-x64-setup.exe) | Windows 11 x64 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-windows-x64-portable.zip) | Windows 11 x64 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 |
+| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.1.7 |
+| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-portable.zip) | Windows 11 x64 · v0.1.7 |
+| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.1.6 |
+| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.1.6 |
 
 ## English · Early access
 
-Kirizen 0.1.6 adds a capture action panel, clearer editor and export controls, history thumbnails and an accent picker. Windows users can opt in to Win+Shift+S interception after reviewing the warning. Fresh profiles allow local Windows clipboard history and keep cloud sync and Kirizen history off. Existing choices are preserved. Kirizen leaves Windows settings alone. CopyQ may skip cloud-denied images in automatic history.
+Open **Kirizen** from Start or double-click `kirizen.exe` in Explorer. Home brings capture, recording, editing, history, settings and updates into one window. See the active shortcut and start or stop the background listener without changing what happens at sign-in. Closing Home leaves an active listener running.
 
-Both Linux formats now include the experimental recorder. Recording needs compatible host services and an external FFmpeg installation. Read the [Linux requirements](https://github.com/Mai-kun/Kirizen/blob/v0.1.6/linux/DEPENDENCIES.md) first.
+**Installed on Windows? Download Setup manually this time.** Save your work, back up your profile, stop the listener and close Kirizen. Run the linked installer in the same folder and with the same installation scope. Normal Setup updates the uninstaller and replaces the old shortcuts with one Start entry and an optional desktop shortcut. It preserves user-modified links. Older installed copies won’t offer this migration in Settings.
 
-### Upgrade safely
+**Portable** users on v0.1.6 can choose **Settings → About → Check for updates**. Stop the listener and close other Kirizen windows before applying the update. For a manual upgrade, extract the ZIP to a fresh folder and copy your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` before launch. Keep the original folder.
 
-Save your work, stop the listener and close other Kirizen windows. Back up your profile and history. Keep the same installation type.
+**Linux** stays on [v0.1.6](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6). Use that release’s signed catalog for both experimental downloads. Native desktop qualification remains pending.
 
-- **Windows Portable v0.1.1** can use Check for updates in Settings. Close Settings to apply. For manual upgrades, extract into a fresh folder and copy your own `settings.ini`, `recorder.ini` and `Kirizen-History-v1` if present. Keep the original folder.
-- **Installed v0.1.1** needs one manual Setup upgrade in the existing per-user location. Leave the user profile in place. **v0.1.0** users should follow the manual portable steps.
-- **Linux** users should extract the full archive into a new directory or put the new AppImage in a writable location and mark it executable. Keep your XDG data. The old native client cannot discover the full archive. No bridge archive is published.
-- **Private v0.1.6** users should verify the public files manually. The updater skips equal versions.
-
-The approved packages retain their original bytes. This notice supersedes the bundled guides’ evaluation labels, test catalog references and Linux bridge instructions. Use only this release’s production-signed catalog. [Verification and migration](https://github.com/Mai-kun/Kirizen/blob/v0.1.6/docs/DISTRIBUTION.md). Windows binaries lack Authenticode. Respect OS warnings.
-
-**Limits.** The minimal Windows listener passed the 1 MiB target. Interactive activation missed 50 ms and the 16.7 ms stretch goal. A 30-second 1080p60 test decoded 1,799 distinct images in 1,800 frames. Native Linux desktops, physical audio devices, HDR and mixed DPI remain incompletely qualified. Test noncritical content before relying on recording.
+**Verification.** Use the [verification guide](https://github.com/Mai-kun/Kirizen/blob/v0.1.7/docs/DISTRIBUTION.md#trust) to check the Ed25519 signature on `update.json` and compare the file name, size and SHA-256. Windows executables lack Authenticode signatures. Respect Windows security warnings. The verified packages retain the original guide. These notes supersede its private evaluation label, update instructions and installer filename.
 
 ## Русский · Ранний доступ
 
-В Kirizen 0.1.6 появились панель действий при захвате, обновлённые инструменты редактора и экспорта, миниатюры в истории и выбор цвета акцента. В Windows перехват Win+Shift+S включается отдельно после предупреждения. В новых профилях разрешена локальная история буфера Windows. Облачная синхронизация и история Kirizen по умолчанию выключены. Выбранные ранее параметры сохраняются. Kirizen не меняет системные настройки. CopyQ может пропускать изображения с запретом облачной синхронизации.
+Откройте **Kirizen** в меню «Пуск» или дважды щёлкните `kirizen.exe` в Проводнике. На главной странице собраны снимки экрана, запись, редактор, история, настройки и обновления. Здесь можно посмотреть действующее сочетание клавиш, включить или выключить фоновый режим, не меняя автозапуск. При закрытии главного окна фоновый режим продолжает работать.
 
-В обе сборки для Linux включена экспериментальная запись экрана. Нужны совместимые системные службы и отдельно установленный FFmpeg. См. [зависимости Linux](https://github.com/Mai-kun/Kirizen/blob/v0.1.6/linux/DEPENDENCIES.md).
+**Если Kirizen установлен в Windows, на этот раз скачайте установщик вручную.** Сохраните работу, сделайте резервную копию профиля, остановите фоновый режим и закройте Kirizen. Запустите установщик по ссылке выше, выберите прежнюю папку и ту же область установки. Установщик обновит программу удаления и заменит старые ярлыки одним пунктом в меню «Пуск». По желанию можно добавить ярлык на рабочий стол. Изменённые пользователем ярлыки сохранятся. В настройках прежней установленной версии это обновление не появится.
 
-### Как обновиться
+**Переносная версия.** В v0.1.6 откройте **Настройки → О программе → Проверить обновления**. Перед установкой остановите фоновый режим и закройте остальные окна Kirizen. Для обновления вручную распакуйте ZIP в новую папку. До первого запуска перенесите свои файлы `settings.ini`, `recorder.ini` и папку `Kirizen-History-v1`, если они есть. Сохраните исходную папку.
 
-Сохраните работу, остановите обработчик горячих клавиш и закройте остальные окна Kirizen. Сделайте резервную копию профиля и истории. Сохраните прежний тип установки.
+**Linux** остаётся на [v0.1.6](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6). Для обоих экспериментальных пакетов используйте подписанный каталог того выпуска. Проверка в реальных графических средах Linux ещё не завершена.
 
-- **Windows Portable v0.1.1** можно обновить через проверку обновлений в настройках. Для применения закройте настройки. При ручном переходе распакуйте ZIP в новую папку. Скопируйте свои `settings.ini`, `recorder.ini` и папку `Kirizen-History-v1`, если они есть. Сохраните исходную папку.
-- **Установленная v0.1.1** требует однократного ручного запуска установщика поверх прежней установки для текущего пользователя. Сохраните профиль. Для **v0.1.0** используйте ручной способ для Portable.
-- **Linux**. Распакуйте полный архив в новый каталог или поместите AppImage в доступную для записи папку и разрешите запуск файла. Сохраните данные XDG. Старая версия из архива не обнаружит новый формат автоматически. Промежуточный архив не выпускается.
-- **Закрытая сборка v0.1.6**. Проверьте публичные файлы вручную. Обновление на ту же версию не предлагается.
-
-Байты проверенных пакетов сохранены. Эти указания заменяют упоминания закрытой сборки, тестового каталога и промежуточного архива Linux во вложенных руководствах. Используйте только каталог этого выпуска с производственной подписью. [Проверка и переход](https://github.com/Mai-kun/Kirizen/blob/v0.1.6/docs/DISTRIBUTION.md). У файлов Windows нет подписи Authenticode. Учитывайте предупреждения ОС.
-
-**Ограничения.** Минимальный обработчик горячих клавиш Windows уложился в 1 МиБ. Цели отклика 50 и 16,7 мс пока не достигнуты. В 30-секундной записи 1080p60 различались 1 799 кадров из 1 800. Проверки нативных рабочих столов Linux, физических аудиоустройств, HDR и смешанного масштабирования ещё не завершены. Перед важной записью сделайте пробную.
+**Проверка файлов.** По [инструкции](https://github.com/Mai-kun/Kirizen/blob/v0.1.7/docs/DISTRIBUTION.md#trust) проверьте подпись Ed25519 файла `update.json`, затем сверьте имя, размер и SHA-256 пакета. У программ Windows нет подписи Authenticode. Учитывайте предупреждения системы. В проверенных пакетах сохранено исходное руководство. Эти примечания заменяют его пометку о закрытой сборке, указания по обновлению и имя установщика.

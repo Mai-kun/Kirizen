@@ -44,6 +44,8 @@ use windows_sys::{
     core::{PCWSTR, w},
 };
 
+#[path = "../home.rs"]
+mod home;
 #[path = "../wizard.rs"]
 mod wizard;
 use wizard::{REVIEW, Setup, WELCOME};
@@ -53,6 +55,9 @@ const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const COMMAND: u32 = WM_APP + 1;
 const RETHEME: u32 = WM_APP + 2;
 const RESCALE: u32 = WM_APP + 3;
+const REFRESH: u32 = WM_APP + 4;
+const OPEN_HOME: i32 = 195;
+const LISTENER_STATE: i32 = 196;
 const GENERAL: i32 = 100;
 const CAPTURE: i32 = 101;
 const BINDINGS: i32 = 102;
@@ -500,13 +505,14 @@ impl Paint {
             let px = |n| scale(n, self.dpi.max(96));
             let brush = GetStockObject(DC_BRUSH);
             let navigation = matches!(id, GENERAL..=FILES | WELCOME..=REVIEW);
-            let base = if navigation || id == RECORDER {
+            let base = if navigation || matches!(id, RECORDER | OPEN_HOME) {
                 self.surface
             } else {
                 self.background
             };
             let hot = self.hover == id;
-            let color = if id == IDOK {
+            let primary = id == IDOK || id == home::REGION;
+            let color = if primary {
                 mix(
                     self.accent,
                     self.text,
@@ -568,7 +574,7 @@ impl Paint {
             }
             let (edge, width) = if focused {
                 (self.text, px(2))
-            } else if !navigation && id != IDOK {
+            } else if !navigation && !primary {
                 (mix(self.surface, self.text, 28), px(1))
             } else {
                 (color, 0)
@@ -578,13 +584,17 @@ impl Paint {
             let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
             SetTextColor(
                 dc,
-                if id == IDOK {
+                if primary {
                     contrasting(color)
                 } else {
                     self.text
                 },
             );
             SetBkMode(dc, TRANSPARENT as i32);
+            let action = home::icon(id, dc, &mut area, self.dpi);
+            if self.section == home::PAGE {
+                SelectObject(dc, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HGDIOBJ);
+            }
             if navigation {
                 area.left += px(14);
             } else if id == RECORDER {
@@ -600,7 +610,11 @@ impl Paint {
                 round(dc, icon, px(4), self.text, self.text, 0);
                 area.left += px(30);
             }
-            let align = if navigation { DT_LEFT } else { DT_CENTER };
+            let align = if navigation || action {
+                DT_LEFT
+            } else {
+                DT_CENTER
+            };
             DrawTextW(
                 dc,
                 label.as_ptr(),
@@ -621,6 +635,10 @@ impl Paint {
             let brush = GetStockObject(DC_BRUSH);
             SetDCBrushColor(dc, self.background);
             FillRect(dc, &paint.rcPaint, brush);
+            if self.section == home::PAGE {
+                EndPaint(hwnd, &paint);
+                return;
+            }
             let mut rail = RECT::default();
             GetClientRect(hwnd, &mut rail);
             rail.right = scale(202, self.dpi);
@@ -648,6 +666,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             kirizen::updates::DONE => kirizen::updates::finish(true),
             WM_COMMAND => {
                 PostMessageW(hwnd, COMMAND, wp, 0);
+            }
+            WM_ACTIVATE if wp & 0xffff != WA_INACTIVE as usize => {
+                PostMessageW(hwnd, REFRESH, 0, 0);
+                return DefWindowProcW(hwnd, msg, wp, lp);
             }
             WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
                 PostMessageW(hwnd, RETHEME, 0, 0);
@@ -691,7 +713,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 };
                 SetDCBrushColor(dc, color);
                 SetBkColor(dc, color);
-                SetTextColor(dc, if id == HELP { style.muted } else { style.text });
+                SetTextColor(
+                    dc,
+                    if id == HELP || home::muted(id) {
+                        style.muted
+                    } else {
+                        style.text
+                    },
+                );
                 return GetStockObject(DC_BRUSH) as LRESULT;
             }
             WM_DESTROY => PostQuitMessage(0),
@@ -1142,8 +1171,15 @@ impl Form {
             tr(key::ABOUT),
             tr(("History and files", "История и файлы")),
         ];
-        self.child(0, BRAND, w!("STATIC"), "Kirizen", 0, [32, 28, 155, 40])?;
         let button = WS_TABSTOP | BS_OWNERDRAW as u32;
+        self.child(
+            0,
+            OPEN_HOME,
+            w!("BUTTON"),
+            tr(("Kirizen Home", "Главная Kirizen")),
+            button,
+            [20, 23, 164, 40],
+        )?;
         for (index, title) in pages.into_iter().enumerate() {
             let id = GENERAL + index as i32;
             self.child(
@@ -1177,7 +1213,7 @@ impl Form {
         self.text(GENERAL, HELP, tr(key::APPLY_STARTS_OR_STOPS_THE), 292, 89)?;
         self.child(
             GENERAL,
-            0,
+            LISTENER_STATE,
             w!("STATIC"),
             if running {
                 tr(key::LISTENER_ACTIVE)
@@ -1681,7 +1717,8 @@ impl Form {
                 "Число снимков должно быть от 1 до 200.",
             )))?;
         Ok(Settings {
-            onboarded: true,
+            // Opening Updates from Home must not silently finish setup.
+            onboarded: self.current.onboarded,
             print_screen: self.checked(PRINT),
             snipping_hook: self.checked(SNIPPING),
             action_panel: self.checked(ACTION_PANEL),
@@ -1858,6 +1895,20 @@ impl Form {
             return Ok(true);
         }
         if self.setup.is_some() {
+            if id == ABOUT && event == 0 {
+                // A second launch requested Updates. Keep every draft control
+                // intact and require confirmation before making a network request.
+                if ask(
+                    self.hwnd,
+                    tr((
+                        "Check for updates now? Your setup choices will stay open.",
+                        "Проверить обновления сейчас? Выбранные параметры останутся в окне настройки.",
+                    )),
+                ) {
+                    kirizen::updates::show(self.hwnd, russian());
+                }
+                return Ok(true);
+            }
             return self.setup_command(id, event);
         }
         if toggle(id) && event == 0
@@ -1870,21 +1921,30 @@ impl Form {
             }
         }
         match id {
-            NEW_CAPTURE if event == 0 => {
+            OPEN_HOME | NEW_CAPTURE if event == 0 => {
                 // SAFETY: minimize our own window before the child freezes the desktop.
                 unsafe {
                     ShowWindow(self.hwnd, SW_MINIMIZE);
                     DwmFlush();
                 }
-                if integration::capture().is_err() {
+                let launch = if id == OPEN_HOME {
+                    integration::home
+                } else {
+                    integration::capture
+                };
+                if launch().is_err() {
                     // SAFETY: the form remains live across the failed launch.
                     unsafe {
                         ShowWindow(self.hwnd, SW_RESTORE);
                     }
-                    error(tr((
-                        "Cannot start a screenshot.",
-                        "Не удалось начать захват экрана.",
-                    )))
+                    error(if id == OPEN_HOME {
+                        tr(key::CANNOT_OPEN_SETTINGS_CHECK_THE)
+                    } else {
+                        tr((
+                            "Cannot start a screenshot.",
+                            "Не удалось начать захват экрана.",
+                        ))
+                    })
                 }
             }
             SETUP if event == 0 => self.open_setup()?,
@@ -1940,9 +2000,30 @@ impl Form {
         Ok(true)
     }
 
-    fn run(&mut self) -> Result<(), ()> {
-        if self.current.onboarded {
-            self.rebuild(GENERAL)?;
+    fn refresh_listener(&mut self) {
+        let running = integration::running();
+        let label = if running {
+            key::LISTENER_ACTIVE
+        } else {
+            key::LISTENER_STOPPED
+        };
+        // SAFETY: these are our live General controls. Preserve a pending checkbox edit.
+        unsafe {
+            SetDlgItemTextW(self.hwnd, LISTENER_STATE, wide(tr(label)).as_ptr());
+            if self.checked(RESIDENT) == self.initial_resident && running != self.initial_resident {
+                SendDlgItemMessageW(self.hwnd, RESIDENT, BM_SETCHECK, running as usize, 0);
+                self.initial_resident = running;
+            }
+        }
+    }
+
+    fn run(&mut self, page: i32) -> Result<(), ()> {
+        let home = page == home::PAGE;
+        let mut state = home::Status::default();
+        if home {
+            self.home(&mut state)?;
+        } else if self.current.onboarded || page == ABOUT {
+            self.rebuild(page)?;
         } else {
             self.open_setup()?;
         }
@@ -1951,11 +2032,15 @@ impl Form {
         // button and Escape handling. No Rust pointers are held by Windows.
         unsafe {
             ShowWindow(self.hwnd, SW_NORMAL);
-            if self.setup.is_some() {
+            if home {
+                SetFocus(GetDlgItem(self.hwnd, home::REGION));
+            } else if self.setup.is_some() {
                 SetFocus(GetDlgItem(self.hwnd, LANGUAGE));
             } else {
-                SetFocus(GetDlgItem(self.hwnd, GENERAL));
-                kirizen::updates::opportunistic(self.hwnd, russian(), self.current.updates);
+                SetFocus(GetDlgItem(self.hwnd, page));
+                if page != ABOUT {
+                    kirizen::updates::opportunistic(self.hwnd, russian(), self.current.updates);
+                }
             }
             let mut msg = MSG::default();
             loop {
@@ -1967,9 +2052,19 @@ impl Form {
                 if msg.hwnd == self.hwnd {
                     match msg.message {
                         COMMAND => {
+                            if home {
+                                if !self.home_command(msg.wParam, &mut state) {
+                                    return Ok(());
+                                }
+                                continue;
+                            }
                             if !self.command(msg.wParam)? {
                                 return Ok(());
                             }
+                            continue;
+                        }
+                        RETHEME if home => {
+                            self.colors(self.current.theme, self.current.accent);
                             continue;
                         }
                         RETHEME => {
@@ -1980,6 +2075,16 @@ impl Form {
                             self.layout()?;
                             continue;
                         }
+                        REFRESH | WM_TIMER if home => {
+                            if IsIconic(self.hwnd) == 0 {
+                                self.refresh_home(&mut state);
+                            }
+                            continue;
+                        }
+                        REFRESH if self.setup.is_none() => {
+                            self.refresh_listener();
+                            continue;
+                        }
                         WM_TIMER if msg.wParam == 1 => {
                             self.tick();
                             continue;
@@ -1987,7 +2092,8 @@ impl Form {
                         _ => {}
                     }
                 }
-                if msg.message == WM_KEYDOWN
+                if !home
+                    && msg.message == WM_KEYDOWN
                     && msg.wParam == VK_TAB as usize
                     && GetKeyState(VK_CONTROL as i32) < 0
                 {
@@ -2030,22 +2136,53 @@ impl Form {
 }
 
 fn settings() -> Result<(), ()> {
+    let page = if std::env::args_os().skip(1).eq(["--home"]) {
+        home::PAGE
+    } else if std::env::args_os().skip(1).eq(["--updates"]) {
+        ABOUT
+    } else {
+        GENERAL
+    };
+    let home = page == home::PAGE;
+    let (class_name, instance, width, height) = if home {
+        // SAFETY: static, NUL-terminated ID matching the two installer links.
+        unsafe {
+            windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!(
+                "Mai-kun.Kirizen.Home"
+            ));
+        }
+        (
+            w!("KirizenHome"),
+            w!("Local\\KirizenHome_v1"),
+            home::WIDTH,
+            home::HEIGHT,
+        )
+    } else {
+        (CLASS, w!("Local\\KirizenSettings_v1"), 746, 504)
+    };
     // SAFETY: pin one session-local name. An existing name can only deny
     // launch. Never send settings or user data to the existing window.
     let _guard = unsafe {
-        let mutex = CreateMutexW(null(), 0, w!("Local\\KirizenSettings_v1"));
+        let mutex = CreateMutexW(null(), 0, instance);
         let exists = GetLastError() == ERROR_ALREADY_EXISTS;
         if mutex.is_null() {
             return Err(());
         }
         let guard = OwnedHandle::from_raw_handle(mutex);
         if exists {
-            let hwnd = FindWindowW(CLASS, null());
-            if !hwnd.is_null() {
+            if let Some((hwnd, _process)) = integration::existing_ui(home) {
+                if page == ABOUT {
+                    PostMessageW(hwnd, COMMAND, ABOUT as usize, 0);
+                }
                 if IsIconic(hwnd) != 0 {
                     ShowWindowAsync(hwnd, SW_RESTORE);
                 }
                 SetForegroundWindow(hwnd);
+            } else {
+                error(tr((
+                    "Another copy of Kirizen is opening or already open. Close it and try again.",
+                    "Другая копия Kirizen запускается или уже открыта. Закройте её и повторите попытку.",
+                )));
             }
             return Ok(());
         }
@@ -2054,6 +2191,9 @@ fn settings() -> Result<(), ()> {
     set_language(Language::System);
     let current = match config::load() {
         Ok(cfg) => cfg,
+        // Keep Home and its Settings recovery route accessible. Never write
+        // fallback values or start a listener with an unreadable profile.
+        Err(_) if home => Settings::default(),
         Err(config::ConfigError::Invalid) => {
             if !ask(null_mut(), tr(key::SETTINGS_ARE_DAMAGED_KEEP_A)) {
                 return Ok(());
@@ -2069,6 +2209,7 @@ fn settings() -> Result<(), ()> {
     set_language(current.language);
     let startup = match integration::startup() {
         Ok(v) => Some(v),
+        Err(_) if home => None,
         Err(e) => {
             error(e);
             None
@@ -2085,7 +2226,7 @@ fn settings() -> Result<(), ()> {
             hInstance: GetModuleHandleW(null()),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             lpfnWndProc: Some(procedure),
-            lpszClassName: CLASS,
+            lpszClassName: class_name,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -2095,15 +2236,15 @@ fn settings() -> Result<(), ()> {
         let mut frame = RECT {
             left: 0,
             top: 0,
-            right: scale(746, dpi),
-            bottom: scale(504, dpi),
+            right: scale(width, dpi),
+            bottom: scale(height, dpi),
         };
         if AdjustWindowRectExForDpi(&mut frame, STYLE, 0, 0, dpi) == 0 {
             return Err(());
         }
         CreateWindowExW(
             0,
-            CLASS,
+            class_name,
             w!("Kirizen"),
             STYLE,
             CW_USEDEFAULT,
@@ -2129,7 +2270,7 @@ fn settings() -> Result<(), ()> {
         setup: None,
         slide: None,
     }
-    .run()
+    .run(page)
 }
 
 fn main() {

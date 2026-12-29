@@ -1,0 +1,30 @@
+{
+  "assets": {
+    "kirizen-0.1.7-windows-x64-manual-setup.exe": {
+      "files": {},
+      "sha256": "6ea98cc2e2ef6297b1a40f5f14638943930d8ae51d5c59b7da98b106481cd493",
+      "size": 4577148
+    },
+    "kirizen-0.1.7-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "2c411658e8f0569b265d30905a9490ff059c5b0edbf312e93765b018b4d52cc0",
+        "kirizen-listener.exe": "7f2cb7394253faf7ac2d55cfe41cb042f54054dc079391c2c7d3d3c263d3fa89",
+        "kirizen-recorder.exe": "28716b49d3389357c095b3b3e75eb43662c219cd7ae6197c95823fef6eb46896",
+        "kirizen-settings.exe": "64abb00eb9ec6c992719ebda043b95f993ddbb916c5b1b3ed058a72b7a4f46a2",
+        "kirizen.exe": "4a2ac5f8e0d20eb4dec20cfc8a37cca8b2930e74c64689db2c33db445d5809cd",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "4f6a508308999a515d9878fd58f89ba1ed2c4d66ada71f1b5611297ebd800362",
+      "size": 2668287
+    }
+  },
+  "channel": "early-access",
+  "expires": 1814111196,
+  "issued": 1798559196,
+  "notes": "Kirizen Home for Windows. Portable can update here. Run Setup manually for installed copies. · Главная Kirizen для Windows. Для установленной версии запустите установщик вручную.",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.1.7"
+}
