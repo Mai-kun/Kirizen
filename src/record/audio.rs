@@ -71,11 +71,58 @@ pub fn devices(mic: bool) -> Result<Vec<(String, String)>, String> {
     enumerate(mic).map_err(failure)
 }
 
+fn endpoint_id(device: &IMMDevice) -> Native<String> {
+    // SAFETY: GetId returns an owned NUL-terminated COM allocation. Copy
+    // before freeing on both valid and malformed UTF-16 paths.
+    unsafe {
+        let raw = device.GetId()?;
+        if raw.is_null() {
+            return Err(E_FAIL.into());
+        }
+        let id = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        id.ok()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| E_FAIL.into())
+    }
+}
+
+/// Only used to resolve a new overlay request without a device preference.
+/// Never pick by enumeration order or substitute an endpoint at resume.
+pub fn default_id(mic: bool) -> Option<String> {
+    // SAFETY: the recorder STA owns the enumerator and temporary device.
+    let device = unsafe {
+        enumerator()
+            .ok()?
+            .GetDefaultAudioEndpoint(flow(mic), eMultimedia)
+    }
+    .ok()?;
+    endpoint_id(&device).ok()
+}
+
+fn describe(device: &IMMDevice) -> Native<(String, String)> {
+    let id = endpoint_id(device)?;
+    // SAFETY: borrow the property string only for VT_LPWSTR, before the
+    // owning PROPVARIANT drops. No display name is used as an identity.
+    unsafe {
+        let value = device
+            .OpenPropertyStore(STGM_READ)?
+            .GetValue(&PKEY_Device_FriendlyName)?;
+        if value.vt() != VT_LPWSTR {
+            return Err(E_FAIL.into());
+        }
+        let name = value.Anonymous.Anonymous.Anonymous.pwszVal;
+        if name.is_null() || name.is_empty() {
+            return Err(E_FAIL.into());
+        }
+        Ok((id, String::from_utf16_lossy(name.as_wide())))
+    }
+}
+
 fn enumerate(mic: bool) -> Native<Vec<(String, String)>> {
     let mut result = Vec::new();
-    // SAFETY: All interfaces stay in this apartment. Each GetId returns an
-    // owned terminated string, copied before freeing even on invalid UTF-16.
-    // Borrow the property's string only for VT_LPWSTR and before variant drop.
+    // SAFETY: All interfaces stay in this apartment. Query only enumerated
+    // indices. A single removed device must not hide all healthy endpoints.
     unsafe {
         let list = enumerator()?.EnumAudioEndpoints(flow(mic), DEVICE_STATE_ACTIVE)?;
         let count = list.GetCount()?;
@@ -83,25 +130,9 @@ fn enumerate(mic: bool) -> Native<Vec<(String, String)>> {
             return Err(E_FAIL.into());
         }
         for i in 0..count {
-            let device = list.Item(i)?;
-            let raw = device.GetId()?;
-            if raw.is_null() {
-                return Err(E_FAIL.into());
+            if let Ok(entry) = list.Item(i).and_then(|device| describe(&device)) {
+                result.push(entry);
             }
-            let id = raw.to_string();
-            CoTaskMemFree(Some(raw.0.cast()));
-            let id = id.map_err(|_| Error::from_hresult(E_FAIL))?;
-            let value = device
-                .OpenPropertyStore(STGM_READ)?
-                .GetValue(&PKEY_Device_FriendlyName)?;
-            if id.is_empty() || value.vt() != VT_LPWSTR {
-                return Err(E_FAIL.into());
-            }
-            let name = value.Anonymous.Anonymous.Anonymous.pwszVal;
-            if name.is_null() || name.is_empty() {
-                return Err(E_FAIL.into());
-            }
-            result.push((id, String::from_utf16_lossy(name.as_wide())));
         }
     }
     Ok(result)
@@ -111,6 +142,7 @@ struct Source {
     // Release the service on its acquisition thread before the owning client.
     capture: IAudioCaptureClient,
     client: IAudioClient,
+    mono: Option<Vec<Stereo>>,
     volume: u8,
     queue: Queue,
 }
@@ -127,6 +159,17 @@ impl Drop for Source {
 
 impl Source {
     fn open(mic: bool, id: &str, volume: u8) -> Native<Self> {
+        match Self::open_pcm(mic, id, volume, 2) {
+            // Some capture devices reject even OS-assisted stereo. Retry
+            // only that same microphone and rate with one PCM channel.
+            Err(error) if mic && error.code() == AUDCLNT_E_UNSUPPORTED_FORMAT => {
+                Self::open_pcm(mic, id, volume, 1)
+            }
+            other => other,
+        }
+    }
+
+    fn open_pcm(mic: bool, id: &str, volume: u8, channels: u16) -> Native<Self> {
         let api = enumerator()?;
         // SAFETY: A live NUL-terminated id is borrowed for GetDevice only.
         // Check direction before activating. Shared-mode engine conversion
@@ -141,10 +184,10 @@ impl Source {
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             let format = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
-                nChannels: 2,
+                nChannels: channels,
                 nSamplesPerSec: RATE as u32,
-                nAvgBytesPerSec: 4 * RATE as u32,
-                nBlockAlign: 4,
+                nAvgBytesPerSec: 2 * u32::from(channels) * RATE as u32,
+                nBlockAlign: 2 * channels,
                 wBitsPerSample: 16,
                 cbSize: 0,
             };
@@ -157,6 +200,7 @@ impl Source {
             Ok(Self {
                 capture: client.GetService()?,
                 client,
+                mono: (channels == 1).then(Vec::new),
                 volume,
                 queue: Queue::default(),
             })
@@ -168,7 +212,7 @@ impl Source {
         for _ in 0..256 {
             let (mut data, mut frames, mut flags, mut stamp) = (std::ptr::null_mut(), 0, 0, 0);
             // SAFETY: Single consumer on the service thread. Outputs are live.
-            // Successful nonempty packets have frames * 4 readable bytes
+            // Successful nonempty packets have frames * 2 * channels readable bytes
             // until release, except silent packets whose data we never touch.
             // Copy synchronously and always release before propagating errors.
             unsafe {
@@ -189,6 +233,10 @@ impl Source {
                 } else {
                     let samples = if silent {
                         None
+                    } else if let Some(expanded) = &mut self.mono {
+                        let mono = std::slice::from_raw_parts(data.cast::<i16>(), frames as usize);
+                        stereo(mono, expanded);
+                        Some(expanded.as_slice())
                     } else {
                         Some(std::slice::from_raw_parts(
                             data.cast::<Stereo>(),
@@ -206,6 +254,11 @@ impl Source {
         }
         Err(failure(E_FAIL.into()))
     }
+}
+
+fn stereo(mono: &[i16], expanded: &mut Vec<Stereo>) {
+    expanded.clear();
+    expanded.extend(mono.iter().map(|&sample| [sample; 2]));
 }
 
 // WASAPI supplies QPC positions already expressed in 100 ns units.
@@ -314,7 +367,16 @@ pub struct Mix {
 }
 
 impl Mix {
+    #[cfg(test)]
     pub fn start(system: Option<(&str, u8)>, mic: Option<(&str, u8)>) -> Result<Self, String> {
+        Self::start_unless(system, mic, || false)?.ok_or_else(|| failure(E_INVALIDARG.into()))
+    }
+
+    pub fn start_unless(
+        system: Option<(&str, u8)>,
+        mic: Option<(&str, u8)>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<Self>, String> {
         let mut sources = [None, None];
         for (is_mic, choice) in [(false, system), (true, mic)] {
             if let Some((id, volume)) = choice {
@@ -322,8 +384,18 @@ impl Mix {
                     return Err(failure(E_INVALIDARG.into()));
                 }
                 if volume != 0 {
+                    if cancelled() {
+                        return Ok(None);
+                    }
                     sources[usize::from(is_mic)] =
-                        Some(Source::open(is_mic, id, volume).map_err(failure)?);
+                        Some(Source::open(is_mic, id, volume).map_err(|error| {
+                            let source = if is_mic {
+                                tr(("Microphone setup", "Настройка микрофона"))
+                            } else {
+                                tr(("System audio setup", "Настройка системного звука"))
+                            };
+                            format!("{source} · {}", failure(error))
+                        })?);
                 }
             }
         }
@@ -333,16 +405,22 @@ impl Mix {
         unsafe {
             QueryPerformanceFrequency(&mut frequency).map_err(failure)?;
             for source in sources.iter().flatten() {
-                source.client.Start().map_err(failure)?;
+                if cancelled() {
+                    return Ok(None);
+                }
+                source
+                    .client
+                    .Start()
+                    .map_err(|error| format!("IAudioClient::Start · {}", failure(error)))?;
             }
             QueryPerformanceCounter(&mut counter).map_err(failure)?;
         }
         let epoch = (i128::from(counter) * i128::from(TICKS) / i128::from(frequency)) as i64;
-        Ok(Self {
+        Ok(Some(Self {
             sources,
             epoch,
             cursor: -DELAY,
-        })
+        }))
     }
 
     /// Peak magnitude per source (system, microphone) in the latest read. Measure
@@ -412,7 +490,7 @@ impl SoftwarePair {
     ) -> Result<MixedBlock, String> {
         let mut output = vec![0; 2 * count];
         for (i, q) in self.0.iter_mut().enumerate() {
-            if !(i == 1 && lost) {
+            if gains[i] != 0 && !(i == 1 && lost) {
                 let frames: Vec<_> = (start..start + count)
                     .map(|t| [crate::loop_fixture::tone((t % RATE) as u32, i as u32 + 1); 2])
                     .collect();
@@ -439,7 +517,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mono_capture_preserves_timing_polarity_and_gain_in_both_channels() {
+        let mut samples = vec![[1, 2]; 12];
+        stereo(&[0, i16::MIN, 600, -900], &mut samples);
+        let mut queue = Queue::default();
+        queue.append(0, Some(0), false, 4, Some(&samples)).unwrap();
+        let mut output = [0; 8];
+        queue.mix(&mut output, 50);
+        assert_eq!(output, [0, 0, -16384, -16384, 300, 300, -450, -450]);
+        assert_eq!((queue.peak, queue.packets), (16384, 1));
+    }
+
+    #[test]
     fn no_source_never_opens_audio() {
+        assert!(
+            Mix::start_unless(None, Some(("unused", 100)), || true)
+                .unwrap()
+                .is_none()
+        );
         let mut mix = Mix::start(None, Some(("muted", 0))).unwrap();
         assert!(mix.sources.iter().all(Option::is_none));
         assert_eq!(mix.peaks(), [0; 2]);

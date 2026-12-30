@@ -1,32 +1,32 @@
-Kirizen Home for Windows · Главная Kirizen для Windows
+# Kirizen 0.2.0 · Early access
 
-| Download · Скачать | Platform · Платформа |
-|---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.1.7 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.7/kirizen-0.1.7-windows-x64-portable.zip) | Windows 11 x64 · v0.1.7 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.1.6 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.1.6/kirizen-0.1.6-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.1.6 |
+This update builds on [v0.1.7](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.7).
 
-## English · Early access
+## What changes on Windows 11 x64
 
-Open **Kirizen** from Start or double-click `kirizen.exe` in Explorer. Home brings capture, recording, editing, history, settings and updates into one window. See the active shortcut and start or stop the background listener without changing what happens at sign-in. Closing Home leaves an active listener running.
+- **Capture starts immediately.** Hide sensitive material across your displays before opening Kirizen. Press **1** for screenshots, **2** for recording, **Ctrl+,** for settings or **Esc** to cancel. Use `kirizen.exe --home` to open the old launcher.
+- **Release to copy.** Choose **Ctrl+E** to edit before drawing, or press **Space** before dragging to fine-tune the selection with arrows and finish with **Enter**. **Ctrl+S** toggles automatic saving for Copy. Settings can remember your action and saving preference independently.
+- **Reopen the original screenshot.** Click a Windows quick-copy notification to edit that image after replacing the clipboard. The temporary encrypted copy can expire early under storage pressure and lasts up to an hour. New profiles enable notifications. Explicit previous preferences carry over. Windows may suppress banners.
+- **Record from the same toolbar.** Select a region or monitor, adjust the bounds and choose Start. MP4 supports optional sound. GIF is silent. The click-through outline marks the area. Drag the status to move the panel or click the double chevrons to collapse or expand it. Pause and Stop shortcuts remain available in compact mode.
+- **Save, copy or both.** After a successful copy, paste the finished file into Explorer with **Ctrl+V**. A permanent save notification can select the file in Explorer. **T → Delivery and panel** controls copying, automatic saving, temporary storage and visibility. **Files and shortcuts** shows the destination, normally Videos\Kirizen, and filename template. If copying fails after finalization, use the warning path to recover the file.
+- **Editor and desktop integration.** The editor has revised drawing controls and slider repainting. Windows dialogs and icons have been refreshed. Installed and portable windows use separate taskbar groups. Startup settings check which copy owns the sign-in entry.
 
-**Installed on Windows? Download Setup manually this time.** Save your work, back up your profile, stop the listener and close Kirizen. Run the linked installer in the same folder and with the same installation scope. Normal Setup updates the uninstaller and replaces the old shortcuts with one Start entry and an optional desktop shortcut. It preserves user-modified links. Older installed copies won’t offer this migration in Settings.
+## Packages
 
-**Portable** users on v0.1.6 can choose **Settings → About → Check for updates**. Stop the listener and close other Kirizen windows before applying the update. For a manual upgrade, extract the ZIP to a fresh folder and copy your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` before launch. Keep the original folder.
+Windows 11 x64 users can run `kirizen-0.2.0-windows-x64-manual-setup.exe` or extract `kirizen-0.2.0-windows-x64-portable.zip`. For experimental Linux x86-64 choose `kirizen-0.2.0-experimental-linux-x86_64.AppImage` or `kirizen-0.2.0-experimental-linux-x86_64-full.tar.xz`. These notes supersede evaluation labels and earlier package names in the bundled guides. Use trusted downloads and verify the release checksums.
 
-**Linux** stays on [v0.1.6](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6). Use that release’s signed catalog for both experimental downloads. Native desktop qualification remains pending.
+## Before upgrading from v0.1.7
 
-**Verification.** Use the [verification guide](https://github.com/Mai-kun/Kirizen/blob/v0.1.7/docs/DISTRIBUTION.md#trust) to check the Ed25519 signature on `update.json` and compare the file name, size and SHA-256. Windows executables lack Authenticode signatures. Respect Windows security warnings. The verified packages retain the original guide. These notes supersede its private evaluation label, update instructions and installer filename.
+Close all Kirizen windows and quit the listener with **Ctrl+Alt+F9**. If Setup reports a locked file, close the program using it before trying again. Setup stages the complete replacement before changing installed program files. If replacement is interrupted, Kirizen may display a recovery warning instead of opening. Keep the installation folder intact, close the warning and run the same verified Setup again. Never remove the pending update folder manually. The version displayed in Installed apps can still say 0.1.7 while some files have changed. Preserve the affected folder and your profile separately. Restore the pre-upgrade snapshot or rerun the same verified installer to repair the installation. Keep any unidentified temporary files until recovery is complete. An older installer refuses an in-place downgrade.
 
-## Русский · Ранний доступ
+Keep an offline copy of the old package, profile, history and recordings. For installed copies, use manual Setup in the same scope and directory. Extract Portable separately and migrate a copy of your profile. Keep one listener active. Roll back with the pre-upgrade snapshot or untouched portable folder and original preferences. Earlier readers can reject new settings. Windows programs lack Authenticode signatures. Do not rely on an unsigned update offer.
 
-Откройте **Kirizen** в меню «Пуск» или дважды щёлкните `kirizen.exe` в Проводнике. На главной странице собраны снимки экрана, запись, редактор, история, настройки и обновления. Здесь можно посмотреть действующее сочетание клавиш, включить или выключить фоновый режим, не меняя автозапуск. При закрытии главного окна фоновый режим продолжает работать.
+Review **Capture** and **Recording** before use. Old screenshot Save and Both actions become Copy with auto-save. Ask and OCR completion choices become Copy, with OCR available on **O**. Older recorder profiles without a copy setting gain file copying while retaining permanent output. A fresh profile starts with permanent saving off, even if Videos\Kirizen already exists. Explicit settings from earlier previews survive migration.
 
-**Если Kirizen установлен в Windows, на этот раз скачайте установщик вручную.** Сохраните работу, сделайте резервную копию профиля, остановите фоновый режим и закройте Kirizen. Запустите установщик по ссылке выше, выберите прежнюю папку и ту же область установки. Установщик обновит программу удаления и заменит старые ярлыки одним пунктом в меню «Пуск». По желанию можно добавить ярлык на рабочий стол. Изменённые пользователем ярлыки сохранятся. В настройках прежней установленной версии это обновление не появится.
+Clipboard-only videos are ordinary local files under `%LOCALAPPDATA%\Kirizen\RecordingClipboard`. Paste them into permanent storage before changing the clipboard. Later use can reclaim inactive delivered files after 24 hours, or after 15 minutes under pressure. Manual cleanup can reclaim eligible copies sooner. Active references, uncertain delivery and permanent saves remain protected.
 
-**Переносная версия.** В v0.1.6 откройте **Настройки → О программе → Проверить обновления**. Перед установкой остановите фоновый режим и закройте остальные окна Kirizen. Для обновления вручную распакуйте ZIP в новую папку. До первого запуска перенесите свои файлы `settings.ini`, `recorder.ini` и папку `Kirizen-History-v1`, если они есть. Сохраните исходную папку.
+## Platforms and limits
 
-**Linux** остаётся на [v0.1.6](https://github.com/Mai-kun/Kirizen/releases/tag/v0.1.6). Для обоих экспериментальных пакетов используйте подписанный каталог того выпуска. Проверка в реальных графических средах Linux ещё не завершена.
-
-**Проверка файлов.** По [инструкции](https://github.com/Mai-kun/Kirizen/blob/v0.1.7/docs/DISTRIBUTION.md#trust) проверьте подпись Ed25519 файла `update.json`, затем сверьте имя, размер и SHA-256 пакета. У программ Windows нет подписи Authenticode. Учитывайте предупреждения системы. В проверенных пакетах сохранено исходное руководство. Эти примечания заменяют его пометку о закрытой сборке, указания по обновлению и имя установщика.
+- Windows package targets are manual Setup and Portable ZIP. The recorder requires Media Foundation even for GIF. Physical microphone coverage and mixed-DPI behavior remain unqualified. Protected content can appear masked. Verify output before relying on it.
+- A short preview comparison on one machine measured about 47 FPS with cursor capture and 60 without. Capture paths and scheduling differed. These values do not predict performance on another desktop.
+- Linux x86-64 targets remain experimental AppImage and native full tar.xz. The Windows toolbar, Windows notifications and Explorer integration described above are Windows-specific. Linux recording depends on compatible host FFmpeg and desktop permissions. Native Wayland and X11 graphical qualification remains open.

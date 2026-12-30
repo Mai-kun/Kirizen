@@ -298,7 +298,7 @@ mod dialog {
                 } else {
                     "Could not start check."
                 },
-                MB_OK,
+                MB_ICONERROR,
             );
         }
     }
@@ -362,16 +362,16 @@ mod tests {
         let mut draft = release("1.0.0", true);
         draft["draft"] = true.into();
         let data = serde_json::to_vec(&vec![
-            release("0.2.0", false),
+            release("0.3.0", false),
             draft,
-            release("0.1.10-rc.2", true),
-            release("0.1.10-rc.10", true),
-            release("0.1.9", true),
+            release("0.2.10-rc.2", true),
+            release("0.2.10-rc.10", true),
+            release("0.2.9", true),
         ])
         .unwrap();
         assert_eq!(
             resolve(&data, true, "test").unwrap().unwrap(),
-            (Version::parse("0.1.10-rc.10").unwrap(), "Note".into())
+            (Version::parse("0.2.10-rc.10").unwrap(), "Note".into())
         );
         assert_eq!(
             resolve(&data, false, "test")
@@ -379,7 +379,7 @@ mod tests {
                 .unwrap()
                 .0
                 .to_string(),
-            "0.2.0"
+            "0.3.0"
         );
         assert_eq!(resolve(&data, true, "other"), Ok(None));
     }

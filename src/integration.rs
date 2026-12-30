@@ -50,12 +50,15 @@ pub const SNIPPING_BUSY: u8 = 13;
 pub const INVALID_SETTINGS: u8 = 14;
 pub const CAPTURE_UNAVAILABLE: u8 = 15;
 
-pub fn startup() -> Result<bool> {
-    logon::enabled()
+pub use logon::Startup;
+
+/// Read only. An entry for a different installation is a normal desktop state.
+pub fn startup() -> Startup {
+    logon::inspect()
 }
 
 pub fn capture() -> std::io::Result<()> {
-    worker("--region")
+    launch("kirizen.exe", None)
 }
 pub fn fullscreen() -> std::io::Result<()> {
     worker("--fullscreen")
@@ -79,6 +82,17 @@ pub fn isolated_window() -> std::io::Result<()> {
 pub fn open_history() -> std::io::Result<()> {
     worker("--history")
 }
+pub fn forget_notifications() -> std::io::Result<()> {
+    worker("--notifications-disabled")
+}
+pub fn delivered() {
+    if let Ok(Some(peer)) = peer() {
+        // SAFETY: the live listener is pinned. The only payload is our PID.
+        unsafe {
+            PostMessageW(peer.hwnd, WM_APP + 51, std::process::id() as usize, 0);
+        }
+    }
+}
 fn worker(arg: &str) -> std::io::Result<()> {
     launch("kirizen.exe", Some(arg))
 }
@@ -86,15 +100,58 @@ pub fn open_recorder() -> std::io::Result<()> {
     launch("kirizen-recorder.exe", None)
 }
 fn launch(exe: &str, arg: Option<&str>) -> std::io::Result<()> {
+    launch_args(exe, arg, false)
+}
+
+/// Only the checked companion receives the selection and audio preferences.
+pub fn record_selection(
+    start: bool,
+    location: &str,
+    gif: bool,
+    playback: bool,
+    mic: bool,
+    autosave: bool,
+) -> std::io::Result<()> {
+    let flag = |on| if on && !gif { "1" } else { "0" };
+    launch_args(
+        "kirizen-recorder.exe",
+        [
+            if start { "--start" } else { "--capture" },
+            location,
+            if gif { "gif" } else { "mp4" },
+            flag(playback),
+            flag(mic),
+            if autosave { "1" } else { "0" },
+        ],
+        start,
+    )
+}
+
+fn launch_args<'a>(
+    exe: &str,
+    arg: impl IntoIterator<Item = &'a str>,
+    start: bool,
+) -> std::io::Result<()> {
     let path = env::current_exe()?.with_file_name(exe);
     let file = path.symlink_metadata()?;
     if !file.is_file() || file.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
-    let child = Command::new(path).args(arg).spawn()?;
+    let mut command = Command::new(path);
+    command.args(arg);
+    if start {
+        command.stdin(std::process::Stdio::piped());
+    }
+    let mut child = command.spawn()?;
     // SAFETY: offer foreground to this specific child.
     unsafe {
         AllowSetForegroundWindow(child.id());
+    }
+    // A command line copied from a running process remains inert on its
+    // own. Only an explicit Start gesture sends the one-shot handoff.
+    if let Some(mut pipe) = child.stdin.take() {
+        use std::io::Write;
+        pipe.write_all(b"KirizenStart1\n")?;
     }
     Ok(())
 }
@@ -121,12 +178,20 @@ fn unavailable() -> &'static str {
 }
 
 fn peer() -> Result<Option<Peer>> {
+    local_listener(false)
+}
+
+fn local_listener(allow_foreign: bool) -> Result<Option<Peer>> {
     // SAFETY: class name is static, no title filter.
     let hwnd = unsafe { FindWindowW(w!("KirizenListener"), null()) };
     if hwnd.is_null() {
         return Ok(None);
     }
-    identify(hwnd, listener()?).map(Some)
+    let local = identify(hwnd, listener()?)?;
+    if local.is_none() && !allow_foreign {
+        return Err(unavailable());
+    }
+    Ok(local)
 }
 
 /// Never route an installed launcher to another portable profile, or vice versa.
@@ -142,11 +207,11 @@ pub fn existing_ui(home: bool) -> Option<(HWND, OwnedHandle)> {
     if hwnd.is_null() {
         return None;
     }
-    let p = identify(hwnd, env::current_exe().ok()?).ok()?;
+    let p = identify(hwnd, env::current_exe().ok()?).ok()??;
     Some((p.hwnd, p._process))
 }
 
-fn identify(hwnd: HWND, expected: PathBuf) -> Result<Peer> {
+fn identify(hwnd: HWND, expected: PathBuf) -> Result<Option<Peer>> {
     // SAFETY: class name is static, PID and path buffers are caller-owned.
     // Keep the process pinned until after the command. No remote memory access.
     unsafe {
@@ -167,17 +232,19 @@ fn identify(hwnd: HWND, expected: PathBuf) -> Result<Peer> {
         let mut len = buf.len() as u32;
         let mut current = 0;
         if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) == 0
-            || OsString::from_wide(&buf[..len as usize]) != expected
             || GetWindowThreadProcessId(hwnd, &mut current) == 0
             || pid != current
         {
             return Err(unavailable());
         }
-        Ok(Peer {
+        if OsString::from_wide(&buf[..len as usize]) != expected {
+            return Ok(None);
+        }
+        Ok(Some(Peer {
             hwnd,
             pid,
             _process: process,
-        })
+        }))
     }
 }
 
@@ -360,12 +427,15 @@ fn start(from_hub: bool) -> Result<()> {
 /// A failed registration leaves the old binding live. Roll back saved preferences
 /// using the same stale-write protection. Never infer startup consent from disk.
 pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Result<()> {
-    let active = peer()?;
+    // A verified different installation does not own this nonresident
+    // profile. Never stop or reload its listener. Unknown identities and
+    // attempts to register a competing listener still fail closed.
+    let active = local_listener(!next.resident)?;
 
     if next.resident && active.is_none() {
         listener()?;
     }
-    config::save(previous, next).map_err(|e| match e {
+    let rollback = config::save_for_apply(previous, next).map_err(|e| match e {
         config::ConfigError::Invalid => tr(key::CHECK_THE_SHORTCUT_COLOR_AND),
         _ => tr(key::CANNOT_SAVE_REOPEN_SETTINGS_AND),
     })?;
@@ -382,7 +452,7 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
         }
     })();
     if let Err(failure) = result {
-        let disk = config::save(next, previous);
+        let disk = config::save(next, &rollback);
         let restored = changed.is_none_or(|value| logon::change(!value).is_ok());
         if disk.is_err() || !restored {
             return Err(tr(key::SOME_CHANGES_MAY_REMAIN_REOPEN));

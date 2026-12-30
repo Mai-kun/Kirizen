@@ -2,7 +2,10 @@
 use crate::file::{Finalized, failed};
 use gif::{Encoder, Frame, Repeat};
 use std::{fs::File, io::BufWriter, os::windows::fs::OpenOptionsExt, path::Path};
-use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::DELETE};
+use windows_sys::Win32::{
+    Foundation::GENERIC_WRITE,
+    Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES},
+};
 
 pub struct Animation {
     stream: Encoder<BufWriter<File>>,
@@ -11,15 +14,22 @@ pub struct Animation {
     speed: i32,
 }
 impl Animation {
-    pub fn open(path: &Path, w: u32, h: u32, quality: bool) -> Result<Self, String> {
+    pub fn open(
+        path: &Path,
+        w: u32,
+        h: u32,
+        quality: bool,
+        recovery: &crate::file::Recovery,
+    ) -> Result<Self, String> {
         let (w, h) = (w as u16, h as u16);
         let file = File::options()
-            .access_mode(GENERIC_WRITE | DELETE)
+            .access_mode(GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES)
             .create_new(true)
             .write(true)
             .share_mode(0)
             .open(path)
-            .map_err(|_| failed())?;
+            .map_err(crate::file::create_error)?;
+        recovery.created(path, &file);
         let mut stream = Encoder::new(BufWriter::new(file), w, h, &[]).map_err(|_| failed())?;
         stream.set_repeat(Repeat::Infinite).map_err(|_| failed())?;
         Ok(Self {

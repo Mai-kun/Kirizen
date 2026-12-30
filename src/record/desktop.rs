@@ -12,7 +12,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{E_ACCESSDENIED, E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, HMODULE},
+        Foundation::{E_ACCESSDENIED, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, HMODULE},
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
             Direct3D11::*,
@@ -86,9 +86,25 @@ pub(crate) mod timeline {
 
 fn failure(error: windows::core::Error) -> String {
     let message = match error.code() {
-        E_ACCESSDENIED => tr((
-            "Screen capture denied or protected content detected.",
-            "Захват экрана запрещён или обнаружено защищённое содержимое.",
+        E_ACCESSDENIED | DXGI_ERROR_ACCESS_DENIED => tr((
+            "Windows denied access during screen capture.",
+            "Windows отказала в доступе при захвате экрана.",
+        )),
+        DXGI_ERROR_ACCESS_LOST | DXGI_ERROR_SESSION_DISCONNECTED => tr((
+            "The display or desktop session changed. Select the area again.",
+            "Изменился экран или сеанс рабочего стола. Выберите область заново.",
+        )),
+        DXGI_ERROR_NOT_FOUND | DXGI_ERROR_NOT_CURRENTLY_AVAILABLE => tr((
+            "The selected display is unavailable for capture.",
+            "Выбранный экран недоступен для записи.",
+        )),
+        DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET | DXGI_ERROR_DEVICE_HUNG => tr((
+            "The graphics device stopped responding or was reset.",
+            "Графическое устройство перестало отвечать или было перезапущено.",
+        )),
+        DXGI_ERROR_UNSUPPORTED | E_NOTIMPL => tr((
+            "Screen recording is unavailable with this display configuration.",
+            "Запись экрана недоступна с этой конфигурацией дисплеев.",
         )),
         DXGI_ERROR_WAIT_TIMEOUT => tr((
             "Timed out waiting for the first desktop frame.",
@@ -102,11 +118,15 @@ fn failure(error: windows::core::Error) -> String {
     format!("{message} (0x{:08X})", error.code().0)
 }
 
+fn at(operation: &'static str) -> impl FnOnce(windows::core::Error) -> String {
+    move |error| format!("{operation} · {}", failure(error))
+}
+
 // Only exhaustion of EnumAdapters1 proves that the requested LUID was absent.
 // The same HRESULT from a later output or capture call has a different meaning.
 fn adapter_failure(error: windows::core::Error) -> String {
     if error.code() != DXGI_ERROR_NOT_FOUND {
-        return failure(error);
+        return at("EnumAdapters1")(error);
     }
     let message = tr((
         "Desktop capture failed. Windows cannot find the graphics adapter for this display.",
@@ -186,13 +206,16 @@ fn duplicate(
     adapter: &IDXGIAdapter1,
     device: &ID3D11Device,
     bounds: Rect,
+    operation: &mut &'static str,
 ) -> Native<Option<Output>> {
     let mut index = 0;
     loop {
+        *operation = "EnumOutputs";
         // SAFETY: adapter and outputs are held throughout enumeration.
         let Some(output) = enumerated(index, unsafe { adapter.EnumOutputs(index) })? else {
             return Ok(None);
         };
+        *operation = "IDXGIOutput::GetDesc";
         // SAFETY: owned output, synchronous descriptor query.
         let desc = unsafe { output.GetDesc()? };
         let area = desc.DesktopCoordinates;
@@ -205,6 +228,7 @@ fn duplicate(
                 return Err(DXGI_ERROR_ACCESS_LOST.into());
             }
             let output: IDXGIOutput1 = output.cast()?;
+            *operation = "DuplicateOutput";
             // SAFETY: the device was created on this output's adapter.
             return Ok(Some(Output::Duplicate(unsafe {
                 output.DuplicateOutput(device)?
@@ -384,13 +408,16 @@ impl Grabber {
 
         // SAFETY: typed factory and adapter references are owned on this thread.
         // The validated desktop has at least one path and a single adapter LUID.
-        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(failure)?;
+        let factory: IDXGIFactory1 =
+            unsafe { CreateDXGIFactory1() }.map_err(at("CreateDXGIFactory1"))?;
         let mut index = 0;
         let adapter = loop {
             // SAFETY: live factory, adapter and return-by-value descriptor.
             let adapter = unsafe { factory.EnumAdapters1(index) }.map_err(adapter_failure)?;
             // SAFETY: the retained adapter owns the interface during this query.
-            let id = unsafe { adapter.GetDesc1() }.map_err(failure)?.AdapterLuid;
+            let id = unsafe { adapter.GetDesc1() }
+                .map_err(at("IDXGIAdapter1::GetDesc1"))?
+                .AdapterLuid;
             if (i64::from(id.HighPart) << 32 | i64::from(id.LowPart))
                 == desktop.outputs()[0].adapter
             {
@@ -398,7 +425,17 @@ impl Grabber {
             }
             index += 1;
         };
-        Self::open(desktop, rect, cursor, high_rate, factory, &adapter).map_err(failure)
+        let mut operation = tr(("Capture buffer", "Буфер захвата"));
+        Self::open(
+            desktop,
+            rect,
+            cursor,
+            high_rate,
+            factory,
+            &adapter,
+            &mut operation,
+        )
+        .map_err(|error| at(operation)(error))
     }
 
     fn open(
@@ -408,6 +445,7 @@ impl Grabber {
         high_rate: bool,
         factory: IDXGIFactory1,
         adapter: &IDXGIAdapter1,
+        operation: &mut &'static str,
     ) -> Native<Self> {
         let [x, y, r, b] = rect;
         let layout = Layout::packed(x.abs_diff(r), y.abs_diff(b)).map_err(|_| E_INVALIDARG)?;
@@ -418,6 +456,7 @@ impl Grabber {
         previous.resize(layout.byte_len(), 0);
 
         let (mut device, mut context) = (None, None);
+        *operation = "D3D11CreateDevice";
         // SAFETY: explicit adapter with UNKNOWN driver type, separate writable
         // slots receive owned COM references. Only this worker uses the context.
         unsafe {
@@ -436,6 +475,7 @@ impl Grabber {
         let device = device.ok_or(E_FAIL)?;
         let context = context.ok_or(E_FAIL)?;
         let mut wrapper = if use_compositor(cursor, rect, desktop.outputs()) {
+            *operation = tr(("WGC device", "Устройство WGC"));
             Some(compositor::Device::open(&device, &context)?)
         } else {
             None
@@ -469,11 +509,12 @@ impl Grabber {
                 ..Default::default()
             };
             let mut stage = None;
+            *operation = "CreateTexture2D";
             // SAFETY: writable output slot. The crop is fully overwritten
             // from a real present before the first CPU map.
             unsafe { device.CreateTexture2D(&desc, None, Some(&mut stage))? };
             let duplication = if wrapper.is_none() {
-                duplicate(adapter, &device, path.bounds)?
+                duplicate(adapter, &device, path.bounds, operation)?
             } else {
                 None
             };
@@ -483,13 +524,15 @@ impl Grabber {
                 let wrapper = match &mut wrapper {
                     Some(active) => active,
                     slot @ None if desktop.outputs().len() == 1 => {
+                        *operation = tr(("WGC device", "Устройство WGC"));
                         slot.insert(compositor::Device::open(&device, &context)?)
                     }
                     None => return Err(DXGI_ERROR_NOT_FOUND.into()),
                 };
+                *operation = "GetMonitorInfoW";
                 let (monitor, size) = capture_monitor(path.bounds)?;
                 Output::Compositor(compositor::Session::start(
-                    wrapper, monitor, size, cursor, high_rate,
+                    wrapper, monitor, size, cursor, high_rate, operation,
                 )?)
             };
             parts.push(Part {
@@ -502,6 +545,7 @@ impl Grabber {
                 accumulated: std::cell::Cell::new(0),
             });
         }
+        *operation = "QueryDisplayConfig";
         if kirizen::windows::discover().as_ref() != Ok(desktop) {
             return Err(DXGI_ERROR_ACCESS_LOST.into());
         }
@@ -572,9 +616,10 @@ impl Grabber {
         );
         let mut changed = false;
         for part in &self.parts {
+            let mut operation = "Direct3D11CaptureFrame";
             changed |= part
-                .acquire(&self.context, &mut self.pointer, wait)
-                .map_err(failure)?;
+                .acquire(&self.context, &mut self.pointer, wait, &mut operation)
+                .map_err(|error| at(operation)(error))?;
         }
         // SAFETY: factory retained on this worker. Invalidate cached frames on loss.
         if !unsafe { self.factory.IsCurrent() }.as_bool() {
@@ -606,7 +651,7 @@ impl Grabber {
                 #[cfg(all(feature = "timing", test))]
                 prefix.as_mut(),
             )
-            .map_err(failure)?;
+            .map_err(at("ID3D11DeviceContext::Map"))?;
         }
         #[cfg(all(feature = "timing", test))]
         {
@@ -615,7 +660,7 @@ impl Grabber {
         if self.compositor.is_none() {
             self.pointer
                 .draw(self.rect, self.stride, dst)
-                .map_err(failure)?;
+                .map_err(at("DXGI_OUTDUPL_POINTER_SHAPE_INFO"))?;
         }
         #[cfg(not(all(feature = "timing", test)))]
         let fresh = self.first || self.previous.as_slice() != dst;
@@ -634,6 +679,21 @@ impl Grabber {
         }
         Ok(fresh)
     }
+}
+
+/// Called only after AcquireNextFrame succeeds. ProtectedContentMaskedOut
+/// describes the image DXGI has already filtered for this whole output.
+/// Preserve that exact surface, masks included. Never try another source.
+/// A pointer-only event supplies no replacement desktop image.
+fn process_present(
+    info: &DXGI_OUTDUPL_FRAME_INFO,
+    copy_surface: impl FnOnce() -> Native<()>,
+) -> Native<bool> {
+    if info.LastPresentTime == 0 {
+        return Ok(info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize != 0);
+    }
+    copy_surface()?;
+    Ok(true)
 }
 
 impl Part {
@@ -667,6 +727,7 @@ impl Part {
         context: &ID3D11DeviceContext,
         pointer: &mut Pointer,
         wait: FrameWait,
+        operation: &mut &'static str,
     ) -> Native<bool> {
         let duplication = match &self.output {
             Output::Compositor(session) => {
@@ -678,6 +739,7 @@ impl Part {
         loop {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
+            *operation = "AcquireNextFrame";
             let ms = wait.dxgi_ms(Instant::now())?;
             // SAFETY: exclusive worker, no frame outstanding, writable result slots.
             if let Err(e) = unsafe { duplication.AcquireNextFrame(ms, &mut info, &mut resource) } {
@@ -690,24 +752,24 @@ impl Part {
             let result = (|| -> Native<bool> {
                 #[cfg(all(feature = "timing", test))]
                 timeline::mark("dxgi", info.LastPresentTime.max(0) as u64);
-                if info.ProtectedContentMaskedOut.as_bool() {
-                    return Err(E_ACCESSDENIED.into());
-                }
+                *operation = "GetFramePointerShape";
                 pointer.update(duplication, self.bounds, &info)?;
-                if info.LastPresentTime == 0 {
-                    return Ok(info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize != 0);
-                }
-                #[cfg(all(feature = "timing", test))]
-                self.accumulated
-                    .set(self.accumulated.get() + u64::from(info.AccumulatedFrames));
-                let image: ID3D11Texture2D = resource.as_ref().ok_or(E_FAIL)?.cast()?;
-                self.copy(context, &image)?;
-                Ok(true)
+                process_present(&info, || {
+                    #[cfg(all(feature = "timing", test))]
+                    self.accumulated
+                        .set(self.accumulated.get() + u64::from(info.AccumulatedFrames));
+                    *operation = "ID3D11Texture2D";
+                    let image: ID3D11Texture2D = resource.as_ref().ok_or(E_FAIL)?.cast()?;
+                    self.copy(context, &image)
+                })
             })();
             drop(resource);
             // SAFETY: exactly one matching acquire. All fallible uses of the
             // surface above finish before releasing, including error paths.
-            unsafe { duplication.ReleaseFrame()? };
+            if let Err(error) = unsafe { duplication.ReleaseFrame() } {
+                *operation = "ReleaseFrame";
+                return Err(error);
+            }
             let changed = result?;
             if !first || info.LastPresentTime != 0 {
                 return Ok(changed);
@@ -1168,8 +1230,50 @@ mod tests {
             failure(DXGI_ERROR_NOT_FOUND.into())
         );
         for code in [E_ACCESSDENIED, DXGI_ERROR_ACCESS_LOST, E_FAIL] {
-            assert_eq!(adapter_failure(code.into()), failure(code.into()));
+            assert_eq!(
+                adapter_failure(code.into()),
+                at("EnumAdapters1")(code.into())
+            );
         }
+    }
+
+    #[test]
+    fn access_denial_keeps_its_operation_without_diagnosing_content() {
+        let start = at("DuplicateOutput")(E_ACCESSDENIED.into());
+        let read = at("AcquireNextFrame")(E_ACCESSDENIED.into());
+        assert!(start.starts_with("DuplicateOutput"));
+        assert!(read.starts_with("AcquireNextFrame"));
+        assert!(read.ends_with("(0x80070005)"));
+        assert!(!read.contains("protected") && !read.contains("защищён"));
+        assert!(
+            at("CreateForMonitor")(DXGI_ERROR_NOT_FOUND.into()).contains(tr((
+                "The selected display is unavailable for capture.",
+                "Выбранный экран недоступен для записи."
+            )))
+        );
+    }
+
+    #[test]
+    fn masked_present_keeps_the_os_surface_and_propagates_real_denials() {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO {
+            ProtectedContentMaskedOut: true.into(),
+            LastPresentTime: 123,
+            ..Default::default()
+        };
+        let mut destination = [255; 4];
+        assert!(
+            process_present(&info, || {
+                destination.copy_from_slice(&[0, 0, 42, 0]);
+                Ok(())
+            })
+            .unwrap()
+        );
+        assert_eq!(destination, [0, 0, 42, 0]);
+        let denial = process_present(&info, || Err(E_ACCESSDENIED.into())).unwrap_err();
+        assert_eq!(denial.code(), E_ACCESSDENIED);
+        info.LastPresentTime = 0;
+        info.LastMouseUpdateTime = 456;
+        assert!(process_present(&info, || panic!("pointer only")).unwrap());
     }
 
     #[test]

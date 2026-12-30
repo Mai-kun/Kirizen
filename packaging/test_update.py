@@ -17,7 +17,7 @@ import rehearse_update as update
 
 
 NOW = 1800000000
-NEW = '0.2.0'
+NEW = '0.3.0'
 USER_DATA = {
     'settings.ini': b'language=ru', 'recorder.ini': b'mic=off',
     'Kirizen-History-v1/entry.png': b'synthetic history', 'unrelated.txt': b'keep',
@@ -271,14 +271,14 @@ class Rehearsal(unittest.TestCase):
     def test_signed_metadata_still_requires_exact_identity(self):
         for key, value in [('arch', 'arm64'), ('format', 'msi'), ('name', '../outside'),
                            ('platform', 'linux'), ('size', True), ('sha256', 'x' * 64),
-                           ('publisher', 'production'), ('version', '0.2.0-beta'), ('schema', 1)]:
+                           ('publisher', 'production'), ('version', '0.3.0-beta'), ('schema', 1)]:
             with self.subTest(key=key):
                 doc = json.loads(self.raw)
                 (doc if key in doc else doc['artifacts'][0])[key] = value
                 raw = json.dumps(doc).encode()
                 with self.assertRaises(ValueError):
                     update.verify(raw, self.sign(raw), self.key, NOW)
-        raw = b'{"version":"0.2.0",' + self.raw[1:]
+        raw = b'{"version":"0.3.0",' + self.raw[1:]
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
             update.verify(raw, self.sign(raw), self.key, NOW)
 

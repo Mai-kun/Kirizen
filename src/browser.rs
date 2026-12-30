@@ -431,6 +431,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 });
             }
             WM_DPICHANGED if lp != 0 => {
+                kirizen::identity::resize(hwnd, wp as u16 as u32);
                 let bounds = *(lp as *const RECT);
                 let dpi = (wp as u16).clamp(96, 960) as i32;
                 COLORS.set(Some((colors, dpi)));
@@ -855,9 +856,7 @@ impl Window {
                             "Удалить снимок из истории? Другие копии могут остаться.",
                         ))
                     };
-                    if kirizen::notice::show(question, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
-                        == IDYES
-                    {
+                    if kirizen::notice::delete(question) {
                         let result = if request == CLEAR {
                             history::clear()
                         } else {
@@ -1094,6 +1093,7 @@ pub fn show(settings: &Settings) -> Result<Option<OwnedImage>, &'static str> {
             )?;
         }
         window.rescale()?;
+        kirizen::identity::attach(h);
         ShowWindow(h, SW_NORMAL);
         SetForegroundWindow(h);
         SetFocus(list);

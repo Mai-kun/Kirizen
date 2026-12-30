@@ -127,7 +127,7 @@ from manifest132 import create
 import rehearse_update as recipes
 from unittest.mock import patch
 base=Path(sys.argv[1])
-names=recipes.targets("0.2.0")
+names=recipes.targets("0.3.0")
 kind,arch,filename=names["native"]
 names["native"]=(kind,arch,filename.replace(".tar.xz","-full.tar.xz"))
 def executable(kind,version):
@@ -136,8 +136,8 @@ def executable(kind,version):
         data["kirizen"]=Path("/usr/bin/true").read_bytes()
     return data
 with patch.object(recipes,"targets",return_value=names),patch("test_update.synthetic_files",executable):
-    files=make_release(base/'release','0.2.0')
-create(base/'release','0.2.0',['full' if k=='native' else k for k in files],'Test only')
+    files=make_release(base/'release','0.3.0')
+create(base/'release','0.3.0',['full' if k=='native' else k for k in files],'Test only')
 (base/'package').write_bytes(files['portable' if sys.platform=='win32' else 'native'].read_bytes())
 (base/'update.json').write_bytes((base/'release/update.json').read_bytes())"#;
     assert!(
@@ -371,8 +371,10 @@ create(base/'release','0.2.0',['full' if k=='native' else k for k in files],'Tes
                     .success()
             );
             for _ in 0..200 {
-                if fs::read(&copy).is_ok_and(|v| v == new[new.len() - 2].1)
-                    && lock(&root, false).is_ok()
+                // Do not open the executable for reading during replacement.
+                if fs::metadata(&copy).is_ok_and(|m| m.len() == new[new.len() - 2].1.len() as u64)
+                    && let Ok(_guard) = lock(&root, false)
+                    && fs::read(&copy).is_ok_and(|v| v == new[new.len() - 2].1)
                 {
                     break;
                 }

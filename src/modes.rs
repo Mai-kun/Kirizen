@@ -97,12 +97,12 @@ unsafe extern "system" fn candidate(hwnd: HWND, data: LPARAM) -> i32 {
     }
 }
 
-pub(crate) fn window(d: &Desktop, overlay: HWND) -> Option<Rect> {
+pub(crate) fn window_at(d: &Desktop, overlay: HWND, point: (u32, u32)) -> Option<Rect> {
     let mut search = Search {
         skip: overlay,
         origin: d.origin(),
         layout: d.layout(),
-        point: cursor(d)?,
+        point,
         found: None,
     };
     // SAFETY: the callback borrows only this Search until enumeration returns.

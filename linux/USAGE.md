@@ -1,4 +1,4 @@
-# Kirizen 0.1.6 private evaluation for Linux x86-64
+# Kirizen 0.2.0 private evaluation for Linux x86-64
 
 **Experimental.** Both packages include capture, editing and recording. Recording requires a host /usr/bin/ffmpeg installation. MP4 needs seekable fd output. GIF can also use pipe output. Native desktop qualification is pending. Keep sensitive content out of view during capture.
 
@@ -6,8 +6,8 @@
 
 [Verify the download](https://github.com/Mai-kun/Kirizen/blob/v0.1.1/docs/DISTRIBUTION.md#trust) and run it as an ordinary user. Both formats need [host libraries](DEPENDENCIES.md). Use the host distribution to supply optional dependencies.
 
-- **AppImage** · Run `chmod +x kirizen-0.1.6-experimental-linux-x86_64.AppImage`, then `./kirizen-0.1.6-experimental-linux-x86_64.AppImage --settings`. For the commands below, use that executable path in place of `./kirizen`. Pass `--check-runtime` to check libraries. If your system cannot mount the image, try the native archive.
-- **Native archive** · Extract `kirizen-0.1.6-experimental-linux-x86_64-full.tar.xz` into a fresh local folder you own. Keep the files together. From the extracted directory, run `./check-runtime.sh` and then `./kirizen --settings`.
+- **AppImage** · Run `chmod +x kirizen-0.2.0-experimental-linux-x86_64.AppImage`, then `./kirizen-0.2.0-experimental-linux-x86_64.AppImage --settings`. For the commands below, use that executable path in place of `./kirizen`. Pass `--check-runtime` to check libraries. If your system cannot mount the image, try the native archive.
+- **Native archive** · Extract `kirizen-0.2.0-experimental-linux-x86_64-full.tar.xz` into a fresh local folder you own. Keep the files together. From the extracted directory, run `./check-runtime.sh` and then `./kirizen --settings`.
 
 Open Settings to review, skip or revisit first setup. Command-line capture works without completing setup. The current-session choice starts or stops the listener on Finish or Apply. Changing a live binding requests a restart. Quit older listeners with their own version of Kirizen.
 

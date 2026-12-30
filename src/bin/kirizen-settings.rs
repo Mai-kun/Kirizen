@@ -4,8 +4,8 @@
 
 use kirizen::locale::key;
 use kirizen::{
-    config::{self, Action, Hotkey, Language, Settings, Theme},
-    integration,
+    config::{self, Action, CaptureFormat, CaptureMode, Hotkey, Language, Settings, Theme},
+    integration::{self, Startup},
     locale::{error, set_language, tr},
     smooth::{line, round},
     theme,
@@ -27,10 +27,8 @@ use windows_sys::{
         System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
         UI::{
             Controls::{
-                DRAWITEMSTRUCT,
-                Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW},
-                EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT, ODS_COMBOBOXEDIT, ODS_SELECTED,
-                ODT_COMBOBOX, WM_MOUSELEAVE,
+                DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT,
+                ODS_COMBOBOXEDIT, ODS_SELECTED, ODT_COMBOBOX, WM_MOUSELEAVE,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::{
@@ -56,8 +54,8 @@ const COMMAND: u32 = WM_APP + 1;
 const RETHEME: u32 = WM_APP + 2;
 const RESCALE: u32 = WM_APP + 3;
 const REFRESH: u32 = WM_APP + 4;
-const OPEN_HOME: i32 = 195;
 const LISTENER_STATE: i32 = 196;
+const STARTUP_HELP: i32 = 197;
 const GENERAL: i32 = 100;
 const CAPTURE: i32 = 101;
 const BINDINGS: i32 = 102;
@@ -90,7 +88,7 @@ const STARTUP: i32 = 113;
 const OPEN: i32 = 125;
 const ISOLATED: i32 = 183;
 const HDR_MONITOR: i32 = 184;
-const ACTION_PANEL: i32 = 185;
+const REMEMBER_ACTION: i32 = 185;
 const NEW_CAPTURE: i32 = 186;
 const CHOOSE: i32 = 187;
 const SWATCH: i32 = 188;
@@ -118,8 +116,12 @@ const ACTION: i32 = 120;
 const FOLDER: i32 = 121;
 const HINTS: i32 = 122;
 const NOTICES: i32 = 123;
+const MODE: i32 = 127;
+const AUTO_SAVE: i32 = 128;
+const REMEMBER_AUTO_SAVE: i32 = 129;
 const MODIFIER: i32 = 130;
 const KEY: i32 = 131;
+const FORMAT: i32 = 132;
 const THEME: i32 = 140;
 const ACCENT: i32 = 141;
 const ANIMATIONS: i32 = 142;
@@ -138,14 +140,15 @@ const MODIFIERS: [(u32, &str); 6] = [
 ];
 const LANGUAGES: [Language; 3] = [Language::System, Language::English, Language::Russian];
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-const ACTIONS: [Action; 6] = [
-    Action::Copy,
-    Action::Save,
-    Action::Both,
-    Action::Ask,
-    Action::Edit,
-    Action::Ocr,
+const ACTIONS: [Action; 2] = [Action::Copy, Action::Edit];
+const MODES: [CaptureMode; 5] = [
+    CaptureMode::Region,
+    CaptureMode::Window,
+    CaptureMode::Monitor,
+    CaptureMode::All,
+    CaptureMode::Lasso,
 ];
+const FORMATS: [CaptureFormat; 3] = [CaptureFormat::Png, CaptureFormat::Jpeg, CaptureFormat::Webp];
 const DELAY: i32 = 124;
 const DELAYS: [u8; 4] = [0, 3, 5, 10];
 
@@ -153,15 +156,8 @@ fn keys() -> impl Iterator<Item = u32> {
     (0x70..=0x7a).chain(65..=90).chain(48..=57)
 }
 
-fn action_labels() -> [&'static str; 6] {
-    [
-        tr(key::COPY_LABEL),
-        tr(key::SAVE_PNG_LABEL),
-        tr(key::COPY_AND_SAVE),
-        tr(key::ASK_EVERY_TIME),
-        tr(key::EDIT_LABEL),
-        tr(("Recognize text", "Распознать текст")),
-    ]
+fn action_labels() -> [&'static str; 2] {
+    [tr(key::COPY_LABEL), tr(key::EDIT_LABEL)]
 }
 
 fn update_labels() -> [&'static str; 3] {
@@ -186,6 +182,24 @@ fn scale(value: i32, dpi: u32) -> i32 {
 
 fn ask(_hwnd: HWND, message: &str) -> bool {
     kirizen::notice::show(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES
+}
+
+fn startup_help(state: Startup, setup: bool) -> &'static str {
+    match state {
+        Startup::Foreign => tr((
+            "The Windows startup entry belongs to another copy of Kirizen or was changed outside this app. This copy leaves it untouched. Manage startup from the original installation.",
+            "Запись автозапуска Windows относится к другой копии Kirizen или изменена вручную. Эта копия её не меняет. Настройте автозапуск в исходной установке.",
+        )),
+        Startup::Unavailable => tr((
+            "Startup status is unavailable. Check your Windows permissions and the location of kirizen-listener.exe.",
+            "Состояние автозапуска недоступно. Проверьте права в Windows и расположение файла kirizen-listener.exe.",
+        )),
+        _ if setup => tr((
+            "Finish starts or stops background mode now. Windows sign-in is independent and changes only after confirmation. Press Ctrl+Alt+F9 to quit the listener.",
+            "При завершении настройки фоновый режим включится или выключится. Изменение автозапуска требует отдельного подтверждения. Для выхода нажмите Ctrl+Alt+F9.",
+        )),
+        _ => tr(key::APPLY_STARTS_OR_STOPS_THE),
+    }
 }
 
 // No application pointers cross into the reentrant callback. The paint snapshot
@@ -219,14 +233,16 @@ fn toggle(id: i32) -> bool {
                 | CLIP_CLOUD
                 | PRINT
                 | SNIPPING
-                | ACTION_PANEL
+                | REMEMBER_ACTION
+                | AUTO_SAVE
+                | REMEMBER_AUTO_SAVE
     )
 }
 
 fn combo(id: i32) -> bool {
     matches!(
         id,
-        LANGUAGE | ACTION | DELAY | MODIFIER | KEY | THEME | UPDATES
+        LANGUAGE | ACTION | MODE | FORMAT | DELAY | MODIFIER | KEY | THEME | UPDATES
     )
 }
 
@@ -505,7 +521,7 @@ impl Paint {
             let px = |n| scale(n, self.dpi.max(96));
             let brush = GetStockObject(DC_BRUSH);
             let navigation = matches!(id, GENERAL..=FILES | WELCOME..=REVIEW);
-            let base = if navigation || matches!(id, RECORDER | OPEN_HOME) {
+            let base = if navigation || id == RECORDER {
                 self.surface
             } else {
                 self.background
@@ -675,6 +691,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 PostMessageW(hwnd, RETHEME, 0, 0);
             }
             WM_DPICHANGED if lp != 0 => {
+                kirizen::identity::resize(hwnd, wp as u32 & 0xffff);
                 let bounds = *(lp as *const RECT);
                 SetWindowPos(
                     hwnd,
@@ -715,7 +732,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 SetBkColor(dc, color);
                 SetTextColor(
                     dc,
-                    if id == HELP || home::muted(id) {
+                    if matches!(id, HELP | STARTUP_HELP) || home::muted(id) {
                         style.muted
                     } else {
                         style.text
@@ -740,8 +757,11 @@ struct Control {
 struct Form {
     hwnd: HWND,
     current: Settings,
-    startup: Option<bool>,
+    startup: Startup,
     controls: Vec<Control>,
+    // On a language change, replay the fixed page definitions over their
+    // existing HWNDs. The wizard has its own changing set of controls.
+    relabel_at: Option<usize>,
     fonts: [HFONT; 3],
     initial_resident: bool,
     setup: Option<Setup>,
@@ -775,6 +795,22 @@ impl Form {
         style: u32,
         bounds: [i32; 4],
     ) -> Result<HWND, ()> {
+        if let Some(index) = &mut self.relabel_at {
+            let control = self.controls.get(*index).ok_or(())?;
+            if (control.section, control.id, control.bounds) != (section, id, bounds) {
+                return Err(());
+            }
+            *index += 1;
+            // Never replace edit text, even with an equivalent value. The
+            // native edit owns its caret, selection, scroll and undo stack.
+            if !field(id) && !combo(id) {
+                // SAFETY: this live child copies the label synchronously.
+                if unsafe { SetWindowTextW(control.hwnd, wide(label).as_ptr()) } == 0 {
+                    return Err(());
+                }
+            }
+            return Ok(control.hwnd);
+        }
         // SAFETY: the parent lives on this thread. Native controls copy their
         // text, use an integer child ID and never borrow application state.
         let hwnd = unsafe {
@@ -842,6 +878,13 @@ impl Form {
         x: i32,
         y: i32,
     ) -> Result<(), ()> {
+        let width = match id {
+            UPDATES => 470,
+            ACTION if page == CAPTURE => 184,
+            MODE => 156,
+            DELAY => 106,
+            _ => 210,
+        };
         let hwnd = self.child(
             page,
             id,
@@ -850,10 +893,17 @@ impl Form {
             WS_TABSTOP
                 | WS_VSCROLL
                 | (CBS_DROPDOWNLIST | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED) as u32,
-            [x, y, if id == UPDATES { 470 } else { 210 }, 270],
+            [x, y, width, 270],
         )?;
-        // SAFETY: string combo copies each NUL-terminated item synchronously.
+        // SAFETY: this owned dropdown copies each string synchronously. Its
+        // long key list and other language-independent lists stay untouched.
         unsafe {
+            if self.relabel_at.is_some() {
+                if matches!(id, MODIFIER | KEY | FORMAT) {
+                    return Ok(());
+                }
+                SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
+            }
             for label in labels {
                 if SendMessageW(hwnd, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM) < 0 {
                     return Err(());
@@ -933,13 +983,17 @@ impl Form {
             246,
             startup.unwrap_or(false),
         )?;
-        if startup.is_none() {
-            // SAFETY: this live child is owned by our GUI thread.
-            unsafe {
-                EnableWindow(GetDlgItem(self.hwnd, STARTUP), 0);
-            }
+        // SAFETY: this live child is owned by our GUI thread.
+        unsafe {
+            EnableWindow(GetDlgItem(self.hwnd, STARTUP), startup.is_some() as i32);
         }
-        Ok(())
+        self.text(
+            page,
+            STARTUP_HELP,
+            startup_help(self.startup, page != GENERAL),
+            292,
+            86,
+        )
     }
 
     fn action(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
@@ -947,9 +1001,13 @@ impl Form {
             page,
             0,
             w!("STATIC"),
-            tr(key::ENTER_AFTER_SELECTION),
+            if page == CAPTURE {
+                tr(("Default action", "Действие"))
+            } else {
+                tr(key::DEFAULT_ACTION)
+            },
             0,
-            [236, 87, 220, 23],
+            [236, 87, if page == CAPTURE { 184 } else { 220 }, 23],
         )?;
         self.combo(
             page,
@@ -960,6 +1018,36 @@ impl Form {
             114,
         )?;
         Ok(())
+    }
+
+    fn auto_save(&mut self, page: i32, cfg: &Settings, top: i32) -> Result<(), ()> {
+        self.check(
+            page,
+            AUTO_SAVE,
+            tr((
+                "Auto-save by default on Copy",
+                "Автосохранение при копировании по умолчанию",
+            )),
+            top,
+            cfg.auto_save,
+        )?;
+        self.check(
+            page,
+            REMEMBER_AUTO_SAVE,
+            tr(match cfg.last_auto_save {
+                Some(true) => (
+                    "Remember auto-save · last on",
+                    "Помнить автосохранение · включено",
+                ),
+                Some(false) => (
+                    "Remember auto-save · last off",
+                    "Помнить автосохранение · выключено",
+                ),
+                None => ("Remember auto-save", "Помнить автосохранение"),
+            }),
+            top + 31,
+            cfg.remember_auto_save,
+        )
     }
 
     fn bindings(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
@@ -1136,7 +1224,7 @@ impl Form {
         self.check(
             page,
             ANIMATIONS,
-            tr(key::ANIMATE_SETTINGS_NAVIGATION),
+            tr(("Animate toolbar and settings", "Анимация панели и настроек")),
             277,
             cfg.animations,
         )?;
@@ -1172,14 +1260,7 @@ impl Form {
             tr(("History and files", "История и файлы")),
         ];
         let button = WS_TABSTOP | BS_OWNERDRAW as u32;
-        self.child(
-            0,
-            OPEN_HOME,
-            w!("BUTTON"),
-            tr(("Kirizen Home", "Главная Kirizen")),
-            button,
-            [20, 23, 164, 40],
-        )?;
+        self.child(0, BRAND, w!("STATIC"), "Kirizen", 0, [32, 28, 155, 40])?;
         for (index, title) in pages.into_iter().enumerate() {
             let id = GENERAL + index as i32;
             self.child(
@@ -1196,7 +1277,7 @@ impl Form {
             0,
             RECORDER,
             w!("BUTTON"),
-            tr(("Screen recorder", "Запись экрана")),
+            tr(("Recording", "Видеозапись")),
             button,
             [20, 439, 164, 40],
         )?;
@@ -1209,8 +1290,7 @@ impl Form {
             button,
             [478, 114, 232, 36],
         )?;
-        self.modes(GENERAL, running, cfg.tray, self.startup)?;
-        self.text(GENERAL, HELP, tr(key::APPLY_STARTS_OR_STOPS_THE), 292, 89)?;
+        self.modes(GENERAL, running, cfg.tray, self.startup.editable())?;
         self.child(
             GENERAL,
             LISTENER_STATE,
@@ -1237,19 +1317,58 @@ impl Form {
             CAPTURE,
             0,
             w!("STATIC"),
-            tr(key::DELAY),
+            tr(("Capture mode", "Режим захвата")),
             0,
-            [466, 87, 244, 23],
+            [434, 87, 156, 23],
+        )?;
+        self.combo(
+            CAPTURE,
+            MODE,
+            &[
+                tr(("Region", "Область")),
+                tr(("Window", "Окно")),
+                tr(("Monitor", "Монитор")),
+                tr(("All monitors", "Все экраны")),
+                tr(("Freeform", "Лассо")),
+            ],
+            MODES.iter().position(|v| *v == cfg.mode).ok_or(())?,
+            434,
+            114,
+        )?;
+        self.child(
+            CAPTURE,
+            0,
+            w!("STATIC"),
+            tr(("Delay, s", "Задержка, с")),
+            0,
+            [604, 87, 106, 23],
         )?;
         self.combo(
             CAPTURE,
             DELAY,
-            &[tr(key::NO_DELAY), "3", "5", "10"],
+            &[tr(("Off", "Нет")), "3", "5", "10"],
             DELAYS.iter().position(|v| *v == cfg.delay).ok_or(())?,
-            466,
+            604,
             114,
         )?;
-        self.text(CAPTURE, 0, tr(key::LOCAL_PNG_FOLDER), 161, 23)?;
+        self.check(
+            CAPTURE,
+            REMEMBER_ACTION,
+            tr(key::REMEMBER_CAPTURE_ACTION),
+            155,
+            cfg.remember_action,
+        )?;
+        self.auto_save(CAPTURE, &cfg, 186)?;
+        self.text(
+            CAPTURE,
+            0,
+            tr((
+                r"Auto-save folder · leave blank for Pictures\Kirizen",
+                r"Папка · по умолчанию Изображения\Kirizen",
+            )),
+            251,
+            23,
+        )?;
         self.edit(
             CAPTURE,
             FOLDER,
@@ -1258,35 +1377,24 @@ impl Form {
                 .and_then(|d| d.to_str())
                 .unwrap_or(""),
             236,
-            188,
-            470,
+            275,
+            474,
         )?;
-        self.text(CAPTURE, HELP, tr(key::LEAVE_BLANK_TO_CHOOSE_A), 223, 43)?;
+
         self.check(
             CAPTURE,
             HINTS,
             tr(key::SHOW_SHORTCUT_HINTS_DURING_SELECTION),
-            268,
+            309,
             cfg.hints,
         )?;
         self.check(
             CAPTURE,
             NOTICES,
-            tr(key::NOTIFY_ME_AFTER_COPYING_OR),
-            303,
+            tr(key::NOTIFY_AFTER_CAPTURE),
+            340,
             cfg.notifications,
         )?;
-        self.check(
-            CAPTURE,
-            ACTION_PANEL,
-            tr((
-                "Show action buttons after selection",
-                "Показывать кнопки действий после выделения",
-            )),
-            338,
-            cfg.action_panel,
-        )?;
-
         self.child(
             CAPTURE,
             OPEN,
@@ -1390,8 +1498,8 @@ impl Form {
             FILES,
             0,
             tr((
-                "Automatic PNG name · UTC",
-                "Имя PNG при автосохранении · UTC",
+                "Automatic filename · UTC",
+                "Имя файла при автосохранении · UTC",
             )),
             266,
             22,
@@ -1404,14 +1512,35 @@ impl Form {
             327,
             24,
         )?;
-        self.text(
+        self.child(
             FILES,
             0,
-            tr(("JPEG quality · 1–100", "Качество JPEG · 1–100")),
-            364,
-            22,
+            w!("STATIC"),
+            tr(("File format", "Формат файла")),
+            0,
+            [236, 360, 210, 22],
         )?;
-        self.edit(FILES, QUALITY, &cfg.quality.to_string(), 236, 389, 90)?;
+        self.combo(
+            FILES,
+            FORMAT,
+            &[
+                "PNG",
+                tr(("JPEG · white matte", "JPEG · белый фон")),
+                "WebP",
+            ],
+            FORMATS.iter().position(|v| *v == cfg.format).ok_or(())?,
+            236,
+            386,
+        )?;
+        self.child(
+            FILES,
+            0,
+            w!("STATIC"),
+            tr(("JPEG quality · 1–100", "Качество JPEG · 1–100")),
+            0,
+            [478, 360, 232, 22],
+        )?;
+        self.edit(FILES, QUALITY, &cfg.quality.to_string(), 478, 389, 90)?;
 
         self.child(0, STATUS, w!("STATIC"), "", 0, [236, 447, 194, 30])?;
         self.child(
@@ -1474,7 +1603,7 @@ impl Form {
                 let [x, y, w, h] = control.bounds.map(|v| scale(v, dpi));
                 let font = match control.id {
                     TITLE | BRAND => fonts[1],
-                    HELP | STATUS => fonts[2],
+                    HELP | STARTUP_HELP | STATUS => fonts[2],
                     _ => fonts[0],
                 };
                 SendMessageW(control.hwnd, WM_SETFONT, font as WPARAM, 0);
@@ -1721,7 +1850,14 @@ impl Form {
             onboarded: self.current.onboarded,
             print_screen: self.checked(PRINT),
             snipping_hook: self.checked(SNIPPING),
-            action_panel: self.checked(ACTION_PANEL),
+            action_panel: self.current.action_panel,
+            remember_action: self.checked(REMEMBER_ACTION),
+            last_action: self.current.last_action,
+            auto_save: self.checked(AUTO_SAVE),
+            remember_auto_save: self.checked(REMEMBER_AUTO_SAVE),
+            last_auto_save: self.current.last_auto_save,
+            mode: *MODES.get(self.selected(MODE)).ok_or(invalid)?,
+            format: *FORMATS.get(self.selected(FORMAT)).ok_or(invalid)?,
             clipboard_history: self.checked(CLIP_HISTORY),
             clipboard_cloud: self.checked(CLIP_CLOUD),
             updates: self.policy()?,
@@ -1759,10 +1895,18 @@ impl Form {
                 return Ok(());
             }
         };
-        self.commit(next, self.startup.map(|_| self.checked(STARTUP)))
+        self.commit(next, self.startup.editable().map(|_| self.checked(STARTUP)))
     }
 
-    fn commit(&mut self, next: Settings, requested: Option<bool>) -> Result<(), ()> {
+    fn commit(&mut self, mut next: Settings, requested: Option<bool>) -> Result<(), ()> {
+        // A newly selected default takes effect on the next capture. Do not
+        // resurrect an old toolbar override after turning remembering off.
+        if !next.remember_action || next.action != self.current.action {
+            next.last_action = None;
+        }
+        if !next.remember_auto_save || next.auto_save != self.current.auto_save {
+            next.last_auto_save = None;
+        }
         if next.snipping_hook
             && !self.current.snipping_hook
             && !ask(
@@ -1799,33 +1943,71 @@ impl Form {
         {
             return Ok(());
         }
-        let startup = requested.filter(|v| self.startup.is_some_and(|before| *v != before));
+        let startup =
+            requested.filter(|v| self.startup.editable().is_some_and(|before| *v != before));
         if let Some(enable) = startup {
             let prompt = if enable {
                 tr(key::ALLOW_WINDOWS_TO_START_THE)
             } else {
                 tr(key::REMOVE_THE_KIRIZEN_LISTENER_FROM)
             };
-            if !ask(self.hwnd, prompt) {
+            if !kirizen::notice::confirm(
+                prompt,
+                tr(("Windows startup", "Автозапуск Windows")),
+                if enable {
+                    tr(("Enable startup", "Включить"))
+                } else {
+                    tr(("Disable startup", "Выключить"))
+                },
+                tr(("Cancel", "Отмена")),
+            ) {
                 return Ok(());
             }
         }
         if let Err(message) = integration::apply(&self.current, &next, startup) {
             error(message);
+            if startup.is_some() && self.setup.is_none() {
+                self.refresh_listener();
+            }
             return Ok(());
         }
-        self.startup = startup.or(self.startup);
+        if let Some(enabled) = startup {
+            self.startup = if enabled {
+                Startup::Owned
+            } else {
+                Startup::Off
+            };
+        }
+        let language_changed = self.current.language != next.language;
+        if self.current.notifications && !next.notifications {
+            // Only a committed opt-out requests cleanup, never initialization.
+            let _ = integration::forget_notifications();
+        }
         self.current = next;
-        let section = if self.setup.take().is_some() {
-            GENERAL
+        if self.setup.take().is_some() {
+            // Finish switches from wizard pages to the actual Settings form.
+            self.rebuild(GENERAL)?;
+        } else if language_changed {
+            set_language(self.current.language);
+            // SAFETY: the title is copied by our own top-level window.
+            unsafe {
+                SetWindowTextW(self.hwnd, wide(tr(key::KIRIZEN_SETTINGS)).as_ptr());
+            }
+            self.relabel_at = Some(0);
+            self.populate()?;
+            if self.relabel_at.take() != Some(self.controls.len()) {
+                return Err(());
+            }
         } else {
-            PAINT.get().section
-        };
-        self.rebuild(section)?;
-        // SAFETY: both messages affect live controls on the owning thread.
+            // Edits, toggles, and the live appearance preview already show
+            // the committed values. Refresh only externally mutable state.
+            self.initial_resident = self.checked(RESIDENT);
+            self.refresh_listener();
+        }
+        // SAFETY: the status label belongs to this window. Keep focus and
+        // navigation intact, including when Enter was pressed in an edit.
         unsafe {
             SetDlgItemTextW(self.hwnd, STATUS, wide(tr(key::SAVED)).as_ptr());
-            SetFocus(GetDlgItem(self.hwnd, IDOK));
         }
         Ok(())
     }
@@ -1862,20 +2044,17 @@ impl Form {
             let rgb = if let Some(value) = preset(id) {
                 value
             } else {
-                let mut custom = [0xffffffu32; 16];
-                let mut dialog = CHOOSECOLORW {
-                    lStructSize: size_of::<CHOOSECOLORW>() as u32,
-                    hwndOwner: self.hwnd,
-                    rgbResult: theme::native(self.accent().unwrap_or(self.current.accent)),
-                    lpCustColors: custom.as_mut_ptr(),
-                    Flags: CC_FULLOPEN | CC_RGBINIT,
-                    ..Default::default()
-                };
-                // SAFETY: the owner and all 16 custom colors outlive the modal call.
-                if unsafe { ChooseColorW(&mut dialog) } == 0 {
+                let accent = self.accent().unwrap_or(self.current.accent);
+                let theme = THEMES
+                    .get(self.selected(THEME))
+                    .copied()
+                    .unwrap_or(self.current.theme);
+                let colors = theme::palette(theme, accent);
+                let Some((rgb, _)) = kirizen::picker::choose(self.hwnd, accent, None, colors)
+                else {
                     return Ok(true);
-                }
-                theme::native(dialog.rgbResult)
+                };
+                rgb
             };
             // SAFETY: the edit copies this UTF-16 string synchronously. Its normal
             // EN_CHANGE path updates the preview, including during onboarding.
@@ -1921,36 +2100,27 @@ impl Form {
             }
         }
         match id {
-            OPEN_HOME | NEW_CAPTURE if event == 0 => {
+            NEW_CAPTURE if event == 0 => {
                 // SAFETY: minimize our own window before the child freezes the desktop.
                 unsafe {
                     ShowWindow(self.hwnd, SW_MINIMIZE);
                     DwmFlush();
                 }
-                let launch = if id == OPEN_HOME {
-                    integration::home
-                } else {
-                    integration::capture
-                };
-                if launch().is_err() {
+                if integration::capture().is_err() {
                     // SAFETY: the form remains live across the failed launch.
                     unsafe {
                         ShowWindow(self.hwnd, SW_RESTORE);
                     }
-                    error(if id == OPEN_HOME {
-                        tr(key::CANNOT_OPEN_SETTINGS_CHECK_THE)
-                    } else {
-                        tr((
-                            "Cannot start a screenshot.",
-                            "Не удалось начать захват экрана.",
-                        ))
-                    })
+                    error(tr((
+                        "Cannot start a screenshot.",
+                        "Не удалось начать захват экрана.",
+                    )))
                 }
             }
             SETUP if event == 0 => self.open_setup()?,
             RESTORE if event == 0 => self.restore_shortcuts(),
             SELECTION_HELP if event == 0 => {
-                kirizen::notice::show(tr(key::CTRL_C_COPIES_CTRL_S), MB_ICONINFORMATION);
+                kirizen::notice::show(tr(key::SELECTION_SHORTCUTS), MB_ICONINFORMATION);
             }
             CHECK_UPDATES if event == 0 => kirizen::updates::show(self.hwnd, russian()),
             RECORDER if event == 0 => {
@@ -2001,6 +2171,29 @@ impl Form {
     }
 
     fn refresh_listener(&mut self) {
+        // Re-read on activation, without creating a key or generating a click.
+        // An external change invalidates a draft against the previous owner.
+        let status = integration::startup();
+        if status != self.startup {
+            self.startup = status;
+            let checked = status.editable();
+            // SAFETY: these General children live for the form's lifetime.
+            unsafe {
+                SendDlgItemMessageW(
+                    self.hwnd,
+                    STARTUP,
+                    BM_SETCHECK,
+                    checked.unwrap_or(false) as usize,
+                    0,
+                );
+                EnableWindow(GetDlgItem(self.hwnd, STARTUP), checked.is_some() as i32);
+                SetDlgItemTextW(
+                    self.hwnd,
+                    STARTUP_HELP,
+                    wide(startup_help(status, false)).as_ptr(),
+                );
+            }
+        }
         let running = integration::running();
         let label = if running {
             key::LISTENER_ACTIVE
@@ -2032,6 +2225,12 @@ impl Form {
         // button and Escape handling. No Rust pointers are held by Windows.
         unsafe {
             ShowWindow(self.hwnd, SW_NORMAL);
+            // A capture handoff destroys the active popup before spawning us.
+            // Use the launcher's one-time foreground grant for this first
+            // show, never when applying changes or refreshing the controls.
+            if !home {
+                SetForegroundWindow(self.hwnd);
+            }
             if home {
                 SetFocus(GetDlgItem(self.hwnd, home::REGION));
             } else if self.setup.is_some() {
@@ -2145,12 +2344,6 @@ fn settings() -> Result<(), ()> {
     };
     let home = page == home::PAGE;
     let (class_name, instance, width, height) = if home {
-        // SAFETY: static, NUL-terminated ID matching the two installer links.
-        unsafe {
-            windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!(
-                "Mai-kun.Kirizen.Home"
-            ));
-        }
         (
             w!("KirizenHome"),
             w!("Local\\KirizenHome_v1"),
@@ -2207,14 +2400,7 @@ fn settings() -> Result<(), ()> {
         }
     };
     set_language(current.language);
-    let startup = match integration::startup() {
-        Ok(v) => Some(v),
-        Err(_) if home => None,
-        Err(e) => {
-            error(e);
-            None
-        }
-    };
+    let startup = integration::startup();
     // SAFETY: set DPI awareness before creating windows. Register a process-
     // local class backed by a static procedure and a shared system cursor.
     // No application pointers cross into the native window.
@@ -2260,11 +2446,14 @@ fn settings() -> Result<(), ()> {
     if hwnd.is_null() {
         return Err(());
     }
+    // SAFETY: our new, hidden top-level window delegates WM_SETICON to Windows.
+    unsafe { kirizen::identity::attach(hwnd) };
     Form {
         hwnd,
         current,
         startup,
         controls: Vec::new(),
+        relabel_at: None,
         fonts: [null_mut(); 3],
         initial_resident: false,
         setup: None,

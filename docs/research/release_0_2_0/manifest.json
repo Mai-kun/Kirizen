@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "platform": "Windows x64 and experimental Linux x86-64",
+  "signed": false,
+  "public": true,
+  "payload": {
+    "kirizen.exe": "5923bd00169d0257803e847d924ff2cf0a19500e80fe17285acba0a1ee8e9bec",
+    "kirizen-settings.exe": "58ab3e4073fad5dc79d8e7b54e2a4619b61b999193dd4c37fe9b19581eefc435",
+    "kirizen-listener.exe": "6eea38c7f515939b196ab80d3e62cd4731d1887e0ecbcdecaad3e0b334276fc7",
+    "kirizen-recorder.exe": "dd5b6ebb7e2c6f657517975abd1dfbb3a4f8ff6f70dcd6b00160b531cbc02c16",
+    "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+    "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+    "USAGE.md": "f9083f345a67f5b9427c60047f18223423a46a858265ea3169e7d6ae8ae91104"
+  },
+  "artifacts": {
+    "kirizen-0.2.0-experimental-linux-x86_64-full.tar.xz": "be1a87e9978caaa0a7db27fce8f5483c994ec9cbbe8c9ed2bc12ee93ec845304",
+    "kirizen-0.2.0-experimental-linux-x86_64.AppImage": "0195a514a7075cf51904ec2102871a97ed7445f0e0a9ff51d9105fdb314f095a",
+    "kirizen-0.2.0-windows-x64-manual-setup.exe": "1aa244221adc635515e71f43fe74c3de53e2ade856982932369cf0237e5468ed",
+    "kirizen-0.2.0-windows-x64-portable.zip": "ddc15d0384765ca48600f029cc536090511943b6390f4078f2cd655f5b6bb358"
+  }
+}

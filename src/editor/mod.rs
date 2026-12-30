@@ -80,6 +80,14 @@ fn px(v: i32, dpi: u32) -> i32 {
     (v * dpi as i32 + 48) / 96
 }
 
+fn editor_dpi(native: u32) -> u32 {
+    #[cfg(test)]
+    if let Some(dpi) = PREVIEW_DPI.get() {
+        return dpi;
+    }
+    native.max(96)
+}
+
 impl Canvas {
     fn resize(&mut self, mut area: RECT) {
         self.bar = RECT {
@@ -243,12 +251,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         if let Ok(mut state) = slot.try_borrow_mut()
                             && let Some(s) = state.as_mut()
                         {
-                            s.resize(RECT {
-                                left: px(196, s.dpi),
-                                top: px(112, s.dpi),
-                                right: client.right - px(12, s.dpi),
-                                bottom: client.bottom,
-                            });
+                            s.resize(toolbar::canvas_area(client.right, client.bottom, s.dpi));
                         }
                     });
                     InvalidateRect(hwnd, null(), 0);
@@ -264,6 +267,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_CAPTURECHANGED | WM_KILLFOCUS => CANCEL,
             WM_DPICHANGED => {
+                kirizen::identity::resize(hwnd, wp as u16 as u32);
                 let r = &*(lp as *const RECT);
                 SetWindowPos(
                     hwnd,
@@ -278,12 +282,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_GETMINMAXINFO => {
                 let limits = &mut *(lp as *mut MINMAXINFO);
-                let dpi = GetDpiForWindow(hwnd).max(96);
+                let dpi = editor_dpi(GetDpiForWindow(hwnd));
                 let mut r = RECT {
                     left: 0,
                     top: 0,
-                    right: px(900, dpi),
-                    bottom: px(550, dpi),
+                    right: px(860, dpi),
+                    bottom: px(452, dpi),
                 };
                 AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, dpi);
                 limits.ptMinTrackSize = POINT {
@@ -305,7 +309,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         {
                             PostMessageW(hwnd, FAIL, 0, 0);
                         }
-                    })
+                    });
+                    toolbar::fields(hwnd, dc);
                 }
                 EndPaint(hwnd, &paint);
                 return 0;
@@ -373,7 +378,7 @@ impl Editor<'_> {
         // SAFETY: window owned throughout its event loop.
         let dpi = unsafe {
             GetClientRect(self.hwnd, &mut r);
-            GetDpiForWindow(self.hwnd).max(96)
+            editor_dpi(GetDpiForWindow(self.hwnd))
         };
         if r.bottom == 0 {
             return;
@@ -420,13 +425,7 @@ impl Editor<'_> {
         if !canvas(|s| s.doc.dirty() || s.drag.is_some()) {
             return true;
         }
-        kirizen::notice::show(
-            tr((
-                "Discard this unsaved image?",
-                "Закрыть без сохранения изображения?",
-            )),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-        ) == IDYES
+        kirizen::notice::discard()
     }
 
     fn command(&mut self, id: i32) -> Result<(), ()> {
@@ -494,11 +493,7 @@ impl Editor<'_> {
                     Err(message) => error(message),
                 }
             }
-            133 => {
-                if let Some(rgb) = crate::color::choose(self.hwnd, self.toolbar.color()) {
-                    self.toolbar.set_color(rgb)
-                }
-            }
+            133 => self.toolbar.choose_color(canvas(|s| s.colors)),
             128 | 129 => {
                 let action = if id == 128 {
                     Action::Copy
@@ -924,6 +919,7 @@ pub(super) fn run(settings: &Settings, image: OwnedImage, captured: bool) -> Res
         if hwnd.is_null() {
             return Err(());
         }
+        kirizen::identity::attach(hwnd);
         let view = View::new(doc.view().layout());
         STATE.set(Some(Canvas {
             doc,
@@ -954,4 +950,59 @@ pub(super) fn run(settings: &Settings, image: OwnedImage, captured: bool) -> Res
         STATE.set(None);
         result
     }
+}
+
+#[cfg(test)]
+thread_local! { static PREVIEW_DPI: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+
+/// Render real controls at a requested logical scale on the private gallery desktop.
+#[cfg(test)]
+#[test]
+#[ignore = "inactive desktop gallery only"]
+fn preview() {
+    use kirizen::config::{Language, Theme};
+    let request = std::env::var("KIRIZEN_EDITOR_GALLERY").unwrap();
+    let (scale, language) = request.split_once('-').unwrap();
+    let dpi = scale.parse::<u32>().unwrap();
+    assert!(matches!(dpi, 96 | 144 | 192));
+    PREVIEW_DPI.set(Some(dpi));
+    let (language, theme) = match language {
+        "en" => (Language::English, Theme::Light),
+        "ru" => (Language::Russian, Theme::Dark),
+        _ => panic!("unsupported language"),
+    };
+    kirizen::locale::set_language(language);
+    let settings = Settings {
+        language,
+        theme,
+        accent: 0x14796c,
+        ..Default::default()
+    };
+    let mut scene = Vec::new();
+    for y in 0..360_i32 {
+        for x in 0..640_i32 {
+            let rgb = if y > 320 - (x - 190).abs() / 4 {
+                0x0b434b_u32
+            } else if y > 220 + (x - 420).abs() / 4 {
+                0x187470
+            } else if y > 170 + (x - 180).abs() / 3 {
+                0x549e99
+            } else if (x - 464).pow(2) + (y - 116).pow(2) <= 42 * 42 {
+                0xffd787
+            } else {
+                0xd5edea
+            };
+            scene.extend(rgb.to_le_bytes());
+        }
+    }
+    // SAFETY: change only this disposable test UI thread.
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    run(
+        &settings,
+        OwnedImage::from_packed(640, 360, scene).unwrap(),
+        false,
+    )
+    .unwrap();
 }

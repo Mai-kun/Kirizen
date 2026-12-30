@@ -141,6 +141,99 @@ fn read_samples(
 }
 
 #[test]
+#[ignore = "generated two-display scene from tests/host_record.py only"]
+fn host_motion() -> Result<()> {
+    let path = PathBuf::from(env::var_os("KIRIZEN_RECORD_PATH").unwrap());
+    let base = env::current_dir().unwrap();
+    assert!(
+        path.starts_with(base.join("target/stabilize"))
+            || path.starts_with(base.join("target/recordux"))
+    );
+    assert!(path.extension().is_some_and(|s| s == "mp4"));
+    let (w, h) = if path
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .contains("monitor")
+    {
+        (1920usize, 1080usize)
+    } else {
+        (800, 450)
+    };
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: private test thread. Balance COM and Media Foundation on
+    // startup failure or after all readers have been dropped.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
+            CoUninitialize();
+            return Err(e);
+        }
+    }
+    let _runtime = Runtime;
+    let video = reader(&path, VIDEO)?;
+    // SAFETY: live synchronous reader, typed media attributes.
+    let stride = unsafe {
+        let native = video.GetNativeMediaType(VIDEO, 0)?;
+        assert_eq!(native.GetGUID(&MF_MT_SUBTYPE)?, MFVideoFormat_H264);
+        assert_eq!(
+            native.GetUINT64(&MF_MT_FRAME_SIZE)?,
+            ((w as u64) << 32) | h as u64
+        );
+        assert_eq!(
+            video.GetNativeMediaType(1, 0).unwrap_err().code(),
+            MF_E_INVALIDSTREAMNUMBER
+        );
+        video
+            .GetCurrentMediaType(VIDEO)?
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .unwrap_or(w as u32) as usize
+    };
+    let (mut dark, mut bright, mut worst) = (0, 0, 0);
+    let mut times = Vec::new();
+    let mut edge = 0;
+    let (count, end) = read_samples(&video, VIDEO, |pts, frame| {
+        times.push(pts);
+        for y in 0..h {
+            if (248..412).contains(&y) {
+                continue;
+            }
+            for x in [0, 1, w - 2, w - 1] {
+                edge = edge.max(frame[y * stride + x].abs_diff(68));
+            }
+        }
+        for y in [0, 1, h - 2, h - 1] {
+            for x in 0..w {
+                edge = edge.max(frame[y * stride + x].abs_diff(68));
+            }
+        }
+        assert!(frame.len() >= stride * h);
+        // The entire forced overlap area should contain the generated
+        // background even during pause, resume and final frame capture.
+        for y in (40..108).step_by(2) {
+            for x in (100..644).step_by(2) {
+                worst = worst.max(frame[y * stride + x].abs_diff(68));
+            }
+        }
+        match frame[330 * stride + 300] {
+            55..=80 => {
+                assert_eq!(bright, 0);
+                dark += 1
+            }
+            190..=230 => bright += 1,
+            v => panic!("unexpected motion patch luma {v}"),
+        }
+    })?;
+    println!(
+        "silent H264 {w}x{h} frames={count} end_100ns={end} dark={dark} bright={bright} panel_max_luma_error={worst}"
+    );
+    println!("edge_max_luma_error={edge} pts_100ns={times:?}");
+    assert!(edge < 12);
+    assert!(dark > 0 && bright > 0 && worst < 12 && (18_000_000..26_000_000).contains(&end));
+    Ok(())
+}
+
+#[test]
 #[ignore = "isolated Sandbox recorder output only"]
 fn guest_motion() -> Result<()> {
     assert_eq!(env::var("KIRIZEN_GUEST_QA").unwrap(), "sandbox-v1");
@@ -195,6 +288,18 @@ fn guest_motion() -> Result<()> {
                 _ => panic!("unexpected chroma"),
             }
         };
+        if env::var_os("KIRIZEN_CHECK_STRIP").is_some() {
+            // In the 1280×720 direct recording the visible controls overlap
+            // the blue upper band. Compare chroma and luma with an adjacent
+            // patch in every decoded frame, tolerating H.264 ringing.
+            for y in (12..96usize).step_by(6) {
+                let blue = frame[y * stride + 160];
+                for x in (350..930usize).step_by(8) {
+                    assert!(!orange(x, y));
+                    assert!(blue.abs_diff(frame[y * stride + x]) < 22);
+                }
+            }
+        }
         let mut position = None;
         for x in [320usize, 640, 960] {
             assert!(!orange(x, 180usize));
@@ -269,7 +374,10 @@ fn decode_recording() -> Result<()> {
     let value = |i: usize| args[i].parse::<usize>().unwrap();
     let (w, h, fps, seconds) = (value(0), value(1), value(2), value(3) as i64);
     let pair = args.get(4) == Some(&"dual");
-    let loopback = pair || args.contains(&"loopback");
+    let microphone = args.get(4) == Some(&"mic-fixture");
+    let playback = args.get(4) == Some(&"system-fixture");
+    let silent_video = args.get(4) == Some(&"no-audio");
+    let loopback = pair || microphone || playback || args.contains(&"loopback");
     let fixture = args.get(4) == Some(&"fixture");
     assert!(matches!(fps, 30 | 60) && (1..=7200).contains(&seconds));
     assert!((16..=4096).contains(&w) && (16..=2160).contains(&h));
@@ -300,7 +408,7 @@ fn decode_recording() -> Result<()> {
             .GetNativeMediaType(VIDEO, 0)?
             .GetUINT64(&MF_MT_FRAME_SIZE)?;
         assert_eq!((size >> 32, size as u32), (w as u64, h as u32));
-        if fixture && !loopback {
+        if (fixture || silent_video) && !loopback {
             assert_eq!(
                 video.GetNativeMediaType(1, 0).unwrap_err().code(),
                 MF_E_INVALIDSTREAMNUMBER
@@ -387,6 +495,10 @@ fn decode_recording() -> Result<()> {
         return Ok(());
     }
 
+    if silent_video {
+        assert_eq!(flashes.len(), seconds as usize);
+        return Ok(());
+    }
     let audio = reader(&path, AUDIO)?;
     // SAFETY: Query the negotiated PCM layout before interpreting any bytes.
     unsafe {
@@ -444,7 +556,14 @@ fn decode_recording() -> Result<()> {
         println!("decoded_stereo_peaks={peak:?} power_750_1000_1250_1750_2000_2250={spectrum:?}");
         assert!(peak.iter().all(|v| (48..=2048).contains(v)));
         for powers in spectrum {
+            if microphone {
+                assert!(powers[4] > 20. * powers[1].max(powers[3]).max(powers[5]));
+                continue;
+            }
             assert!(powers[1] > 20. * powers[0].max(powers[2]));
+            if playback {
+                assert!(powers[1] > 20. * powers[4]);
+            }
             if pair {
                 assert!(powers[4] > 20. * powers[3].max(powers[5]));
                 let ratio = (powers[4] / powers[1]).sqrt();

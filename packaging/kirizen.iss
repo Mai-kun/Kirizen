@@ -28,7 +28,7 @@ UsePreviousTasks=yes
 ; uninstaller, its data file, registration, link digests and task choices.
 Uninstallable=not HelperUpgrade
 CreateUninstallRegKey=not HelperUpgrade
-UninstallDisplayIcon={uninstallexe}
+UninstallDisplayIcon={app}\kirizen.exe
 SetupMutex=Global\Kirizen-Setup-{#Identity}
 CloseApplications=no
 RestartApplications=no
@@ -42,8 +42,14 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.Home=Open Kirizen
-ru.Home=Открыть Kirizen
+en.Home=Start a capture with Kirizen
+en.Repair=Setup could not complete the upgrade. Close Kirizen, check permissions and free space, and run this same Setup again. Keep the installation folder intact.
+ru.Repair=Не удалось завершить обновление. Закройте Kirizen, проверьте права и свободное место и снова запустите этот установщик. Сохраните содержимое папки программы.
+en.Space=Not enough disk space to stage the complete upgrade. Free space and retry.
+ru.Space=Недостаточно места для подготовки обновления. Освободите место и повторите попытку.
+en.Locked=Setup cannot replace %1. Close programs using this file, check folder permissions and try again.
+ru.Locked=Не удалось заменить %1. Закройте программы, использующие файл, проверьте права на папку и повторите попытку.
+ru.Home=Начать захват в Kirizen
 en.DesktopLink=Create a Kirizen desktop shortcut
 ru.DesktopLink=Создать ярлык Kirizen на рабочем столе
 en.StartAtSignIn=Start the Kirizen hotkey listener when I sign in
@@ -80,19 +86,19 @@ Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked; Check: Off
 Source: "{#Stage}\LICENSE"; DestDir: "{app}"; DestName: "kirizen.installed"; Flags: onlyifdoesntexist
 ; Package entries are also the source of the helper's temporary extraction.
 ; The original install owns the uninstall records for all four executables.
-Source: "{#Stage}\kirizen.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\kirizen-settings.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\kirizen-listener.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\kirizen-recorder.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
-Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion; Check: not HelperUpgrade
+Source: "{#Stage}\kirizen.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\kirizen-settings.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\kirizen-listener.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\kirizen-recorder.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
+Source: "{#Stage}\USAGE.md"; DestDir: "{app}"; Flags: ignoreversion; Check: UseInnoFiles
 
 [Icons]
 ; Only remove shortcuts whose bytes still match those created by Setup.
 ; A single shell identity for Start, Search and the optional desktop link.
-Name: "{#Menu}\Kirizen"; Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; AppUserModelID: "Mai-kun.Kirizen.Home"; IconFilename: "{uninstallexe}"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
-Name: "{#Desktop}"; Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; AppUserModelID: "Mai-kun.Kirizen.Home"; IconFilename: "{uninstallexe}"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: not HelperUpgrade
+Name: "{#Menu}\Kirizen"; Filename: "{app}\kirizen.exe"; AppUserModelID: "Mai-kun.Kirizen.Capture"; IconFilename: "{app}\kirizen.exe"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Check: not HelperUpgrade
+Name: "{#Desktop}"; Filename: "{app}\kirizen.exe"; AppUserModelID: "Mai-kun.Kirizen.Capture"; IconFilename: "{app}\kirizen.exe"; Comment: "{cm:Home}"; Flags: uninsneveruninstall; Tasks: desktopicon; Check: not HelperUpgrade
 
 [Registry]
 ; Never log a blanket uninstall deletion. Settings can independently change
@@ -100,7 +106,7 @@ Name: "{#Desktop}"; Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"
 Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "Kirizen"; ValueData: """{app}\kirizen-listener.exe"""; Flags: createvalueifdoesntexist; Tasks: startup; Check: OfferStartup
 
 [Run]
-Filename: "{app}\kirizen-settings.exe"; Parameters: "--home"; Description: "{cm:Home}"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser; Check: not HelperUpgrade
+Filename: "{app}\kirizen.exe"; Description: "{cm:Home}"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser; Check: not HelperUpgrade
 
 [Code]
 const
@@ -117,6 +123,8 @@ type
   TLinkStatus = (LinkUnknown, LinkUnowned, LinkOwned);
 
 var
+  ManualUpgrade: Boolean;
+  Payload: array[0..6] of String;
   PreviousLink: array[0..DesktopIndex] of String;
 
 function FileAttributes(Path: String): Integer;
@@ -127,6 +135,30 @@ function DriveType(Root: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 function MovePayload(Source, Dest: String; Flags: Cardinal): Boolean;
   external 'MoveFileExW@kernel32.dll stdcall';
+function ProbeFile(Path: String; Access, Share: Cardinal; Security: NativeUInt;
+  Disposition, Flags: Cardinal; Template: NativeUInt): NativeInt;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseProbe(Handle: NativeInt): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ Inno can replace the first executable before encountering a sharing
+  violation on the second. Check all existing manual destinations before
+  committing any file. OPEN_EXISTING never creates or truncates a file.
+  Handles must close before Inno writes, so a later race still needs repair. }
+function CheckReplacement(Name: String): String;
+var
+  Handle: NativeInt;
+  Error: Integer;
+begin
+  Result := '';
+  Handle := ProbeFile(AddBackslash(WizardDirValue) + Name, $40010000, 7,
+    0, 3, $00200000, 0);
+  if Handle = -1 then begin
+    Error := DLLGetLastError;
+    if (Error = 2) or (Error = 3) then Exit;
+  end else if CloseProbe(Handle) then Exit;
+  Result := FmtMessage(CustomMessage('Locked'), [Name]);
+end;
 
 function HelperUpgrade: Boolean;
 begin
@@ -153,10 +185,72 @@ begin
   Result := (Error = 2) or (Error = 3);
 end;
 
+function UseInnoFiles: Boolean;
+begin
+  Result := not ManualUpgrade and not HelperUpgrade;
+end;
+
+{ The signed updater owns regular journals. A manual transaction uses a
+  directory with a distinct version witness. Both released generations
+  refuse to start while pending exists. No bytes from a journal, previous
+  install or abandoned stage are trusted as replacement input. }
+function ManualStage(Path: String): String;
+begin
+  { Do not consume a torn copy from an earlier preparation. }
+  Result := AddBackslash(Path) + '.kirizen-stage-{#ReleaseVersion}-' +
+    Copy(GetSHA256OfString(UTF8Encode(ExpandConstant('{tmp}'))), 1, 32);
+end;
+
+function Guard(Path: String): String;
+begin
+  Result := AddBackslash(Path) + '.kirizen-pending-v1';
+end;
+
+function Witness(Path: String): String;
+begin
+  Result := AddBackslash(Path) + 'manual-{#ReleaseVersion}';
+end;
+
+function OwnedStage(Path: String): Boolean;
+var
+  Entry: TFindRec;
+  I: Integer;
+  Known: Boolean;
+begin
+  Result := False;
+  if ((FileAttributes(Path) and (DirectoryFlag or ReparseFlag)) <> DirectoryFlag) or
+     ((FileAttributes(Witness(Path)) and (DirectoryFlag or ReparseFlag)) <> DirectoryFlag) or
+     not FindFirst(AddBackslash(Path) + '*', Entry) then Exit;
+  try
+    repeat
+      if (Entry.Name = '.') or (Entry.Name = '..') then Continue;
+      if (Entry.Attributes and ReparseFlag) <> 0 then Exit;
+      if (Entry.Attributes and DirectoryFlag) <> 0 then begin
+        if Entry.Name <> 'manual-{#ReleaseVersion}' then Exit;
+      end else begin
+        Known := False;
+        for I := 0 to 6 do
+          if Entry.Name = Payload[I] then Known := True;
+        if not Known then Exit;
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+  Result := True;
+end;
+
 function InitializeSetup: Boolean;
 var
   Version: TWindowsVersion;
 begin
+  Payload[0] := 'kirizen.exe';
+  Payload[1] := 'kirizen-settings.exe';
+  Payload[2] := 'kirizen-listener.exe';
+  Payload[3] := 'kirizen-recorder.exe';
+  Payload[4] := 'LICENSE';
+  Payload[5] := 'THIRD_PARTY_NOTICES.txt';
+  Payload[6] := 'USAGE.md';
   GetWindowsVersionEx(Version);
   Result := Version.ProductType = VER_NT_WORKSTATION;
   if not Result then
@@ -328,7 +422,7 @@ begin
   end;
 
   Result := CustomMessage('PendingUpdate');
-  if not JournalAbsent(Path) then Exit;
+  if not JournalAbsent(Path) and not (Existing and OwnedStage(Guard(Path))) then Exit;
   Result := CustomMessage('LinkConflict');
   for I := HomeIndex to DesktopIndex do begin
     if (I = DesktopIndex) and not WizardIsTaskSelected('desktopicon') then Continue;
@@ -353,6 +447,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   I: Integer;
+  Previous: String;
 begin
   Result := ValidateInstall;
   if Result <> '' then begin
@@ -360,6 +455,21 @@ begin
     Exit;
   end;
   if HelperUpgrade then Exit;
+  ManualUpgrade := False;
+  if RegKeyExists(HKA, UninstallKey) then begin
+    { Only the published pre-lease distribution needs the original Inno
+      migration. Never infer that route from a missing or damaged marker. }
+    ManualUpgrade := not (RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', Previous)
+      and (Previous = '0.1.1') and JournalAbsent(WizardDirValue));
+    for I := 0 to 6 do begin
+      Result := CheckReplacement(Payload[I]);
+      if Result <> '' then Break;
+    end;
+    if Result <> '' then begin
+      Log(Result);
+      Exit;
+    end;
+  end;
   { Inno recreates the uninstall key before ssPostInstall. Capture its
     ownership records now, never the current (possibly user-edited) files. }
   for I := 0 to DesktopIndex do begin
@@ -442,6 +552,97 @@ begin
   end;
 end;
 
+{ Stage on the destination volume before modifying any installed file.
+  On retry, each missing staged file must already match this exact Setup.
+  Existing uninstall records continue to own the seven installed paths. }
+procedure CommitManual;
+var
+  Root, Stage, Pending, Source, FromPath, Target: String;
+  Digest: array[0..6] of String;
+  I, Attempt: Integer;
+  Free, Total, Required, Size: Int64;
+  Lease: NativeInt;
+  Recovering: Boolean;
+begin
+  Root := AddBackslash(WizardDirValue);
+  Pending := Guard(Root);
+  Recovering := not JournalAbsent(Root);
+  Stage := ManualStage(Root);
+  if Recovering then begin
+    if not OwnedStage(Pending) or (FileAttributes(Stage) <> -1) then
+      RaiseException(CustomMessage('PendingUpdate'));
+    Stage := Pending;
+  end;
+  Required := 0;
+  for I := 0 to 6 do begin
+    ExtractTemporaryFile(Payload[I]);
+    Source := ExpandConstant('{tmp}\') + Payload[I];
+    Digest[I] := GetSHA256OfFile(Source);
+    if not FileSize64(Source, Size) then RaiseException(CustomMessage('Repair'));
+    Required := Required + Size;
+  end;
+  if not Recovering then begin
+    if not GetSpaceOnDisk64(Root, Free, Total) or (Free < Required) then
+      RaiseException(CustomMessage('Space'));
+    if not CreateDir(Stage) or not CreateDir(Witness(Stage)) then
+      RaiseException(CustomMessage('Repair'));
+  end;
+  for I := 0 to 6 do begin
+    FromPath := AddBackslash(Stage) + Payload[I];
+    if not FileExists(FromPath) then begin
+      if Recovering then FromPath := Root + Payload[I]
+      else if not CopyFile(ExpandConstant('{tmp}\') + Payload[I], FromPath, True) then
+        RaiseException(CustomMessage('Repair'));
+    end;
+    if ((FileAttributes(FromPath) and (DirectoryFlag or ReparseFlag)) <> 0) or
+       (GetSHA256OfFile(FromPath) <> Digest[I]) then RaiseException(CustomMessage('Repair'));
+  end;
+  { Existing readers prevent this exclusive open. New launches cannot
+    acquire their shared lease between process preflight and publication. }
+  Lease := ProbeFile(Root + 'kirizen.installed', $80000000, 0, 0, 3, $00200000, 0);
+  if Lease = -1 then RaiseException(CustomMessage('Busy'));
+  try
+    if not Recovering and not MovePayload(Stage, Pending, 8) then
+      RaiseException(CustomMessage('Repair'));
+    for I := 0 to 6 do begin
+      FromPath := AddBackslash(Pending) + Payload[I];
+      Target := Root + Payload[I];
+      if FileExists(FromPath) then begin
+        for Attempt := 1 to 100 do begin
+          if MovePayload(FromPath, Target, 9) then Break;
+          if Attempt = 100 then RaiseException(CustomMessage('Repair'));
+          Sleep(100);
+        end;
+      end;
+      if GetSHA256OfFile(Target) <> Digest[I] then RaiseException(CustomMessage('Repair'));
+    end;
+  finally
+    CloseProbe(Lease);
+  end;
+end;
+
+{ Keep the durable guard until Inno has recorded registration and the
+  new shortcut proofs. A busy directory can delay the final rename. }
+procedure FinishManual;
+var
+  Stage, Pending: String;
+  Attempt: Integer;
+begin
+  Stage := ManualStage(WizardDirValue);
+  Pending := Guard(WizardDirValue);
+  if not OwnedStage(Pending) then RaiseException(CustomMessage('Repair'));
+  for Attempt := 1 to 100 do begin
+    if MovePayload(Pending, Stage, 8) then begin
+      if not RemoveDir(Witness(Stage)) or not RemoveDir(Stage) then
+        Log('Retained manual Setup staging directory.');
+      Exit;
+    end;
+    if Attempt = 1 then Log('Kirizen manual retirement pending');
+    Sleep(100);
+  end;
+  RaiseException(CustomMessage('Repair'));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   I: Integer;
@@ -466,8 +667,10 @@ begin
     end;
     Exit;
   end;
-  if CurStep = ssInstall then
-    if not JournalAbsent(WizardDirValue) then RaiseException(CustomMessage('PendingUpdate'));
+  if CurStep = ssInstall then begin
+    if ManualUpgrade then CommitManual
+    else if not JournalAbsent(WizardDirValue) then RaiseException(CustomMessage('PendingUpdate'));
+  end;
   if CurStep <> ssPostInstall then Exit;
   { Record both new links before retiring any of the legacy shortcuts. }
   for I := HomeIndex to DesktopIndex do begin
@@ -490,6 +693,7 @@ begin
       SuppressibleMsgBox(CustomMessage('Kept'), mbInformation, MB_OK, IDOK)
     else RegDeleteValue(HKA, UninstallKey, LinkKey(I));
   end;
+  if ManualUpgrade then FinishManual;
 end;
 
 { Match src/startup.rs, including the REG_SZ type, exact UTF-16 bytes and
@@ -556,7 +760,9 @@ begin
     prefixes and size bounds written by config.rs and record/prefs.rs. }
   if not FileSize(Path, Size) or (Size <= 0) or (Size > Limit) then Exit;
   if not LoadStringsFromFile(Path, Lines) or (GetArrayLength(Lines) < 3) then Exit;
-  if (Lines[0] = 'version=1') and (Pos(Second, Lines[1]) = 1) and
+  if ((Lines[0] = 'version=1') or ((Second = 'format=') and
+      ((Lines[0] = 'version=2') or (Lines[0] = 'version=3')))) and
+     (Pos(Second, Lines[1]) = 1) and
      (Pos(Third, Lines[2]) = 1) then Result := DeleteFile(Path);
 end;
 
@@ -566,13 +772,14 @@ var
 begin
   Problem := CheckProcesses;
   if not SafeDestination(ExpandConstant('{app}'), True) then Problem := CustomMessage('BadPath');
+  if not JournalAbsent(ExpandConstant('{app}')) then Problem := CustomMessage('Repair');
   Result := Problem = '';
   if not Result then SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  I: Integer;
+  I, CleanupResult: Integer;
   Kept: Boolean;
   Profile: String;
 begin
@@ -583,6 +790,15 @@ begin
   if SafeFolder(ExpandConstant('{#Menu}')) then RemoveDir(ExpandConstant('{#Menu}'));
 
   if not IsAdminInstallMode then begin
+    { Never launch user-writable binaries from an elevated uninstaller. }
+    if not IsAdmin then begin
+      if not Exec(ExpandConstant('{app}\kirizen-recorder.exe'), '--cleanup-recordings',
+                  '', SW_HIDE, ewWaitUntilTerminated, CleanupResult) or
+         (CleanupResult <> 0) then Kept := True;
+      if not Exec(ExpandConstant('{app}\kirizen.exe'), '--forget-notifications',
+                  '', SW_HIDE, ewWaitUntilTerminated, CleanupResult) or
+         (CleanupResult <> 0) then Kept := True;
+    end;
     if not RemoveStartup then Kept := True;
     if UninstallSilent then Exit;
     Profile := ExpandConstant('{localappdata}\Kirizen');

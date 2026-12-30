@@ -19,9 +19,10 @@ use std::{
 };
 use windows_sys::{
     Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
         System::{JobObjects::*, Threading::*},
-        UI::WindowsAndMessaging::*,
+        UI::{Input::KeyboardAndMouse::VkKeyScanW, WindowsAndMessaging::*},
     },
     core::w,
 };
@@ -35,6 +36,31 @@ struct Presentation {
     y: i16,
     language: Language,
     binding: Hotkey,
+}
+
+// User32 matches the translated character. An English menu under a
+// Russian keyboard layout receives ы for the key labelled S. Resolve only
+// unmatched keys, using the active layout, on this disposable owner.
+unsafe extern "system" fn menu_owner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: this callback belongs to the transient presenter. No pointers
+    // are dereferenced and unmatched messages keep their original parameters.
+    unsafe {
+        if msg == WM_MENUCHAR {
+            let key = VkKeyScanW(wp as u16) as u16;
+            if key & 0xfe00 == 0 {
+                let keys = if tr(("en", "ru")) == "ru" {
+                    b"CPBY\xdb"
+                } else {
+                    b"TRHSX"
+                };
+                if let Some(i) = keys.iter().position(|&k| k == key as u8) {
+                    // One disabled heading, four actions, separator, Exit.
+                    return (2 << 16) | [1, 2, 3, 4, 6][i];
+                }
+            }
+        }
+        DefWindowProcW(h, msg, wp, lp)
+    }
 }
 
 impl Presentation {
@@ -79,7 +105,7 @@ impl Presentation {
             (3, MF_STRING, tr(key::E_XIT_TCTRL_ALT_F9).to_owned()),
         ];
         // SAFETY: this thread alone creates, tracks and destroys both the
-        // popup and its temporary system-class owner. Append copies each
+        // popup and its temporary owner. Append copies each
         // terminated label. No Rust pointers are passed to window callbacks.
         unsafe {
             let menu = CreatePopupMenu();
@@ -94,9 +120,19 @@ impl Presentation {
                 }
             }
             SetMenuDefaultItem(menu, 1, 0);
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(menu_owner),
+                hInstance: windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null()),
+                lpszClassName: w!("KirizenTrayMenu"),
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                DestroyMenu(menu);
+                return ExitCode::FAILURE;
+            }
             let owner = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
-                w!("STATIC"),
+                class.lpszClassName,
                 w!("Kirizen"),
                 WS_POPUP,
                 x,
@@ -105,7 +141,7 @@ impl Presentation {
                 0,
                 null_mut(),
                 null_mut(),
-                null_mut(),
+                class.hInstance,
                 null(),
             );
             if owner.is_null() {

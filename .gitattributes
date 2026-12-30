@@ -30,3 +30,8 @@ docs/research/release_0_1_6/*.sig binary
 
 docs/research/release_0_1_7/* text eol=lf
 docs/research/release_0_1_7/*.sig binary
+build.rs text eol=lf
+packaging/RELEASE_NOTES.md text eol=lf
+packaging/UPDATE_NOTES_020.txt text eol=lf
+docs/research/release_0_2_0/* text eol=lf
+docs/research/release_0_2_0/*.sig binary

@@ -331,7 +331,9 @@ impl Session {
         size: SizeInt32,
         cursor: bool,
         high_rate: bool,
+        operation: &mut &'static str,
     ) -> Result<Self> {
+        *operation = "CreateForMonitor";
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         // SAFETY: borrowed monitor with verified physical bounds on this desktop.
         // Check the extent now and the adapter and topology again after setup.
@@ -339,6 +341,7 @@ impl Session {
         if item.Size()? != size {
             return Err(DXGI_ERROR_ACCESS_LOST.into());
         }
+        *operation = "Direct3D11CaptureFramePool";
         let wake = Arc::new(FrameSignal::new(high_rate)?);
         #[cfg(all(feature = "timing", test))]
         println!("wgc_slot_timer={}", wake.timer.is_some());
@@ -348,6 +351,7 @@ impl Session {
             2,
             size,
         )?;
+        *operation = "CreateCaptureSession";
         let session = pool.CreateCaptureSession(&item).inspect_err(|_| {
             let _ = pool.Close();
         })?;
@@ -429,10 +433,12 @@ impl Session {
             "wgc_min_interval_100ns={:?}",
             active.session.MinUpdateInterval().ok().map(|t| t.Duration)
         );
+        *operation = "IsCursorCaptureEnabled";
         active.session.SetIsCursorCaptureEnabled(cursor)?;
         if active.session.IsCursorCaptureEnabled()? != cursor {
             return Err(E_FAIL.into());
         }
+        *operation = "StartCapture";
         active.session.StartCapture()?;
         Ok(active)
     }

@@ -297,6 +297,7 @@ impl Runtime {
 
 thread_local! {
     static REGION: Cell<(isize,usize)> = const { Cell::new((0,0)) };
+    static DELIVERED: Cell<u32> = const { Cell::new(0) };
     static LIVE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
     static PENDING: Cell<Option<Action>> = const { Cell::new(None) };
     static HOOK_CAPTURE: Cell<bool> = const { Cell::new(false) };
@@ -312,6 +313,12 @@ fn wake(hwnd: HWND) {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_APP + 51 {
+        // Advisory only. No launch, input or cancellation is authorized by
+        // this message. The capture mutex still enforces a single selection.
+        DELIVERED.set(wp as u32);
+        return 0;
+    }
     if msg == WM_APP + 50 {
         // Four 15-bit coordinates and a topology fingerprint, no pointers.
         // Reply only on explicit reuse. The worker must revalidate all bounds.
@@ -440,9 +447,6 @@ fn check_worker() -> io::Result<()> {
 fn spawn(path: &Path) -> io::Result<Child> {
     check_program(path)?;
     let mut command = Command::new(path);
-    if path.ends_with(WORKER) {
-        command.arg("--region");
-    }
     #[cfg(feature = "timing")]
     if path.ends_with(WORKER) {
         timing::mark("spawn");
@@ -585,29 +589,19 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                 }) {
                     continue;
                 }
-                if worker.as_ref().is_some_and(editing) {
-                    *worker = None;
-                }
                 if let Some(child) = worker.as_mut() {
-                    // SAFETY: only dismiss a completed output notice in this
-                    // exact child. Never abort a selection, menu or save.
-                    unsafe {
-                        let notice = FindWindowW(w!("KirizenNotice"), null());
-                        let mut pid = 0;
-                        if notice.is_null()
-                            || GetWindowThreadProcessId(notice, &mut pid) == 0
-                            || pid != child.id()
-                            || PostMessageW(notice, WM_APP + 42, 0, 0) == 0
-                            || WaitForSingleObject(child.as_raw_handle(), 250) != WAIT_OBJECT_0
-                        {
-                            continue;
-                        }
+                    // A previous editor or toast sender can finish on its own.
+                    if child.id() != DELIVERED.get()
+                        && !editing(child)
+                        && child.try_wait()?.is_none()
+                    {
+                        continue;
                     }
-                    child.wait()?;
                     #[cfg(feature = "timing")]
                     timing::mark("complete");
                     *worker = None;
                 }
+                DELIVERED.set(0);
                 match spawn(&path) {
                     Ok(child) => {
                         // SAFETY: Windows can deny the grant. The worker checks focus.

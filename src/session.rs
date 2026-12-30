@@ -4,20 +4,15 @@ use crate::{error, mark, overlay, tr};
 use kirizen::locale::key;
 use kirizen::{
     clipboard::{self, ClipboardError, ClipboardFailure},
-    config::{Action, Settings},
+    config::{Action, CaptureFormat, Settings},
     export::{self, ExportError},
     image::ImageView,
     windows::{self, CaptureError},
 };
-use std::{
-    ffi::OsString,
-    os::windows::ffi::OsStringExt,
-    path::PathBuf,
-    ptr::{null, null_mut},
-};
+use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
 use windows_sys::{
     Win32::{
-        Foundation::{FreeLibrary, HMODULE, POINT, SYSTEMTIME},
+        Foundation::{FreeLibrary, HMODULE, SYSTEMTIME},
         System::{
             LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             SystemInformation::GetSystemTime,
@@ -61,13 +56,69 @@ fn request(
         crate::timing::record(name, tick);
     }
     mark("pixels");
+    let mut mode = "desktop";
     let selection = if fullscreen {
         let layout = frozen.view().layout();
         kirizen::image::Rect::new(0, 0, layout.width(), layout.height())
-            .map(|rect| Some((rect, settings.action, None)))
+            .map(|rect| {
+                Some((
+                    rect,
+                    overlay::completion(settings.capture_action(), settings.capture_auto_save()),
+                    None,
+                ))
+            })
             .map_err(|_| ())
     } else {
-        overlay::select(&frozen, settings)
+        match overlay::select(&frozen, settings) {
+            Ok(Some(overlay::Outcome::Capture(selection, name))) => {
+                mode = name;
+                Ok(Some(selection))
+            }
+            Ok(Some(request)) => {
+                // Popup teardown and pointer release precede any child UI.
+                let origin = frozen.source().origin();
+                if matches!(request, overlay::Outcome::Recorder { area: Some(_), .. })
+                    && windows::discover().as_ref() != Ok(frozen.source())
+                {
+                    return Err(capture_message(CaptureError::TopologyChanged));
+                }
+                frozen.close().map_err(capture_message)?;
+                drop(guard);
+                let launch = match request {
+                    overlay::Outcome::Settings => kirizen::integration::preferences(false),
+                    overlay::Outcome::Recorder {
+                        options,
+                        area,
+                        start,
+                    } => {
+                        let location = if let Some(area) = area {
+                            let [l, t, right, bottom] = area.bounds();
+                            let x = origin.0 + l as i32;
+                            let y = origin.1 + t as i32;
+                            format!("{x},{y},{},{}", right - l, bottom - t)
+                        } else {
+                            "settings".to_owned()
+                        };
+                        kirizen::integration::record_selection(
+                            start,
+                            &location,
+                            options.gif,
+                            options.playback,
+                            options.mic,
+                            options.autosave,
+                        )
+                    }
+                    overlay::Outcome::Capture(..) => unreachable!(),
+                };
+                launch.map_err(|_| tr((
+                    "Could not open the companion. Keep all Kirizen programs together.",
+                    "Не удалось открыть компонент. Все программы Kirizen должны быть в одной папке.",
+                )))?;
+                return Ok((true, false, false));
+            }
+            Ok(None) => Ok(None),
+            Err(()) => Err(()),
+        }
     };
     if let Ok(Some((rect, Action::Sample, _))) = selection {
         let [x, y, _, _] = rect.bounds();
@@ -100,10 +151,12 @@ fn request(
         }
         return Ok((true, false, false));
     }
+    let mut recall = None;
     let output = match selection {
         Ok(Some((rect, action, mask))) => {
             // A display change may have occurred during interaction.
-            if windows::discover().as_ref() != Ok(frozen.source()) {
+            let current = windows::discover();
+            if current.as_ref() != Ok(frozen.source()) {
                 Err(capture_message(CaptureError::TopologyChanged))
             } else {
                 mark("crop");
@@ -115,27 +168,12 @@ fn request(
                         if let Some(mask) = mask {
                             mask.apply(&mut image)?;
                         } else if !fullscreen {
-                            crate::previous::remember(frozen.source(), rect);
+                            if matches!(action, Action::Copy | Action::Both) {
+                                recall = current.ok().map(|desktop| (desktop, rect));
+                            } else {
+                                crate::previous::remember(frozen.source(), rect);
+                            }
                         }
-                        let mode = if image.has_alpha() {
-                            "freeform"
-                        } else if image.view().layout() == frozen.source().layout() {
-                            "desktop"
-                        } else if frozen.source().outputs().iter().any(|o| {
-                            let (x, y) = frozen.source().origin();
-                            let [a, b, c, d] = o.bounds;
-                            rect.bounds()
-                                == [
-                                    (a - x) as u32,
-                                    (b - y) as u32,
-                                    (c - x) as u32,
-                                    (d - y) as u32,
-                                ]
-                        }) {
-                            "monitor"
-                        } else {
-                            "region"
-                        };
                         Ok(Some((image, action, mode)))
                     })
                     .map_err(|_| tr(key::COULD_NOT_CROP_THE_IMAGE))
@@ -146,19 +184,20 @@ fn request(
     };
     frozen.close().map_err(capture_message)?;
     mark("closed");
-    let Some((image, mut action, mode)) = output? else {
+    let Some((image, action, mode)) = output? else {
         return Ok((true, false, false));
     };
-    if action == Action::Ask {
-        let Some(choice) = choose()? else {
-            return Ok((true, false, false));
-        };
-        action = choice;
-    }
     if action == Action::Ocr {
         drop(guard);
         crate::ocr::show(image.view())?;
         return Ok((true, false, false));
+    }
+    // Keep listener IPC and optional history encoding off the clipboard
+    // path. Other actions retain their original ordering and error behavior.
+    let copied = matches!(action, Action::Copy | Action::Both)
+        .then(|| publish(image.view(), action, settings, mode));
+    if let Some((source, rect)) = recall {
+        crate::previous::remember(&source, rect);
     }
     if crate::history::record(image.view(), settings).is_err() {
         error(tr((
@@ -171,9 +210,14 @@ fn request(
         crate::editor::run(settings, image, true).map_err(|_| tr(key::EDIT_FAILED))?;
         return Ok((true, false, false));
     }
-    let result = publish(image.view(), action, settings, mode);
-    drop(image);
+    let result = copied.unwrap_or_else(|| publish(image.view(), action, settings, mode));
     let (copy, save) = result.successes();
+    drop(guard);
+    if copy && settings.notifications {
+        kirizen::integration::delivered();
+        crate::notification::cache::notify(image.view());
+    }
+    drop(image);
     Ok((result.report(), copy, save))
 }
 
@@ -185,83 +229,6 @@ fn capture_message(cause: CaptureError) -> &'static str {
         CaptureError::TopologyChanged => tr(key::THE_DISPLAY_CONFIGURATION_CHANGED_START),
         CaptureError::AccessDenied => tr(key::WINDOWS_DENIED_SCREEN_CAPTURE_RETURN),
         _ => tr(key::CAPTURE_FAILED_CHECK_YOUR_DISPLAYS),
-    }
-}
-
-fn choice(id: i32) -> Option<Action> {
-    match id {
-        1 => Some(Action::Copy),
-        2 => Some(Action::Save),
-        3 => Some(Action::Both),
-        4 => Some(Action::Edit),
-        5 => Some(Action::Ocr),
-        _ => None,
-    }
-}
-
-fn choose() -> Result<Option<Action>, &'static str> {
-    let failed = tr(key::COULD_NOT_OPEN_THE_ACTION);
-    let labels = [
-        tr(key::COPY),
-        tr(key::SAVE_PNG),
-        tr(key::COPY_AN_D_SAVE),
-        tr(key::EDIT_LABEL),
-        tr(("Recognize text", "Распознать текст")),
-        tr(key::C_ANCEL),
-    ];
-    // SAFETY: the owner is a temporary window of a system class on this thread.
-    // No Rust state is passed to callbacks. AppendMenuW copies each terminated
-    // string. Track synchronously, then release both resources before output.
-    unsafe {
-        let mut p = POINT::default();
-        if GetCursorPos(&mut p) == 0 {
-            return Err(failed);
-        }
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return Err(failed);
-        }
-        for (i, label) in labels.into_iter().enumerate() {
-            let text: Vec<_> = label.encode_utf16().chain([0]).collect();
-            if AppendMenuW(menu, MF_STRING, i + 1, text.as_ptr()) == 0 {
-                DestroyMenu(menu);
-                return Err(failed);
-            }
-        }
-        let owner = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            w!("STATIC"),
-            w!("Kirizen"),
-            WS_POPUP,
-            p.x,
-            p.y,
-            0,
-            0,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null(),
-        );
-        if owner.is_null() {
-            DestroyMenu(menu);
-            return Err(failed);
-        }
-        SetForegroundWindow(owner);
-        // Zero includes Escape, dismissal or failure. Never infer confirmation.
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_NOANIMATION,
-            p.x,
-            p.y,
-            0,
-            owner,
-            null(),
-        );
-        let released = DestroyMenu(menu);
-        if DestroyWindow(owner) == 0 || released == 0 {
-            return Err(failed);
-        }
-        Ok(choice(id))
     }
 }
 
@@ -320,7 +287,9 @@ fn revoked_or_unavailable_permissions_are_private() {
 }
 fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str) -> Outputs {
     let copy = (matches!(action, Action::Copy | Action::Both)
-        && (!image.has_alpha()
+        // Direct freeform Copy advertises both formats before drawing.
+        // The PNG preserves alpha. Editor output still confirms the fallback.
+        && (mode == "freeform" || !image.has_alpha()
             || confirm(tr((
                 "Copy a transparent PNG and a bitmap on white? Some apps paste only the bitmap.",
                 "Скопировать прозрачный PNG и изображение на белом фоне? Некоторые приложения вставляют только второй вариант.",
@@ -332,7 +301,11 @@ fn publish(image: ImageView<'_>, action: Action, settings: &Settings, mode: &str
     let mut copy_error_shown = false;
     let save = if matches!(action, Action::Save | Action::Both) {
         // Attempt the requested save regardless of the clipboard outcome.
-        save(image, Some(settings), mode)
+        if mode != "edited" {
+            automatic_save(image, settings, mode)
+        } else {
+            save(image, Some(settings), mode)
+        }
     } else if let Some(Err(e @ ClipboardError::BeforeTransfer { .. })) = copy {
         let answer = offer_save(copy_error(e));
         copy_error_shown = answer != 0;
@@ -425,6 +398,92 @@ fn filename(utc: SYSTEMTIME) -> String {
         "Kirizen-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}Z.png",
         utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds
     )
+}
+
+/// Resolve the shell location only after clipboard ownership has transferred.
+fn default_directory() -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{CSIDL_MYPICTURES, SHGetFolderPathW};
+    let mut buffer = [0u16; 260];
+    // SAFETY: SHGetFolderPathW copies at most MAX_PATH units, with the
+    // current user and current location. No shell allocation is retained.
+    if unsafe {
+        SHGetFolderPathW(
+            null_mut(),
+            CSIDL_MYPICTURES as i32,
+            null_mut(),
+            0,
+            buffer.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return None;
+    }
+    let pictures = PathBuf::from(OsString::from_wide(
+        &buffer[..buffer.iter().position(|&c| c == 0)?],
+    ));
+    export::pictures_directory(&pictures).ok()
+}
+
+pub(crate) fn automatic_save(image: ImageView<'_>, settings: &Settings, mode: &str) -> Status {
+    let failed = tr((
+        "Auto-save failed. Check the local folder, image size and free space.",
+        "Не удалось сохранить снимок. Проверьте локальную папку, размер снимка и свободное место.",
+    ));
+    let root = settings
+        .directory
+        .clone()
+        .or_else(default_directory)
+        .ok_or(failed)?;
+    let ext = match settings.format {
+        CaptureFormat::Png => "png",
+        CaptureFormat::Jpeg => "jpg",
+        CaptureFormat::Webp => "webp",
+    };
+    let mut utc = SYSTEMTIME::default();
+    // SAFETY: UTC is a writable local SYSTEMTIME. Use one timestamp for all retries.
+    unsafe { GetSystemTime(&mut utc) };
+    let date = format!("{:04}{:02}{:02}", utc.wYear, utc.wMonth, utc.wDay);
+    let time = format!(
+        "{:02}{:02}{:02}-{:03}Z",
+        utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds
+    );
+    mark("save");
+    // The automatic JPEG policy uses the same white matte as editor JPEG.
+    let encoded = (ext != "png")
+        .then(|| crate::codecs::encode(image, ext, settings.quality))
+        .transpose()
+        .map_err(|_| failed)?;
+    for seq in 1..=100 {
+        let name = kirizen::naming::stem(
+            &settings.template,
+            &date,
+            &time,
+            image.layout().width(),
+            image.layout().height(),
+            mode,
+            seq,
+        )
+        .ok_or(failed)?;
+        let path = root.join(format!("{name}.{ext}"));
+        let result = match &encoded {
+            None => export::save_png(image, &path),
+            Some(bytes) => export::save_encoded(bytes, &path, ext),
+        };
+        match result {
+            Ok(()) => {
+                mark("saved");
+                return Ok(true);
+            }
+            Err(ExportError::AlreadyExists) if settings.template.contains("{seq}") => continue,
+            Err(ExportError::AlreadyExists) => break,
+            Err(ExportError::Cleanup { .. }) => return Err(tr(key::SAVE_FAILED_A_TEMPORARY_IMAGE)),
+            Err(_) => return Err(failed),
+        }
+    }
+    Err(tr((
+        "Auto-save could not find a free filename. Use {seq} or change the template.",
+        "Для автосохранения нет свободного имени. Добавьте {seq} или измените шаблон.",
+    )))
 }
 
 pub(crate) fn save(image: ImageView<'_>, settings: Option<&Settings>, mode: &str) -> Status {
@@ -582,18 +641,6 @@ pub(crate) fn file_dialog(open: bool, ext: &str) -> Result<Option<PathBuf>, ()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn picker_requires_an_explicit_action() {
-        assert_eq!(choice(1), Some(Action::Copy));
-        assert_eq!(choice(2), Some(Action::Save));
-        assert_eq!(choice(3), Some(Action::Both));
-        assert_eq!(choice(4), Some(Action::Edit));
-        assert_eq!(choice(5), Some(Action::Ocr));
-        for id in [-1, 0, 6] {
-            assert_eq!(choice(id), None);
-        }
-    }
 
     #[test]
     fn independent_outcomes_and_cancellation() {

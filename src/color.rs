@@ -7,65 +7,22 @@ use kirizen::{
     notice, theme,
 };
 use std::{cell::Cell, ptr};
-use windows_sys::{
-    Win32::{
-        Foundation::{FreeLibrary, HWND, LPARAM, RECT, WPARAM},
-        Graphics::{
-            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
-            Gdi::*,
-        },
-        System::LibraryLoader::{
-            GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-        },
-        UI::{
-            Controls::{
-                DRAWITEMSTRUCT,
-                Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW},
-            },
-            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus},
-            WindowsAndMessaging::*,
-        },
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, RECT, WPARAM},
+    Graphics::{
+        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Gdi::*,
     },
-    core::{s, w},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Controls::DRAWITEMSTRUCT,
+        Input::KeyboardAndMouse::{GetActiveWindow, GetFocus},
+        WindowsAndMessaging::*,
+    },
 };
 
 fn swap(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
-}
-
-/// Load the system picker only in response to a tool color command.
-pub fn choose(hwnd: HWND, current: u32) -> Option<u32> {
-    let mut custom = [0xffffff; 16];
-    let mut spec = CHOOSECOLORW {
-        lStructSize: size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: hwnd,
-        rgbResult: swap(current),
-        lpCustColors: custom.as_mut_ptr(),
-        Flags: CC_RGBINIT | CC_FULLOPEN,
-        ..Default::default()
-    };
-    // SAFETY: resolve only the System32 export with the documented signature.
-    // The calling UI thread owns the parent window. Both stack buffers remain
-    // valid until the modal call returns. No function pointer escapes.
-    unsafe {
-        let module = LoadLibraryExW(
-            w!("comdlg32.dll"),
-            std::ptr::null_mut(),
-            LOAD_LIBRARY_SEARCH_SYSTEM32,
-        );
-        if module.is_null() {
-            return None;
-        }
-        let result = GetProcAddress(module, s!("ChooseColorW")).and_then(|address| {
-            let show = std::mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                unsafe extern "system" fn(*mut CHOOSECOLORW) -> i32,
-            >(address);
-            (show(&mut spec) != 0).then(|| swap(spec.rgbResult))
-        });
-        FreeLibrary(module);
-        result
-    }
 }
 
 pub fn copy_text(text: &str) -> Result<(), ()> {
@@ -145,7 +102,14 @@ unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     // DWM copies the BOOL synchronously. No child handles escape this call.
     unsafe {
         match msg {
+            WM_DPICHANGED => {
+                kirizen::identity::resize(hwnd, wp as u16 as u32);
+                0
+            }
             WM_INITDIALOG | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
+                if msg == WM_INITDIALOG {
+                    kirizen::identity::attach(hwnd);
+                }
                 if msg != WM_INITDIALOG {
                     colors = palette();
                     COLORS.set(Some(colors));

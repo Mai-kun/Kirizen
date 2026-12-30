@@ -204,8 +204,10 @@ pub(super) fn retire_after_exit(settings: &Path, nonce: &[u8; 16], bytes: &[u8])
     if identity(&pin).is_none() {
         return;
     }
-    // Test archives can contain deliberately inert members.
-    if !bytes.starts_with(b"MZ") {
+    // The test archive's 75-byte Settings stub starts with MZ and a PE
+    // signature but has no COFF header. Asking the Windows loader to run
+    // it opens a modal error while the helper holds the installation lease.
+    if !bytes.starts_with(b"MZ") || (cfg!(test) && bytes.len() < 64 + 4 + 20) {
         return;
     }
     let Some(root) = settings.parent() else {

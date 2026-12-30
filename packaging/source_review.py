@@ -10,7 +10,7 @@ import subprocess as sp
 import zipfile
 
 ROOT_FILES = {
-    "Cargo.toml", "Cargo.lock", "LICENSE", "THIRD_PARTY_NOTICES.txt",
+    "build.rs", "Cargo.toml", "Cargo.lock", "src/release-1.der", "docs/research/release_0_1_1/update.json", "LICENSE", "THIRD_PARTY_NOTICES.txt",
     "README.md", "README.ru.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
     "experiments/region/src/image.rs", "docs/WINDOWS_SHORTCUTS.md",
     "packaging/kirizen.iss", "packaging/kirizen.ico", "packaging/USAGE.md",

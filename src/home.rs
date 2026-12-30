@@ -17,7 +17,7 @@ type Launch = fn() -> std::io::Result<()>;
 // pushbutton is its full localized text, independent of the installed font.
 const ACTIONS: [(kirizen::locale::Message, u16, Launch); 8] = [
     (
-        ("Capture region", "Снимок области"),
+        ("Take screenshot", "Сделать снимок"),
         0xe8c8,
         integration::capture,
     ),
@@ -236,9 +236,10 @@ impl Form {
             ),
         };
         let sign_in = match integration::startup() {
-            Ok(true) => tr(("On", "Вкл.")),
-            Ok(false) => tr(("Off", "Выкл.")),
-            Err(_) => tr(("Unavailable", "Недоступно")),
+            integration::Startup::Owned => tr(("On", "Вкл.")),
+            integration::Startup::Off => tr(("Off", "Выкл.")),
+            integration::Startup::Foreign => tr(("Other entry", "Другая запись")),
+            integration::Startup::Unavailable => tr(("Unavailable", "Недоступно")),
         };
         let key = if known {
             self.current.hotkey.to_string().replace('+', " + ")

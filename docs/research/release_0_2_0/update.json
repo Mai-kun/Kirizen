@@ -1,0 +1,48 @@
+{
+  "assets": {
+    "kirizen-0.2.0-experimental-linux-x86_64-full.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "e621f0b779b6d3adda117efa9212227319f30dbcf3063d37b56b9c6ec3bfd51e",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "631f28bb9cbe080d119bf53282d5cfa3b7a55aa026d669b3e39af236d9535c52",
+        "check-runtime.sh": "777b519f22361789a21925875226a24d6384e16f44cc2a09942801fe89ed6d5d",
+        "kirizen": "26a0346e73ab6e888c158beba559b7db9d97804790ae98457e48798b861bcd92",
+        "kirizen-recorder": "13a0b655748a9c7b0b4e92fd71dba2aa55713ec0fef50d6aca101eed6a1fe132"
+      },
+      "sha256": "be1a87e9978caaa0a7db27fce8f5483c994ec9cbbe8c9ed2bc12ee93ec845304",
+      "size": 1551764
+    },
+    "kirizen-0.2.0-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "0195a514a7075cf51904ec2102871a97ed7445f0e0a9ff51d9105fdb314f095a",
+      "size": 3166848
+    },
+    "kirizen-0.2.0-windows-x64-manual-setup.exe": {
+      "files": {},
+      "sha256": "1aa244221adc635515e71f43fe74c3de53e2ade856982932369cf0237e5468ed",
+      "size": 4754489
+    },
+    "kirizen-0.2.0-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "f9083f345a67f5b9427c60047f18223423a46a858265ea3169e7d6ae8ae91104",
+        "kirizen-listener.exe": "6eea38c7f515939b196ab80d3e62cd4731d1887e0ecbcdecaad3e0b334276fc7",
+        "kirizen-recorder.exe": "dd5b6ebb7e2c6f657517975abd1dfbb3a4f8ff6f70dcd6b00160b531cbc02c16",
+        "kirizen-settings.exe": "58ab3e4073fad5dc79d8e7b54e2a4619b61b999193dd4c37fe9b19581eefc435",
+        "kirizen.exe": "5923bd00169d0257803e847d924ff2cf0a19500e80fe17285acba0a1ee8e9bec",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "ddc15d0384765ca48600f029cc536090511943b6390f4078f2cd655f5b6bb358",
+      "size": 3139704
+    }
+  },
+  "channel": "early-access",
+  "expires": 1814208932,
+  "issued": 1798656932,
+  "notes": "Capture and recording improvements. Windows Setup upgrades are manual. Linux is experimental. · Улучшения снимков и записи. Установленную версию Windows обновите вручную. Linux экспериментален.",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.2.0"
+}

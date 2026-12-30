@@ -311,6 +311,25 @@ fn save(
     })
 }
 
+/// Create a child of a checked local Pictures folder. Normal publication
+/// validates and pins the destination again, including this new component.
+#[cfg(windows)]
+pub fn pictures_directory(pictures: &Path) -> Result<std::path::PathBuf, ExportError> {
+    let root = pictures.join("Kirizen");
+    let _pins = local::pin_parent(&root)?;
+    match std::fs::create_dir(&root) {
+        Ok(()) => Ok(root),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(root),
+        Err(e) => Err(ExportError::Create(e)),
+    }
+}
+
+/// Hold every local directory against rename and reject reparse points.
+#[cfg(windows)]
+pub fn pin_local_parent(path: &Path) -> Result<Vec<std::fs::File>, ExportError> {
+    local::pin_parent(path)
+}
+
 /// Pin a trusted existing parent chain during local recording publication.
 #[cfg(windows)]
 pub fn recording_directory(path: &Path, gif: bool) -> Result<Vec<std::fs::File>, ExportError> {
@@ -377,14 +396,21 @@ pub(crate) mod local {
     }
 
     pub(super) fn validate_extension(path: &Path, extension: &str) -> Result<Vec<File>, Error> {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        {
+            return Err(Error::InvalidPath);
+        }
+        pin_parent(path)
+    }
+
+    pub(super) fn pin_parent(path: &Path) -> Result<Vec<File>, Error> {
         let s = path.to_str().ok_or(Error::InvalidPath)?;
         if !path.is_absolute()
             || s.len() > 32767
             || !s.as_bytes()[0].is_ascii_alphabetic()
             || !s[3..].split(['\\', '/']).all(ordinary)
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         {
             return Err(Error::InvalidPath);
         }

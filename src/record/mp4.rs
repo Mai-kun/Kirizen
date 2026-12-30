@@ -146,13 +146,17 @@ fn audio_type(aac: bool) -> Native<IMFMediaType> {
     }
 }
 
-fn create_stream(path: &Path) -> Result<(IMFByteStream, Witness, std::fs::File), String> {
+fn create_stream(
+    path: &Path,
+    recovery: &crate::file::Recovery,
+) -> Result<(IMFByteStream, Witness, std::fs::File), String> {
     let mut url: Vec<_> = path.as_os_str().encode_wide().collect();
     if url.is_empty() || url.contains(&0) {
         return Err(crate::file::failed());
     }
     url.push(0);
     let pin = Witness::reserve(path)?;
+    recovery.created(path, &pin);
     let witness = Witness::open(path)?;
     // SAFETY: The terminated path lives through this synchronous create.
     // The returned COM owner drops on this MTA before MF shutdown.
@@ -315,11 +319,11 @@ impl Mp4 {
         c.step(step::MF_START);
         let runtime = Runtime::start()?;
         c.step(step::OPEN);
-        let (stream, witness, pin) = create_stream(path)?;
+        let (stream, witness, pin) = create_stream(path, &c.recovery)?;
         c.step(step::CREATE);
         let writer = create_writer(&stream, hardware).map_err(failure((
-            "Cannot create MP4 staging file",
-            "Не удалось создать временный файл MP4",
+            "Cannot initialize the MP4 writer",
+            "Не удалось запустить запись MP4",
         )))?;
         c.step(step::NEGOTIATE);
         let video_error = ("H.264 format unavailable", "Формат H.264 недоступен");
@@ -623,7 +627,7 @@ mod tests {
         let original = dir.join("original.mp4");
         for replace in [true, false] {
             let stage = crate::file::Stage::new(&destination, false).unwrap();
-            let (stream, witness, pin) = create_stream(stage.path()).unwrap();
+            let (stream, witness, pin) = create_stream(stage.path(), &Default::default()).unwrap();
             assert!(fs::rename(stage.path(), &original).is_err());
             // SAFETY: MF and COM remain initialized on this thread. The byte
             // slice lives through the synchronous write before stream close.

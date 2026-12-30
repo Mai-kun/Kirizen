@@ -56,7 +56,10 @@ impl Form {
             let mut active = self.current.clone();
             active.resident = self.initial_resident;
             let dirty = self.read().as_ref() != Ok(&active)
-                || self.startup.is_some_and(|s| s != self.checked(STARTUP));
+                || self
+                    .startup
+                    .editable()
+                    .is_some_and(|s| s != self.checked(STARTUP));
             if dirty
                 && !ask(
                     self.hwnd,
@@ -79,7 +82,7 @@ impl Form {
             WELCOME,
             Setup {
                 draft,
-                startup: self.startup,
+                startup: self.startup.editable(),
                 tour: false,
             },
         )
@@ -190,8 +193,8 @@ impl Form {
                 )?;
                 if setup.tour {
                     self.text(page, 0, tr((
-                        "1   Choose Take screenshot on the General page.\r\n2   Drag a region. M monitor, A all, W window, F freeform.\r\n3   Ctrl+C copies, Ctrl+S saves, Ctrl+E opens the editor.\r\n      O reads text offline. P samples a color. Esc cancels.\r\n4   Choose Screen recorder for video or GIF.",
-                        "1   В разделе «Общие» нажмите «Сделать снимок».\r\n2   Выделите область. M — экран, A — все, W — окно.\r\n3   Ctrl+C — копия, Ctrl+S — файл, Ctrl+E — редактор.\r\n      O — текст, P — цвет, F — контур, Esc — отмена.\r\n4   Для видео или GIF выберите «Запись экрана».",
+                        "1   On the General page, choose Take screenshot.\r\n2   Pick a mode and action on the toolbar.\r\n3   Drag and release to copy by default. Esc cancels.\r\n4   Press Space before drawing to adjust the area.\r\n5   Press T for more tools, including text recognition.",
+                        "1   В разделе «Общие» нажмите «Сделать снимок».\r\n2   Выберите режим и действие на панели.\r\n3   Выделите область и отпустите кнопку для копии.\r\n4   Для точной настройки нажмите пробел до захвата.\r\n5   T — инструменты и работа с текстом. Esc — отмена.",
                     )), 309, 116)?;
                 }
             }
@@ -202,10 +205,6 @@ impl Form {
                     "Сделать снимок можно в разделе «Общие». Включите фоновый режим, чтобы горячие клавиши работали и после закрытия настроек.",
                 )), 83, 75)?;
                 self.modes(page, cfg.resident, cfg.tray, setup.startup)?;
-                self.text(page, HELP, tr((
-                    "Finish starts or stops background mode now. Windows sign-in is independent and changes only after confirmation. Press Ctrl+Alt+F9 to quit the listener.",
-                    "При завершении настройки фоновый режим включится или выключится. Изменение автозапуска требует отдельного подтверждения. Для выхода нажмите Ctrl+Alt+F9.",
-                )), 305, 102)?;
             }
             KEYS => {
                 self.bindings(page, cfg)?;
@@ -214,9 +213,17 @@ impl Form {
             OUTPUT => {
                 self.action(page, cfg)?;
                 self.text(page, HELP, tr((
-                    "Enter confirms your selection. Copy replaces the clipboard, even if you later cancel saving. Choose Edit to review before sharing.",
-                    "Enter подтверждает выделение. Копирование заменяет буфер обмена даже при последующей отмене сохранения. Для проверки выберите «Правка».",
-                )), 168, 80)?;
+                    "Release to copy or edit. Auto-save applies only to Copy. The default folder is Pictures\\Kirizen.",
+                    "Отпустите кнопку для копирования или правки. Автосохранение действует только при копировании. По умолчанию это Изображения\\Kirizen.",
+                )), 154, 60)?;
+                self.check(
+                    page,
+                    REMEMBER_ACTION,
+                    tr(key::REMEMBER_CAPTURE_ACTION),
+                    216,
+                    cfg.remember_action,
+                )?;
+                self.auto_save(page, cfg, 247)?;
                 self.check(
                     page,
                     HISTORY,
@@ -224,13 +231,13 @@ impl Form {
                         "Keep local screenshot history in Kirizen",
                         "Хранить историю снимков в Kirizen на устройстве",
                     )),
-                    263,
+                    309,
                     cfg.history,
                 )?;
                 self.text(page, HELP, tr((
-                    "History keeps originals in Kirizen-History-v1 beside settings.ini, even after redaction or a canceled save. Turning it off keeps past images. Manage retention in History and files.",
-                    "Оригиналы остаются в Kirizen-History-v1 рядом с settings.ini даже после скрытия данных или отмены сохранения. Отключение не очистит историю. Лимит снимков задаётся в разделе «История и файлы».",
-                )), 313, 112)?;
+                    "History keeps originals in Kirizen-History-v1 beside settings.ini, even after redaction or a canceled save. Turning it off keeps past images.",
+                    "Оригиналы остаются в Kirizen-History-v1 рядом с settings.ini даже после скрытия данных или отмены сохранения. Отключение не очистит историю.",
+                )), 345, 84)?;
             }
             PRIVACY_STEP => {
                 self.clipboard(page, cfg, 79)?;
@@ -307,7 +314,16 @@ impl Form {
             (tr(("Shortcut", "Сочетание")), shortcut.as_str()),
             ("Print Screen", state(cfg.print_screen)),
             ("Win+Shift+S", state(cfg.snipping_hook)),
-            ("Enter", action),
+            (tr(("Default action", "Действие")), action),
+            (
+                tr(("Remember action", "Запоминать выбор")),
+                state(cfg.remember_action),
+            ),
+            (tr(("Auto-save", "Автосохранение")), state(cfg.auto_save)),
+            (
+                tr(("Remember auto-save", "Помнить автосохранение")),
+                state(cfg.remember_auto_save),
+            ),
             (tr(("Local history", "История снимков")), state(cfg.history)),
             (
                 tr(("Clipboard history", "Журнал буфера")),
@@ -320,9 +336,9 @@ impl Form {
             (tr(("Updates", "Обновления")), policy),
         ];
         for (index, (name, value)) in rows.into_iter().enumerate() {
-            let y = 78 + index as i32 * 23;
-            self.child(REVIEW, HELP, w!("STATIC"), name, 0, [236, y, 184, 23])?;
-            self.child(REVIEW, 0, w!("STATIC"), value, 0, [430, y, 282, 23])?;
+            let y = 72 + index as i32 * 20;
+            self.child(REVIEW, HELP, w!("STATIC"), name, 0, [236, y, 196, 20])?;
+            self.child(REVIEW, 0, w!("STATIC"), value, 0, [438, y, 274, 20])?;
         }
         Ok(())
     }
@@ -343,7 +359,7 @@ impl Form {
             LAUNCH => {
                 cfg.resident = self.checked(RESIDENT);
                 cfg.tray = self.checked(TRAY);
-                setup.startup = self.startup.map(|_| self.checked(STARTUP));
+                setup.startup = self.startup.editable().map(|_| self.checked(STARTUP));
             }
             KEYS => {
                 cfg.hotkey = self.hotkey()?;
@@ -352,6 +368,9 @@ impl Form {
             }
             OUTPUT => {
                 cfg.action = *ACTIONS.get(self.selected(ACTION)).ok_or(invalid)?;
+                cfg.remember_action = self.checked(REMEMBER_ACTION);
+                cfg.auto_save = self.checked(AUTO_SAVE);
+                cfg.remember_auto_save = self.checked(REMEMBER_AUTO_SAVE);
                 cfg.history = self.checked(HISTORY);
             }
             PRIVACY_STEP => {

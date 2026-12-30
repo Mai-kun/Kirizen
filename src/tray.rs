@@ -3,13 +3,11 @@
 use crate::config::Hotkey;
 use crate::locale::key;
 use crate::locale::tr;
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use windows_sys::{
     Win32::{
         Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, WPARAM},
-        System::LibraryLoader::{
-            GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-        },
+        System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{s, w},
@@ -67,42 +65,6 @@ impl Drop for Shell {
     }
 }
 
-// Monochrome selection corners with a dark outline on transparent ground.
-// Both planes have 32 scan lines of exactly one DWORD. The mark is symmetric.
-fn capture_icon() -> HICON {
-    let mut and = [255u8; 128];
-    let mut xor = [0u8; 128];
-    for y in 0..32usize {
-        for x in 0..32usize {
-            let i = y * 4 + x / 8;
-            let bit = 128 >> (x % 8);
-            let a = x.min(31 - x);
-            let b = y.min(31 - y);
-            let near = a.min(b);
-            let far = a.max(b);
-            if ((1..=8).contains(&near) && far <= 13) || near >= 12 {
-                and[i] &= !bit;
-                if ((3..=6).contains(&near) && far <= 11) || near >= 14 {
-                    xor[i] |= bit;
-                }
-            }
-        }
-    }
-    // SAFETY: two complete monochrome planes copied during this call. The
-    // HINSTANCE is borrowed, the resulting nonshared icon belongs to Tray.
-    unsafe {
-        CreateIcon(
-            GetModuleHandleW(null()),
-            32,
-            32,
-            1,
-            1,
-            and.as_ptr(),
-            xor.as_ptr(),
-        )
-    }
-}
-
 pub struct Tray {
     data: NOTIFYICONDATAW,
     restart: u32,
@@ -122,7 +84,7 @@ impl Tray {
                 uID: ICON_ID,
                 uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
                 uCallbackMessage: CALLBACK,
-                hIcon: capture_icon(),
+                hIcon: crate::identity::tray_icon(),
                 Anonymous: NOTIFYICONDATAW_0 {
                     uVersion: NOTIFYICON_VERSION_4,
                 },

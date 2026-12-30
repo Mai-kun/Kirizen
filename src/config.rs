@@ -30,6 +30,22 @@ pub enum Action {
     Sample,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CaptureMode {
+    Region,
+    Window,
+    Monitor,
+    All,
+    Lasso,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CaptureFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
 /// Persist only the user chord. MOD_NOREPEAT is a registration flag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Hotkey {
@@ -74,12 +90,21 @@ pub struct Settings {
     pub theme: Theme,
     /// 0xRRGGBB, independent of any native drawing API's channel order.
     pub accent: u32,
+    /// Configured default, independent of temporary toolbar choices.
     pub action: Action,
+    pub remember_action: bool,
+    pub last_action: Option<Action>,
+    pub auto_save: bool,
+    pub remember_auto_save: bool,
+    pub last_auto_save: Option<bool>,
+    pub mode: CaptureMode,
+    pub format: CaptureFormat,
     pub delay: u8,
     pub onboarded: bool,
     pub print_screen: bool,
     /// Explicit consent for the Win+Shift+S fallback on this installation.
     pub snipping_hook: bool,
+    /// Round-trip older profiles without treating the old panel as opt-in.
     pub action_panel: bool,
     pub clipboard_history: bool,
     pub clipboard_cloud: bool,
@@ -106,6 +131,13 @@ impl Default for Settings {
             theme: Theme::System,
             accent: 0x14796c,
             action: Action::Copy,
+            remember_action: false,
+            last_action: None,
+            auto_save: false,
+            remember_auto_save: false,
+            last_auto_save: None,
+            mode: CaptureMode::Region,
+            format: CaptureFormat::Png,
             delay: 0,
             onboarded: false,
             print_screen: false,
@@ -125,7 +157,7 @@ impl Default for Settings {
             resident: false,
             tray: false,
             hints: true,
-            notifications: false,
+            notifications: true,
             animations: true,
             sound: false,
             directory: None,
@@ -158,10 +190,70 @@ impl From<io::ErrorKind> for ConfigError {
 
 const LIMIT: usize = 32 * 1024;
 
+enum Choice {
+    Action(Action),
+    AutoSave(bool),
+}
+
 impl Settings {
+    /// Resolve the initial overlay choice without any extra disk access.
+    pub fn capture_action(&self) -> Action {
+        let action = if self.remember_action {
+            self.last_action.unwrap_or(self.action)
+        } else {
+            self.action
+        };
+        match action {
+            Action::Edit => Action::Edit,
+            _ => Action::Copy,
+        }
+    }
+
+    pub fn capture_auto_save(&self) -> bool {
+        if self.remember_auto_save {
+            self.last_auto_save.unwrap_or(self.auto_save)
+        } else {
+            self.auto_save
+        }
+    }
+
+    /// A deliberate toolbar choice, before drawing. Never persist one-off tools.
+    /// The caller can still complete this capture if storage is unavailable.
+    #[cfg(windows)]
+    pub fn remember_capture_action(&self, action: Action) -> io::Result<()> {
+        if !self.remember_action || !matches!(action, Action::Copy | Action::Edit) {
+            return Ok(());
+        }
+        self.remember(Choice::Action(action))
+    }
+
+    #[cfg(windows)]
+    pub fn remember_capture_auto_save(&self, enabled: bool) -> io::Result<()> {
+        if !self.remember_auto_save {
+            return Ok(());
+        }
+        self.remember(Choice::AutoSave(enabled))
+    }
+
+    #[cfg(windows)]
+    fn remember(&self, choice: Choice) -> io::Result<()> {
+        storage::path()
+            .and_then(|path| storage::remember(&path, self, choice))
+            .map_err(|error| match error {
+                ConfigError::Io(e) => e,
+                Busy => io::ErrorKind::WouldBlock.into(),
+                Changed => io::ErrorKind::Interrupted.into(),
+                Invalid | UnsupportedVersion => io::ErrorKind::InvalidData.into(),
+            })
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         if self.updates > 2
-            || matches!(self.action, Action::Scroll | Action::Sample)
+            || !matches!(self.action, Action::Copy | Action::Edit)
+            || self.last_action.is_some_and(|action| {
+                !self.remember_action || !matches!(action, Action::Copy | Action::Edit)
+            })
+            || self.last_auto_save.is_some() && !self.remember_auto_save
             || !(1..=200).contains(&self.history_limit)
             || !(1..=100).contains(&self.quality)
             || !crate::naming::valid(&self.template)
@@ -235,6 +327,27 @@ impl Settings {
         if self.action_panel {
             text.push_str("\naction_panel=true");
         }
+        if self.remember_action {
+            text.push_str("\nremember_action=true");
+            if let Some(action) = self.last_action {
+                text.push_str(&format!("\nlast_action={action:?}").to_ascii_lowercase());
+            }
+        }
+        if self.auto_save {
+            text.push_str("\nauto_save=true");
+        }
+        if self.remember_auto_save {
+            text.push_str("\nremember_auto_save=true");
+            if let Some(enabled) = self.last_auto_save {
+                text.push_str(&format!("\nlast_auto_save={enabled}"));
+            }
+        }
+        if self.mode != CaptureMode::Region {
+            text.push_str(&format!("\nmode={:?}", self.mode).to_ascii_lowercase());
+        }
+        if self.format != CaptureFormat::Png {
+            text.push_str(&format!("\nformat={:?}", self.format).to_ascii_lowercase());
+        }
         if self.delay != 0 {
             text.push_str(&format!("\ndelay={}", self.delay));
         }
@@ -261,7 +374,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 25 || fields.insert(key, value).is_some() {
+            if fields.len() >= 32 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -295,15 +408,14 @@ impl Settings {
             ..Self::default()
         };
         if version == 1 {
-            settings.action = match take("action")? {
-                "copy" => Action::Copy,
-                "save" => Action::Save,
-                "both" => Action::Both,
-                "ask" => Action::Ask,
-                "edit" => Action::Edit,
-                "ocr" => Action::Ocr,
+            // Legacy file actions become the independent saving preference.
+            // An explicit auto_save below always wins, including false.
+            match take("action")? {
+                "copy" | "ask" | "ocr" => {}
+                "save" | "both" => settings.auto_save = true,
+                "edit" => settings.action = Action::Edit,
                 _ => return Err(Invalid),
-            };
+            }
             settings.hotkey.modifiers = take("modifiers")?.parse().map_err(|_| Invalid)?;
             settings.hotkey.key = take("key")?.parse().map_err(|_| Invalid)?;
             settings.resident = take("resident")?.parse().map_err(|_| Invalid)?;
@@ -327,12 +439,61 @@ impl Settings {
                 ("print_screen", &mut settings.print_screen),
                 ("snipping_hook", &mut settings.snipping_hook),
                 ("action_panel", &mut settings.action_panel),
+                ("remember_action", &mut settings.remember_action),
+                ("remember_auto_save", &mut settings.remember_auto_save),
                 ("clipboard_history", &mut settings.clipboard_history),
                 ("clipboard_cloud", &mut settings.clipboard_cloud),
             ] {
                 if let Some(v) = fields.remove(name) {
                     *value = v.parse().map_err(|_| Invalid)?;
                 }
+            }
+            if let Some(v) = fields.remove("last_action") {
+                settings.last_action = Some(match v {
+                    "copy" => {
+                        // An older remembered Copy overrode Save. Preserve
+                        // both the configured default and that privacy choice.
+                        if settings.auto_save
+                            && settings.remember_action
+                            && !fields.contains_key("auto_save")
+                            && !settings.remember_auto_save
+                        {
+                            settings.remember_auto_save = true;
+                            settings.last_auto_save = Some(false);
+                        }
+                        Action::Copy
+                    }
+                    "save" => {
+                        settings.auto_save = true;
+                        Action::Copy
+                    }
+                    "edit" => Action::Edit,
+                    _ => return Err(Invalid),
+                });
+            }
+            if let Some(v) = fields.remove("auto_save") {
+                settings.auto_save = v.parse().map_err(|_| Invalid)?;
+            }
+            if let Some(v) = fields.remove("last_auto_save") {
+                settings.last_auto_save = Some(v.parse().map_err(|_| Invalid)?);
+            }
+            if let Some(v) = fields.remove("mode") {
+                settings.mode = match v {
+                    "region" => CaptureMode::Region,
+                    "window" => CaptureMode::Window,
+                    "monitor" => CaptureMode::Monitor,
+                    "all" => CaptureMode::All,
+                    "lasso" => CaptureMode::Lasso,
+                    _ => return Err(Invalid),
+                };
+            }
+            if let Some(v) = fields.remove("format") {
+                settings.format = match v {
+                    "png" => CaptureFormat::Png,
+                    "jpeg" => CaptureFormat::Jpeg,
+                    "webp" => CaptureFormat::Webp,
+                    _ => return Err(Invalid),
+                };
             }
             if let Some(v) = fields.remove("updates") {
                 settings.updates = v.parse().map_err(|_| Invalid)?;
@@ -360,6 +521,9 @@ impl Settings {
 
 #[cfg(windows)]
 pub use storage::{load, path, recover, save};
+
+#[cfg(windows)]
+pub(crate) use storage::save_for_apply;
 
 #[cfg(windows)]
 mod storage {
@@ -467,12 +631,66 @@ mod storage {
         path.with_extension(format!("{suffix}-{}-{stamp}", std::process::id()))
     }
 
-    fn write(path: &Path, previous: &Settings, next: &Settings) -> Result<(), ConfigError> {
-        let text = next.encode()?;
+    fn write(path: &Path, previous: &Settings, next: &Settings) -> Result<Settings, ConfigError> {
         let _lock = lock(path)?;
-        if read(path)? != *previous {
+        let current = read(path)?;
+        // A toolbar selection can arrive while a Settings draft is open.
+        // It must neither invalidate that draft nor get lost on Apply.
+        let mut expected = previous.clone();
+        expected.last_action = current.last_action;
+        expected.last_auto_save = current.last_auto_save;
+        if current != expected {
             return Err(Changed);
         }
+        let mut merged = next.clone();
+        if previous.remember_action && next.remember_action && next.action == previous.action {
+            merged.last_action = current.last_action;
+        }
+        if previous.remember_auto_save
+            && next.remember_auto_save
+            && next.auto_save == previous.auto_save
+        {
+            merged.last_auto_save = current.last_auto_save;
+        }
+        replace(path, &merged)?;
+        Ok(current)
+    }
+
+    pub(super) fn remember(
+        path: &Path,
+        original: &Settings,
+        choice: Choice,
+    ) -> Result<(), ConfigError> {
+        let _lock = lock(path)?;
+        let mut current = read(path)?;
+        // Honor changes made after capture started. Never write a stale
+        // snapshot or recreate a profile whose owner disabled remembering.
+        match choice {
+            Choice::Action(action) => {
+                if !current.remember_action || current.action != original.action {
+                    return Err(Changed);
+                }
+                if current.capture_action() == action {
+                    return Ok(());
+                }
+                current.last_action = Some(action);
+            }
+            Choice::AutoSave(enabled) => {
+                if !current.remember_auto_save || current.auto_save != original.auto_save {
+                    return Err(Changed);
+                }
+                if current.capture_auto_save() == enabled {
+                    return Ok(());
+                }
+                current.last_auto_save = Some(enabled);
+            }
+        }
+        replace(path, &current)
+    }
+
+    /// The caller holds the sibling lock through the final rename.
+    fn replace(path: &Path, next: &Settings) -> Result<(), ConfigError> {
+        let text = next.encode()?;
         // Never reuse a possibly incomplete file left by a previous process.
         let stage = unique(path, "tmp");
         let mut file = File::create_new(&stage)?;
@@ -513,6 +731,15 @@ mod storage {
     /// Replace the previous preferences only if still current. No automatic
     /// rewrite on read and no guarantee of durability across power loss.
     pub fn save(previous: &Settings, next: &Settings) -> Result<(), ConfigError> {
+        save_for_apply(previous, next).map(drop)
+    }
+
+    /// Return the snapshot taken under the writer lock so a failed Apply can
+    /// restore a toolbar choice made after Settings opened.
+    pub(crate) fn save_for_apply(
+        previous: &Settings,
+        next: &Settings,
+    ) -> Result<Settings, ConfigError> {
         write(&path()?, previous, next)
     }
 
@@ -523,6 +750,120 @@ mod storage {
     }
 
     #[test]
+    fn failed_apply_restores_the_choice_made_after_settings_opened() {
+        let directory = unique(&env::temp_dir().join("kirizen"), "rollback-test");
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("settings.ini");
+        let opened = Settings {
+            remember_action: true,
+            remember_auto_save: true,
+            ..Settings::default()
+        };
+        write(&file, &Settings::default(), &opened).unwrap();
+        remember(&file, &opened, Choice::Action(Action::Edit)).unwrap();
+        remember(&file, &opened, Choice::AutoSave(true)).unwrap();
+        let before = read(&file).unwrap();
+        assert_eq!(before.capture_action(), Action::Edit);
+        assert!(before.capture_auto_save());
+
+        for (remember_action, action) in [(false, Action::Copy), (true, Action::Edit)] {
+            let mut draft = opened.clone();
+            draft.hotkey.key = 0x76;
+            draft.remember_action = remember_action;
+            draft.action = action;
+            draft.remember_auto_save = remember_action;
+            draft.auto_save = action == Action::Edit;
+            let rollback = write(&file, &opened, &draft).unwrap();
+            assert_eq!(read(&file).unwrap(), draft);
+            assert_eq!(rollback, before);
+            // Same compare-and-replace as a failed hotkey registration.
+            write(&file, &draft, &rollback).unwrap();
+            assert_eq!(read(&file).unwrap(), before);
+        }
+        fs::remove_file(file.with_extension("lock")).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn toolbar_choices_merge_with_a_live_settings_draft() {
+        let directory = unique(&env::temp_dir().join("kirizen"), "remember-test");
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("settings.ini");
+        let defaults = Settings::default();
+        let enabled = Settings {
+            remember_action: true,
+            remember_auto_save: true,
+            ..defaults.clone()
+        };
+        write(&file, &defaults, &enabled).unwrap();
+        let guard = lock(&file).unwrap();
+        assert!(matches!(
+            remember(&file, &enabled, Choice::Action(Action::Edit)),
+            Err(Busy)
+        ));
+        drop(guard);
+        assert_eq!(read(&file).unwrap(), enabled);
+        for choice in [Action::Edit, Action::Copy, Action::Edit] {
+            remember(&file, &enabled, Choice::Action(choice)).unwrap();
+            remember(&file, &enabled, Choice::AutoSave(choice == Action::Edit)).unwrap();
+            assert_eq!(read(&file).unwrap().capture_action(), choice);
+            assert_eq!(
+                read(&file).unwrap().capture_auto_save(),
+                choice == Action::Edit
+            );
+        }
+
+        let draft = Settings {
+            language: Language::Russian,
+            clipboard_history: false,
+            ..enabled.clone()
+        };
+        write(&file, &enabled, &draft).unwrap();
+        assert_eq!(read(&file).unwrap().capture_action(), Action::Edit);
+        assert!(read(&file).unwrap().capture_auto_save());
+        // The still-open overlay can change the action without restoring
+        // any of the preferences it loaded at the start of the session.
+        remember(&file, &enabled, Choice::Action(Action::Copy)).unwrap();
+        assert_eq!(
+            read(&file).unwrap(),
+            Settings {
+                last_action: Some(Action::Copy),
+                last_auto_save: Some(true),
+                ..draft.clone()
+            }
+        );
+        assert!(matches!(write(&file, &enabled, &defaults), Err(Changed)));
+        write(&file, &draft, &defaults).unwrap();
+        assert!(matches!(
+            remember(&file, &enabled, Choice::Action(Action::Edit)),
+            Err(Changed)
+        ));
+        assert!(matches!(
+            remember(&file, &enabled, Choice::AutoSave(true)),
+            Err(Changed)
+        ));
+        assert_eq!(read(&file).unwrap(), defaults);
+        write(&file, &defaults, &enabled).unwrap();
+        assert_eq!(read(&file).unwrap().capture_action(), Action::Copy);
+        let manual = Settings {
+            action: Action::Edit,
+            ..enabled.clone()
+        };
+        write(&file, &enabled, &manual).unwrap();
+        assert!(matches!(
+            remember(&file, &enabled, Choice::Action(Action::Edit)),
+            Err(Changed)
+        ));
+        assert_eq!(read(&file).unwrap(), manual);
+        remember(&file, &enabled, Choice::AutoSave(true)).unwrap();
+        assert!(read(&file).unwrap().capture_auto_save());
+        fs::remove_file(file.with_extension("lock")).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
     fn concurrent_save_crash_remnant_and_corruption() {
         let directory = unique(&env::temp_dir().join("kirizen"), "settings-test");
         fs::create_dir(&directory).unwrap();
@@ -530,7 +871,7 @@ mod storage {
         let defaults = read(&file).unwrap();
         assert_eq!(defaults, Settings::default());
         let changed = Settings {
-            action: Action::Both,
+            action: Action::Edit,
             language: Language::Russian,
             ..defaults.clone()
         };
@@ -572,6 +913,145 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_017_profile_keeps_explicit_privacy_and_shortcuts_after_upgrade() {
+        // All 25 fields supported by the 0.1.7 writer, without new defaults.
+        let legacy = "version=1\nlanguage=russian\ntheme=dark\naccent=14796c\naction=both\n\
+                      modifiers=6\nkey=116\nresident=true\ntray=true\nhints=false\n\
+                      notifications=false\nanimations=false\nsound=true\ndirectory=D:\\Снимки\n\
+                      history=true\nhistory_limit=17\nquality=86\ntemplate=Sample-{seq}\n\
+                      onboarded=true\nprint_screen=true\nclipboard_history=false\n\
+                      clipboard_cloud=false\nupdates=1\nsnipping_hook=true\naction_panel=true\ndelay=3\n";
+        let mut profile = Settings::parse(legacy.as_bytes()).unwrap();
+        assert!(profile.capture_auto_save() && profile.capture_action() == Action::Copy);
+        assert!(profile.print_screen && profile.snipping_hook && profile.resident && profile.tray);
+        assert!(!profile.notifications && !profile.clipboard_history && !profile.clipboard_cloud);
+        assert_eq!((profile.hotkey.modifiers, profile.hotkey.key), (6, 116));
+        assert_eq!(
+            profile.directory.as_deref(),
+            Some(std::path::Path::new(r"D:\Снимки"))
+        );
+        assert_eq!(profile.template, "Sample-{seq}");
+        assert_eq!(
+            (profile.quality, profile.history_limit, profile.delay),
+            (86, 17, 3)
+        );
+        profile.remember_action = true;
+        profile.last_action = Some(Action::Edit);
+        profile.remember_auto_save = true;
+        profile.last_auto_save = Some(false);
+        profile.mode = CaptureMode::Monitor;
+        profile.format = CaptureFormat::Webp;
+        let saved = profile.encode().unwrap();
+        assert_eq!(Settings::parse(saved.as_bytes()).unwrap(), profile);
+        assert!(Settings::parse(format!("{saved}auto_save=false\n").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn legacy_completions_migrate_independently_of_explicit_file_preferences() {
+        let text = Settings::default().encode().unwrap();
+        for (old, action, save) in [
+            ("save", Action::Copy, true),
+            ("both", Action::Copy, true),
+            ("copy", Action::Copy, false),
+            ("ask", Action::Copy, false),
+            ("ocr", Action::Copy, false),
+            ("edit", Action::Edit, false),
+        ] {
+            let source = text.replace("action=copy", &format!("action={old}"));
+            let migrated = Settings::parse(source.as_bytes()).unwrap();
+            assert_eq!(migrated.capture_action(), action);
+            assert_eq!(migrated.capture_auto_save(), save);
+            assert!(!migrated.remember_action && !migrated.remember_auto_save);
+            assert_eq!(
+                Settings::parse(migrated.encode().unwrap().as_bytes()).unwrap(),
+                migrated
+            );
+            let explicit = format!("{source}auto_save={}\n", !save);
+            assert_eq!(
+                Settings::parse(explicit.as_bytes())
+                    .unwrap()
+                    .capture_auto_save(),
+                !save
+            );
+        }
+        let saved = text.replace("action=copy", "action=save");
+        let copy = format!("{saved}remember_action=true\nlast_action=copy\n");
+        let prior = Settings::parse(copy.as_bytes()).unwrap();
+        assert!(prior.auto_save && !prior.capture_auto_save());
+        assert_eq!(
+            Settings::parse(prior.encode().unwrap().as_bytes()).unwrap(),
+            prior
+        );
+        let remembered = format!("{text}remember_action=true\nlast_action=save\n");
+        let from_save = Settings::parse(remembered.as_bytes()).unwrap();
+        assert_eq!(from_save.last_action, Some(Action::Copy));
+        assert!(from_save.auto_save && !from_save.remember_auto_save);
+        let explicit = format!("{remembered}auto_save=false\n");
+        assert!(
+            !Settings::parse(explicit.as_bytes())
+                .unwrap()
+                .capture_auto_save()
+        );
+    }
+
+    #[test]
+    fn old_panel_does_not_opt_in_and_only_completion_actions_can_be_remembered() {
+        let fresh = Settings::default();
+        assert_eq!(fresh.capture_action(), Action::Copy);
+        assert!(!fresh.capture_auto_save());
+        assert_eq!(fresh.mode, CaptureMode::Region);
+        assert_eq!(fresh.format, CaptureFormat::Png);
+        let legacy = Settings {
+            action: Action::Edit,
+            action_panel: true,
+            snipping_hook: true,
+            delay: 10,
+            ..fresh
+        };
+        let bytes = legacy.encode().unwrap();
+        assert!(!bytes.contains("remember_action") && !bytes.contains("last_action"));
+        let parsed = Settings::parse(bytes.as_bytes()).unwrap();
+        assert!(!parsed.remember_action && !parsed.remember_auto_save);
+        assert_eq!(parsed.capture_action(), Action::Edit);
+        for choice in [Action::Copy, Action::Edit] {
+            let p = Settings {
+                remember_action: true,
+                last_action: Some(choice),
+                auto_save: true,
+                remember_auto_save: true,
+                last_auto_save: Some(false),
+                mode: CaptureMode::Lasso,
+                format: CaptureFormat::Webp,
+                ..legacy.clone()
+            };
+            let restored = Settings::parse(p.encode().unwrap().as_bytes()).unwrap();
+            assert_eq!(restored, p);
+            assert_eq!(restored.capture_action(), choice);
+            assert_eq!(restored.action, Action::Edit);
+            assert!(!restored.capture_auto_save());
+        }
+        let text = Settings::default().encode().unwrap();
+        for suffix in [
+            "last_action=save",
+            "remember_action=false\nlast_action=edit",
+            "remember_action=yes",
+            "remember_action=true\nremember_action=false",
+            "remember_action=true\nlast_action=ocr",
+            "remember_action=true\nlast_action=ask",
+            "remember_action=true\nlast_action=edit\nlast_action=save",
+            "last_auto_save=true",
+            "remember_auto_save=false\nlast_auto_save=true",
+            "remember_auto_save=true\nlast_auto_save=1",
+            "auto_save=1",
+            "auto_save=true\nauto_save=false",
+            "format=gif",
+            "mode=unknown",
+        ] {
+            assert!(Settings::parse(format!("{text}{suffix}\n").as_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn snipping_fallback_requires_an_explicit_profile_choice() {
@@ -649,6 +1129,11 @@ mod tests {
         let defaults = Settings::default();
         assert!(!defaults.history);
         let text = defaults.encode().unwrap();
+        assert!(defaults.notifications);
+        let opted_out = text.replace("notifications=true", "notifications=false");
+        let old = Settings::parse(opted_out.as_bytes()).unwrap();
+        assert!(!old.notifications);
+        assert_eq!(old.encode().unwrap(), opted_out);
         for (original, bad) in [
             ("history_limit=20", "history_limit=0"),
             ("quality=90", "quality=101"),

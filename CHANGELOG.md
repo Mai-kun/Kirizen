@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 · Early access
+
+[Unified capture and recording](docs/research/release_0_2_0/RELEASE.md) adds immediate copying, independent saving, native notifications, file paste for MP4 and GIF, compact controls and recoverable manual upgrades. Both Linux downloads remain experimental.
+
 ## 0.1.7 · Windows early access
 
 [Kirizen Home](docs/research/release_0_1_7/RELEASE.md) brings capture, recording, editing, history, settings, updates and listener controls to a single Start entry. Use normal Setup to migrate installed copies. Portable updates remain available in Settings. Experimental Linux stays on v0.1.6.

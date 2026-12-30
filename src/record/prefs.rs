@@ -1,5 +1,5 @@
-//! Recorder-only preferences. Version 1 stores fixed menu choices by index,
-//! but stores endpoint identities verbatim, never device order or mic consent.
+//! Recorder-only preferences. Keep menu indices and exact endpoint IDs,
+//! never device order or mic consent. V3 separates clipboard, file output and panel state.
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -27,6 +27,17 @@ pub struct Preferences {
     pub countdown: usize,
     pub pause: usize,
     pub stop: usize,
+    pub manual: bool,
+    pub directory: String,
+    pub template: String,
+    pub copy: bool,
+    pub autosave: bool,
+    pub remember: bool,
+    pub last: bool,
+    pub indicator: bool,
+    pub panel: usize,
+    pub opacity: usize,
+    pub position: Option<(i32, i32)>,
 }
 
 impl Default for Preferences {
@@ -42,6 +53,17 @@ impl Default for Preferences {
             countdown: 1,
             pause: 3,
             stop: 4,
+            manual: false,
+            directory: String::new(),
+            template: kirizen::naming::DEFAULT.into(),
+            copy: true,
+            autosave: false,
+            remember: false,
+            last: false,
+            indicator: true,
+            panel: 0,
+            opacity: 40,
+            position: None,
         }
     }
 }
@@ -49,6 +71,18 @@ impl Default for Preferences {
 impl Preferences {
     pub fn shortcut_conflict(&self) -> bool {
         self.pause != 0 && self.pause == self.stop
+    }
+
+    pub fn effective_save(&self) -> bool {
+        if self.remember {
+            self.last
+        } else {
+            self.autosave
+        }
+    }
+
+    pub fn safe_controls(&self) -> bool {
+        self.panel != 3 || (self.indicator && self.pause != 0 && self.stop != 0)
     }
 
     fn valid(&self) -> bool {
@@ -60,10 +94,25 @@ impl Preferences {
             && self.countdown <= 2
             && self.pause <= 4
             && self.stop <= 4
+            && self.panel <= 3
+            && matches!(self.opacity, 35 | 40 | 45 | 50 | 60)
+            && self.safe_controls()
+            && self.valid_output()
             && !self.shortcut_conflict()
             && [&self.system, &self.preferred_mic]
                 .into_iter()
                 .all(|id| id.len() <= 4096 && !id.chars().any(char::is_control))
+    }
+
+    pub fn valid_output(&self) -> bool {
+        let dir = &self.directory;
+        kirizen::naming::valid(&self.template)
+            && (dir.is_empty()
+                || (dir.len() <= 4096
+                    && dir.as_bytes()[0].is_ascii_alphabetic()
+                    && dir.as_bytes().get(1) == Some(&b':')
+                    && Path::new(dir).is_absolute()
+                    && !dir.chars().any(char::is_control)))
     }
 
     fn encode(&self) -> io::Result<String> {
@@ -73,9 +122,11 @@ impl Preferences {
         let [fps, size, bitrate, encoder] = self.mp4;
         let [gif_fps, gif_size, palette, duration] = self.gif;
         Ok(format!(
-            "version=1\nformat={}\nmp4={fps},{size},{bitrate},{encoder}\n\
+            "version=3\nformat={}\nmp4={fps},{size},{bitrate},{encoder}\n\
              gif={gif_fps},{gif_size},{palette},{duration}\n\
-             system={}\npreferred_mic={}\ngain={},{}\ncursor={}\ncountdown={}\npause={}\nstop={}\n",
+             system={}\npreferred_mic={}\ngain={},{}\ncursor={}\ncountdown={}\npause={}\nstop={}\n\
+             manual={}\ndirectory={}\ntemplate={}\n\
+             copy={}\nautosave={}\nremember={}\nlast={}\nindicator={}\npanel={}\nopacity={}\nposition={}\n",
             self.format,
             self.system,
             self.preferred_mic,
@@ -84,7 +135,20 @@ impl Preferences {
             self.cursor,
             self.countdown,
             self.pause,
-            self.stop
+            self.stop,
+            u8::from(self.manual),
+            self.directory,
+            self.template,
+            u8::from(self.copy),
+            u8::from(self.autosave),
+            u8::from(self.remember),
+            u8::from(self.last),
+            u8::from(self.indicator),
+            self.panel,
+            self.opacity,
+            self.position
+                .map(|(x, y)| format!("{x},{y}"))
+                .unwrap_or_default()
         ))
     }
 
@@ -98,11 +162,17 @@ impl Preferences {
             fields.next().is_none().then_some(result)
         }
         let mut lines = text.lines();
-        if text.len() > LIMIT || lines.next()? != "version=1" {
+        if text.len() > LIMIT {
             return None;
         }
+        let version = match lines.next()? {
+            "version=1" => 1,
+            "version=2" => 2,
+            "version=3" => 3,
+            _ => return None,
+        };
         let mut value = |key: &str| lines.next()?.strip_prefix(key);
-        let prefs = Self {
+        let mut prefs = Self {
             format: value("format=")?.parse().ok()?,
             mp4: indices(value("mp4=")?)?,
             gif: indices(value("gif=")?)?,
@@ -113,7 +183,41 @@ impl Preferences {
             countdown: value("countdown=")?.parse().ok()?,
             pause: value("pause=")?.parse().ok()?,
             stop: value("stop=")?.parse().ok()?,
+            ..Self::default()
         };
+        if version >= 2 {
+            prefs.manual = match value("manual=")? {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            };
+            prefs.directory = value("directory=")?.to_owned();
+            prefs.template = value("template=")?.to_owned();
+        }
+        if version == 3 {
+            let flag = |v| match v {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            };
+            prefs.copy = flag(value("copy=")?)?;
+            prefs.autosave = flag(value("autosave=")?)?;
+            prefs.remember = flag(value("remember=")?)?;
+            prefs.last = flag(value("last=")?)?;
+            prefs.indicator = flag(value("indicator=")?)?;
+            prefs.panel = value("panel=")?.parse().ok()?;
+            prefs.opacity = value("opacity=")?.parse().ok()?;
+            let position = value("position=")?;
+            if !position.is_empty() {
+                let (x, y) = position.split_once(',')?;
+                prefs.position = Some((x.parse().ok()?, y.parse().ok()?));
+            }
+        } else {
+            // Previous versions always published a file and left the clipboard alone.
+            // These versions had no copy preference. Use the new default.
+            prefs.autosave = true;
+            prefs.last = true;
+        }
         (lines.next().is_none() && prefs.valid()).then_some(prefs)
     }
 }
@@ -163,6 +267,8 @@ pub struct Store {
 impl Store {
     pub fn load() -> io::Result<Self> {
         let path = kirizen::config::path().map_err(|_| io::ErrorKind::InvalidInput)?;
+        // Installed and portable copies can share Videos but have independent
+        // profiles. Only the recorder profile establishes delivery preferences.
         Self::open(path.with_file_name("recorder.ini"))
     }
 
@@ -193,10 +299,30 @@ impl Store {
         true
     }
 
+    pub fn check_current(&self) -> io::Result<()> {
+        if read(&self.path)? != self.original {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self, next: &Preferences) -> io::Result<()> {
         if *next == self.saved {
-            return Ok(());
+            return self.check_current();
         }
+        self.write(next)
+    }
+
+    pub fn ensure_profile(&mut self) -> io::Result<()> {
+        // Never persist toolbar overrides as defaults or upgrade a legacy
+        // profile solely because a recording started.
+        if self.original.is_none() {
+            self.write(&self.saved.clone())?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, next: &Preferences) -> io::Result<()> {
         let text = next.encode()?;
         let directory = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         if !check(directory, true)? {
@@ -213,9 +339,7 @@ impl Store {
             .open(lock)?;
         // Serialize cooperating writers across sessions. A deletion, edit or
         // newly incompatible file since load also prevents replacement.
-        if read(&self.path)? != self.original {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
+        self.check_current()?;
         let stamp = std::time::UNIX_EPOCH
             .elapsed()
             .unwrap_or_default()
@@ -255,11 +379,22 @@ mod tests {
             countdown: 2,
             pause: 0,
             stop: 0,
+            directory: r"D:\Записи".into(),
+            template: "Movie {date} {seq}".into(),
+            manual: true,
+            position: Some((-1920, -50)),
+            ..Preferences::default()
         };
         let text = prefs.encode().unwrap();
         assert_eq!(Preferences::parse(&text), Some(prefs));
         for (original, bad) in [
-            ("version=1", "version=2"),
+            ("version=3", "version=4"),
+            ("opacity=40", "opacity=0"),
+            ("panel=0", "panel=3"),
+            ("copy=1", "copy=2"),
+            ("manual=1", "manual=2"),
+            (r"D:\Записи", r"\\server\share"),
+            ("{seq}", "{bad}"),
             ("mp4=1", "mp4=2"),
             ("gif=2", "gif=3"),
             ("gain=0,1", "gain=4,1"),
@@ -273,6 +408,58 @@ mod tests {
         }
         assert!(Preferences::parse(&text.replace("=0\n", "=2\n")).is_none());
         assert!(Preferences::parse(&format!("{text}stop=0\n")).is_none());
+    }
+
+    #[test]
+    fn legacy_recorder_keeps_media_choices_and_adds_automatic_output() {
+        // Literal 0.1.7 profile, independent of the current encoder.
+        let legacy = "version=1\nformat=1\nmp4=0,2,1,0\ngif=1,1,0,1\nsystem=\n\
+                      preferred_mic=device\ngain=2,1\ncursor=0\ncountdown=1\npause=3\nstop=4\n";
+        let expected = Preferences {
+            format: 1,
+            gain: [2, 1],
+            preferred_mic: "device".into(),
+            copy: true,
+            autosave: true,
+            last: true,
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::parse(legacy), Some(expected.clone()));
+        let mut v2 = legacy.replace("version=1", "version=2");
+        v2.push_str("manual=1\ndirectory=D:\\Записи\ntemplate=Movie {seq}\n");
+        let manual = Preferences {
+            manual: true,
+            directory: r"D:\Записи".into(),
+            template: "Movie {seq}".into(),
+            ..expected
+        };
+        assert_eq!(Preferences::parse(&v2), Some(manual.clone()));
+        assert_eq!(Preferences::parse(&manual.encode().unwrap()), Some(manual));
+        assert!(Preferences::parse(&format!("{legacy}copy=0\n")).is_none());
+        assert!(Preferences::parse(&v2.replace("version=2", "version=3")).is_none());
+    }
+
+    #[test]
+    fn new_and_remembered_recording_delivery() {
+        let mut p = Preferences::default();
+        assert!(p.copy && !p.effective_save() && p.indicator);
+        let opted_out = Preferences {
+            copy: false,
+            autosave: true,
+            ..p.clone()
+        };
+        assert_eq!(
+            Preferences::parse(&opted_out.encode().unwrap()),
+            Some(opted_out)
+        );
+        p.last = true;
+        assert!(!p.effective_save());
+        p.remember = true;
+        assert!(p.effective_save());
+        p.panel = 3;
+        assert!(p.safe_controls());
+        p.indicator = false;
+        assert!(p.encode().is_err());
     }
 
     #[test]
@@ -320,13 +507,18 @@ mod tests {
         let mut a = Store::open(path.clone()).unwrap();
         let mut b = Store::open(path.clone()).unwrap();
         let mut next = a.preferences();
+        assert_eq!(next, Preferences::default());
         a.save(&next).unwrap();
         assert!(!directory.exists());
+        a.ensure_profile().unwrap();
+        assert_eq!(Store::open(path.clone()).unwrap().preferences(), next);
+        assert!(b.ensure_profile().is_err());
         next.system = "fixture".into();
         a.save(&next).unwrap();
         assert_eq!(Store::open(path.clone()).unwrap().preferences(), next);
         next.countdown = 2;
         assert!(b.save(&next).is_err());
+        assert!(b.save(&b.preferences()).is_err());
         let lock = path.with_extension("lock");
         let guard = OpenOptions::new()
             .write(true)

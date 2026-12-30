@@ -24,6 +24,7 @@ pub const PAUSED: u8 = 3;
 #[derive(Default)]
 pub struct Control {
     step: AtomicU8,
+    pub recovery: crate::file::Recovery,
     pub encoder: OnceLock<&'static str>,
     pub mode: AtomicU8,
     pub publish: AtomicU8,
@@ -80,8 +81,8 @@ impl Control {
             // The final no-replace rename has already been submitted. The
             // kernel may still finish it. Never promise a failed or saved file.
             return tr((
-                "Saving timed out. Check both the destination and the incomplete file.",
-                "Сохранение не завершено вовремя. Проверьте целевой и незавершённый файлы.",
+                "Saving timed out. Check the destination before trying again.",
+                "Сохранение не завершено вовремя. Перед повтором проверьте целевой файл.",
             ))
             .into();
         }
@@ -102,8 +103,8 @@ impl Control {
         // before requesting stop. Never terminate a thread or release its handles.
         let warning = self.timeout(
             (
-                "Recording is unresponsive. Close this warning to exit the recorder and release devices. Check the incomplete file.",
-                "Запись не отвечает. Закройте предупреждение, чтобы выйти из программы записи и освободить устройства. Проверьте незавершённый файл.",
+                "Recording is unresponsive. Close this warning to exit the recorder and release devices.",
+                "Запись не отвечает. Закройте предупреждение, чтобы выйти из программы записи и освободить устройства.",
             ),
             false,
         );
@@ -149,34 +150,16 @@ const START_TIMEOUT: (&str, &str) = (
     "Encoder startup timed out.",
     "Истекло время запуска кодировщика.",
 );
-const WRITE_TIMEOUT: (&str, &str) = (
-    "Writer timed out. Check the incomplete recording.",
-    "Запись не завершена вовремя. Проверьте незавершённый файл.",
-);
+const WRITE_TIMEOUT: (&str, &str) = ("Writer timed out.", "Запись не завершена вовремя.");
 fn slow() -> String {
     tr((
-        "Encoder or storage stalled. Check the incomplete recording.",
-        "Кодирование или запись остановились. Проверьте незавершённый файл.",
+        "Encoder or storage stalled.",
+        "Кодирование или запись остановились.",
     ))
     .into()
 }
 pub fn size(rect: [i32; 4], limit: u32, gif: bool) -> Result<(u32, u32), String> {
-    let [x, y, r, b] = rect;
-    let w = r.checked_sub(x).filter(|v| *v > 0).ok_or_else(bounds)? as u32;
-    let h = b.checked_sub(y).filter(|v| *v > 0).ok_or_else(bounds)? as u32;
-    if w > 8192 || h > 8192 || w * h > 8_847_360 {
-        return Err(bounds());
-    }
-    let factor = (if gif { 1280.0 } else { 4096.0_f64 } / w as f64)
-        .min(limit as f64 / h as f64)
-        .min(1.0);
-    let align = if gif { 1 } else { 2 };
-    let fit = |v: u32| ((v as f64 * factor).round() as u32) / align * align;
-    let (w, h) = (fit(w), fit(h));
-    if w < 16 || h < 16 || h > if gif { 720 } else { 2160 } {
-        return Err(bounds());
-    }
-    Ok((w, h))
+    kirizen::record_geometry::size(rect, limit, gif).ok_or_else(bounds)
 }
 
 pub struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
@@ -307,13 +290,7 @@ impl Health {
                 } else {
                     tr(("Packets stopped for 2 s", "Нет пакетов 2 с"))
                 };
-                return Err(format!(
-                    "{name} · {reason}. {}",
-                    tr((
-                        "Check the incomplete file.",
-                        "Проверьте незавершённый файл."
-                    ))
-                ));
+                return Err(format!("{name} · {reason}."));
             }
             if self.peak[i] < 32 {
                 *warning = Some(
@@ -357,7 +334,13 @@ fn encode(
     stage.check()?;
     if p.gif {
         c.step(step::OPEN);
-        gif = Some(animation::Animation::open(stage.path(), w, h, p.palette)?);
+        gif = Some(animation::Animation::open(
+            stage.path(),
+            w,
+            h,
+            p.palette,
+            &c.recovery,
+        )?);
         let _ = c.encoder.set("GIF");
     } else {
         video = Some(mp4::Mp4::open(stage.path(), p, c)?);
@@ -874,10 +857,11 @@ fn acquire(
             playback = Some(tone);
         }
         if mix.is_none() && !pattern && (p.system.is_some() || p.mic.is_some()) {
-            mix = Some(audio::Mix::start(
+            mix = audio::Mix::start_unless(
                 p.system.as_ref().map(|(s, v)| (s.as_str(), *v)),
                 p.mic.as_ref().map(|(s, v)| (s.as_str(), *v)),
-            )?);
+                || c.mode.load(Relaxed) != 0,
+            )?;
         }
         if c.mode.load(Relaxed) != 0 {
             continue;
@@ -972,16 +956,16 @@ fn acquire(
             None
         };
         #[cfg(all(test, feature = "timing"))]
-        let block = if pattern && sample == Some("dual") {
-            let (Some((_, sys)), Some((_, mic))) = (&p.system, &p.mic) else {
-                return Err(bounds());
-            };
+        let block = if pattern && matches!(sample, Some("dual" | "mic-fixture" | "system-fixture"))
+        {
+            let sys = p.system.as_ref().map_or(0, |v| v.1);
+            let mic = p.mic.as_ref().map_or(0, |v| v.1);
             let lose_input = fixture.split(',').any(|s| s == "lost") && n >= u64::from(fps);
             if n >= u64::from(fps) && fixture.split(',').any(|s| s == "invalidated") {
                 return Err(audio::simulated_removal());
             }
             let start = n as usize * (48000 / fps as usize);
-            Some(software.read(start, count, [*sys, *mic], lose_input)?)
+            Some(software.read(start, count, [sys, mic], lose_input)?)
         } else {
             block
         };
@@ -1000,7 +984,11 @@ fn acquire(
             audio.extend(pcm);
         }
         #[cfg(all(test, feature = "timing"))]
-        if pattern && !loop_test && sample != Some("dual") && p.system.is_some() {
+        if pattern
+            && !loop_test
+            && !matches!(sample, Some("dual" | "system-fixture"))
+            && p.system.is_some()
+        {
             let quiet = sample == Some("quiet");
             let missing_test = sample == Some("silent");
             if quiet {

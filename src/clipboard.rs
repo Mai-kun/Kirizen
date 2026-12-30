@@ -19,6 +19,7 @@ use windows_sys::Win32::{
 use windows_sys::{core::PCWSTR, w};
 
 const CF_DIB: u32 = 8; // winuser.h, avoids enabling all Ole bindings
+const CF_HDROP: u32 = 15;
 const HEADER: usize = size_of::<BITMAPINFOHEADER>();
 const _: () = assert!(HEADER == 40);
 
@@ -78,6 +79,7 @@ pub enum ClipboardFailure {
     Empty(u32),
     SetMarker(u32),
     SetImage(u32),
+    SetFile(u32),
     SetBitmapAfterPng(u32),
     Close(u32),
     Destroy(u32),
@@ -165,9 +167,17 @@ fn write_dib(image: ImageView<'_>, stride: usize, dst: &mut [u8]) {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum Content {
+    #[default]
+    Image,
+    Text,
+    File,
+}
+
 #[derive(Default)]
 struct Session {
-    text: bool,
+    content: Content,
     image: HGLOBAL,
     png: HGLOBAL,
     policy: Policy,
@@ -179,6 +189,31 @@ struct Session {
 }
 
 impl Session {
+    fn prepare_file(&mut self, path: &std::path::Path) -> Result<(), Failure> {
+        use std::os::windows::ffi::OsStrExt;
+        // DROPFILES (20 bytes), one absolute UTF-16 filename, double NUL.
+        // The entire payload is independent of the process and video size.
+        let name = path.as_os_str().encode_wide();
+        let len = name.clone().count();
+        if !path.is_absolute() || len > 32767 || name.clone().any(|c| c == 0) {
+            return Err(Failure::InvalidPayload);
+        }
+        self.content = Content::File;
+        self.policy = Policy::default();
+        self.allocate(20 + (len + 2) * 2, |out| {
+            out[..4].copy_from_slice(&20u32.to_le_bytes()); // pFiles
+            out[16..20].copy_from_slice(&1u32.to_le_bytes()); // fWide
+            for (dest, c) in out[20..].as_chunks_mut::<2>().0.iter_mut().zip(name) {
+                dest.copy_from_slice(&c.to_le_bytes());
+            }
+        })?;
+        // Private policy uses one marker. The second slot requests COPY,
+        // never MOVE, from Explorer and other shell paste consumers.
+        Self::allocate_block(&mut self.markers[1], 4, |out| {
+            out.copy_from_slice(&1u32.to_le_bytes());
+        })
+    }
+
     fn prepare(&mut self, image: ImageView<'_>) -> Result<(), Failure> {
         let (stride, size) = extent(image.layout(), self.policy)?;
         #[cfg(test)]
@@ -269,13 +304,19 @@ impl Session {
     fn open(&mut self) -> Result<(), Failure> {
         // SAFETY: prepare created a live owner on the calling thread.
         unsafe {
-            let mut retries = 3;
+            // A recorder publishes once after finalization. Allow a longer
+            // shell contention window there without delaying screenshots.
+            // Never empty or republish after a transfer has begun.
+            let delays: &[u64] = match self.content {
+                Content::File => &[5, 10, 20, 40, 80, 100, 100],
+                _ => &[5; 3],
+            };
+            let mut retries = delays.iter();
             while OpenClipboard(self.window) == 0 {
-                if retries == 0 {
+                let Some(&delay) = retries.next() else {
                     return Err(Failure::Unavailable(GetLastError()));
-                }
-                retries -= 1;
-                thread::sleep(Duration::from_millis(5));
+                };
+                thread::sleep(Duration::from_millis(delay));
             }
             self.open = true;
         }
@@ -285,10 +326,19 @@ impl Session {
     fn transfer(&mut self) -> Result<(), Failure> {
         // Register every format before taking or clearing the clipboard.
         // SAFETY: Policy supplies only constant, nul-terminated UTF-16 names.
-        let formats = self.policy.formats(|name| unsafe {
+        let mut formats = self.policy.formats(|name| unsafe {
             let id = RegisterClipboardFormatW(name);
             if id == 0 { Err(GetLastError()) } else { Ok(id) }
         })?;
+        if matches!(self.content, Content::File) {
+            // SAFETY: static, terminated UTF-16 shell format name.
+            unsafe {
+                formats[1] = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+                if formats[1] == 0 {
+                    return Err(Failure::RegisterMarker(GetLastError()));
+                }
+            }
+        }
         let png_format = if self.png.is_null() {
             None
         } else {
@@ -339,15 +389,17 @@ impl Session {
             self.png = null_mut();
         }
         set(
-            if self.text {
-                13 /* CF_UNICODETEXT */
-            } else {
-                CF_DIB
+            match self.content {
+                Content::Text => 13, // CF_UNICODETEXT
+                Content::Image => CF_DIB,
+                Content::File => CF_HDROP,
             },
             self.image,
         )
         .map_err(|code| {
-            if png_format.is_some() {
+            if matches!(self.content, Content::File) {
+                Failure::SetFile(code)
+            } else if png_format.is_some() {
                 Failure::SetBitmapAfterPng(code)
             } else {
                 Failure::SetImage(code)
@@ -435,7 +487,7 @@ impl Drop for Session {
 /// Immediate Unicode text, with the same exclusion marker and ownership rules.
 pub fn publish_text(text: &str) -> Result<(), ClipboardError> {
     let mut session = Session {
-        text: true,
+        content: Content::Text,
         ..Default::default()
     };
     let result = if text.is_empty() || text.len() > 1024 * 1024 || text.contains('\0') {
@@ -458,6 +510,14 @@ pub fn publish_text(text: &str) -> Result<(), ClipboardError> {
     session.finish(result)
 }
 
+/// Publish a single finalized local recording for immediate file paste.
+/// The caller pins the path and preserves its lifetime after this transfer.
+pub fn publish_recording(path: &std::path::Path) -> Result<(), ClipboardError> {
+    let mut session = Session::default();
+    let result = session.prepare_file(path).and_then(|_| session.transfer());
+    session.finish(result)
+}
+
 /// Replace the Windows clipboard with an opaque 24-bit CF_DIB from a checked view.
 /// Straight-alpha inputs also offer a registered PNG preserving visible RGBA.
 /// Pass the owned crop's view after closing the source. This synchronous operation
@@ -470,8 +530,9 @@ pub fn publish(image: ImageView<'_>) -> Result<(), ClipboardError> {
 }
 
 /// As [`publish`], with explicit requests for Windows clipboard history and
-/// device sync. Windows settings and policy govern actual inclusion. Get user
-/// consent before flattening straight alpha onto white for this opaque DIB.
+/// device sync. Windows settings and policy govern actual inclusion. Disclose
+/// the opaque white DIB fallback before the user chooses to copy a transparent
+/// image. Always offer the lossless alpha PNG alongside that fallback.
 pub fn publish_with_policy(
     image: ImageView<'_>,
     history: bool,
@@ -594,6 +655,56 @@ mod tests {
             assert_eq!((locked, code), (0, 0));
         }
         raw
+    }
+
+    #[test]
+    fn recording_offer_uses_a_private_unicode_file_list_and_copy_effect() {
+        let mut session = Session::default();
+        for bad in ["clip.mp4", "C:\\bad\0.gif"] {
+            assert_eq!(
+                session.prepare_file(bad.as_ref()),
+                Err(Failure::InvalidPayload)
+            );
+        }
+        let path = r"C:\Запись 1.gif";
+        session.prepare_file(path.as_ref()).unwrap();
+        let raw = read_block::<54>(session.image);
+        assert_eq!(&raw[0..4], &20u32.to_le_bytes());
+        assert_eq!(&raw[4..16], &[0; 12]);
+        assert_eq!(&raw[16..20], &1u32.to_le_bytes());
+        assert!(
+            raw[20..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_le_bytes([p[0], p[1]]))
+                .eq(path.encode_utf16().chain([0, 0]))
+        );
+        assert_eq!(read_block::<1>(session.markers[0]), [0]);
+        assert_eq!(read_block::<4>(session.markers[1]), 1u32.to_le_bytes());
+        // SAFETY: the session still owns the unlocked DROPFILES allocation.
+        // Query it through the shell without opening the system clipboard.
+        unsafe {
+            use windows_sys::Win32::UI::Shell::DragQueryFileW;
+            let mut buffer = [0u16; 260];
+            assert_eq!(DragQueryFileW(session.image, u32::MAX, null_mut(), 0), 1);
+            let len = DragQueryFileW(session.image, 0, buffer.as_mut_ptr(), buffer.len() as u32);
+            assert_eq!(String::from_utf16(&buffer[..len as usize]).unwrap(), path);
+        }
+        let mut receiver = Session::default();
+        let result = session.submit([99, 100], None, |format, block| {
+            match format {
+                99 => receiver.markers[0] = block,
+                100 => receiver.markers[1] = block,
+                CF_HDROP => return Err(8),
+                _ => unreachable!(),
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(Failure::SetFile(8)));
+        assert!(session.markers.iter().all(|block| block.is_null()));
+        assert!(!session.image.is_null());
+        assert_eq!(session.cleanup(), None);
     }
 
     #[test]

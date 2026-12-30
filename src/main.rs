@@ -7,14 +7,18 @@ mod codecs;
 mod color;
 mod delay;
 mod editor;
-mod feedback;
 mod history;
 mod isolated;
 mod lasso;
 mod modes;
+#[path = "notification.rs"]
+mod notification;
 mod ocr;
 mod overlay;
 mod previous;
+#[path = "record/prefs.rs"]
+#[allow(dead_code)]
+mod recorder_preferences;
 mod redact;
 mod scroll;
 mod session;
@@ -38,40 +42,28 @@ use windows_sys::{
     core::w,
 };
 
-// Explorer's direct open is the portable entry point. Query only our own
-// parent ID. Never inspect another process or use this hint for authorization.
-// CLI callers, legacy capture links and non-shell workers keep capture.
-fn shell_open() -> bool {
-    use windows_sys::{
-        Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
-        Win32::{System::Threading::*, UI::WindowsAndMessaging::*},
-    };
-    let mut startup = STARTUPINFOW::default();
-    let mut info = PROCESS_BASIC_INFORMATION::default();
-    let mut shell = 0;
-    // SAFETY: all outputs are correctly sized local values. The borrowed
-    // pseudo-handle is our own. Do not follow any returned pointers.
-    unsafe {
-        GetStartupInfoW(&mut startup);
-        startup.dwFlags & STARTF_TITLEISLINKNAME == 0
-            && GetWindowThreadProcessId(GetShellWindow(), &mut shell) != 0
-            && shell != 0
-            && NtQueryInformationProcess(
-                GetCurrentProcess(),
-                ProcessBasicInformation,
-                std::ptr::from_mut(&mut info).cast(),
-                size_of_val(&info) as u32,
-                std::ptr::null_mut(),
-            ) == 0
-            && info.InheritedFromUniqueProcessId == shell as usize
-    }
-}
-
 fn request() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    let opt_out = command.as_deref() == Some(std::ffi::OsStr::new("--notifications-disabled"));
+    if (opt_out || command.as_deref() == Some(std::ffi::OsStr::new("--forget-notifications")))
+        && args.len() == 0
+    {
+        return if notification::cache::forget(opt_out).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let activation = command.as_deref() == Some(std::ffi::OsStr::new("--notification-server"))
+        && (args.len() == 0
+            || (args.len() == 1
+                && args
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("-Embedding"))));
     if let Some(ref arg) = command
-        && !(arg == "--open" && args.len() <= 1
+        && !(activation
+            || arg == "--open" && args.len() <= 1
             || (arg == "--history"
                 || arg == "--window"
                 || arg == "--hdr-monitor"
@@ -83,10 +75,7 @@ fn request() -> ExitCode {
         error(tr(key::BAD_PNG));
         return ExitCode::FAILURE;
     }
-    if command
-        .as_ref()
-        .map_or_else(shell_open, |arg| arg == "--home")
-    {
+    if command.as_deref() == Some(std::ffi::OsStr::new("--home")) {
         if kirizen::integration::home().is_err() {
             error(tr((
                 "Keep kirizen-settings.exe beside kirizen.exe to open Kirizen.",
@@ -104,12 +93,55 @@ fn request() -> ExitCode {
         return ExitCode::FAILURE;
     }
     mark("settings");
-    let Ok(settings) = config::load() else {
+    let Ok(mut settings) = config::load() else {
         error(tr(key::CANNOT_READ_SETTINGS_OPEN_KIRIZEN));
         return ExitCode::FAILURE;
     };
+    if command.as_deref() == Some(std::ffi::OsStr::new("--region")) {
+        settings.mode = config::CaptureMode::Region;
+    }
     mark("configured");
     set_language(settings.language);
+    if activation {
+        let Some(token) = notification::activate() else {
+            return ExitCode::FAILURE;
+        };
+        let entry = notification::cache::get(&token)
+            .filter(|_| config::load().is_ok_and(|s| s.notifications));
+        let image = match entry {
+            Some(notification::cache::Entry::Image(image)) => image,
+            Some(notification::cache::Entry::Recording(recording)) => {
+                if recording.reveal().is_some() {
+                    return ExitCode::SUCCESS;
+                }
+                kirizen::notice::show(
+                    tr((
+                        "This recording is no longer available or could not be opened.",
+                        "Запись недоступна или её не удалось открыть.",
+                    )),
+                    windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                );
+                return ExitCode::FAILURE;
+            }
+            None => {
+                kirizen::notice::show(
+                    tr((
+                        "This capture has expired or is no longer available.",
+                        "Срок хранения истёк или файл больше недоступен.",
+                    )),
+                    windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        return match editor::run(&settings, image, true) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                error(tr(key::EDIT_FAILED));
+                ExitCode::FAILURE
+            }
+        };
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("--history")) {
         return match browser::show(&settings).and_then(|choice| match choice {
             Some(image) => editor::run(&settings, image, false).map_err(|_| tr(key::EDIT_FAILED)),
@@ -188,18 +220,13 @@ fn request() -> ExitCode {
         };
     }
 
-    // SAFETY: private pointer-free dismissal only, never close an output dialog.
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let old = FindWindowW(w!("KirizenNotice"), std::ptr::null());
-        if !old.is_null() {
-            PostMessageW(old, WM_APP + 42, 0, 0);
-        }
-    }
     let fullscreen = command.as_deref() == Some(std::ffi::OsStr::new("--fullscreen"));
     let (ok, copied, saved) = session::run(&settings, guard, fullscreen);
-    if copied || saved {
-        feedback::success(&settings, copied, saved);
+    if (copied || saved) && settings.sound {
+        // SAFETY: asynchronous system sound request. No audio buffers retained.
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
+        }
     }
     if ok {
         ExitCode::SUCCESS

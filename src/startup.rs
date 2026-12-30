@@ -20,6 +20,36 @@ const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NAME: PCWSTR = w!("Kirizen");
 const LIMIT: usize = 260;
 
+/// A foreign entry includes malformed or externally modified commands. Never
+/// parse, expand or run one just to display its status.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Startup {
+    Off,
+    Owned,
+    Foreign,
+    Unavailable,
+}
+
+impl Startup {
+    /// Only absence or a byte-for-byte match allows the checkbox to be edited.
+    pub fn editable(self) -> Option<bool> {
+        match self {
+            Self::Off => Some(false),
+            Self::Owned => Some(true),
+            Self::Foreign | Self::Unavailable => None,
+        }
+    }
+
+    fn check_change(self, enable: bool) -> Result<()> {
+        match self {
+            Self::Off if enable => Ok(()),
+            Self::Owned if !enable => Ok(()),
+            Self::Unavailable => Err(unavailable()),
+            _ => Err(conflict()),
+        }
+    }
+}
+
 fn unavailable() -> &'static str {
     tr(key::CANNOT_ACCESS_WINDOWS_STARTUP_CHECK)
 }
@@ -84,7 +114,7 @@ fn matches_entry(expected: &[u16], kind: u32, bytes: u32, value: &[u16]) -> bool
     kind == REG_SZ && bytes as usize == size_of_val(expected) && value.starts_with(expected)
 }
 
-fn registered(key: &Key, expected: &[u16]) -> Result<bool> {
+fn registered(key: &Key, expected: &[u16]) -> Startup {
     let mut value = [0u16; LIMIT];
     let mut bytes = size_of_val(&value) as u32;
     let mut kind = 0;
@@ -101,18 +131,22 @@ fn registered(key: &Key, expected: &[u16]) -> Result<bool> {
         )
     };
     match status {
-        ERROR_FILE_NOT_FOUND => Ok(false),
-        ERROR_SUCCESS if matches_entry(expected, kind, bytes, &value) => Ok(true),
-        ERROR_SUCCESS | ERROR_MORE_DATA => Err(conflict()),
-        _ => Err(unavailable()),
+        ERROR_FILE_NOT_FOUND => Startup::Off,
+        ERROR_SUCCESS if matches_entry(expected, kind, bytes, &value) => Startup::Owned,
+        ERROR_SUCCESS | ERROR_MORE_DATA => Startup::Foreign,
+        _ => Startup::Unavailable,
     }
 }
 
-pub(super) fn enabled() -> Result<bool> {
-    let Some(key) = open(false, false)? else {
-        return Ok(false);
+pub(super) fn inspect() -> Startup {
+    let Ok(expected) = listener().and_then(|path| command(&path)) else {
+        return Startup::Unavailable;
     };
-    registered(&key, &command(&listener()?)?)
+    match open(false, false) {
+        Ok(Some(key)) => registered(&key, &expected),
+        Ok(None) => Startup::Off,
+        Err(_) => Startup::Unavailable,
+    }
 }
 
 pub(super) fn change(enable: bool) -> Result<()> {
@@ -120,9 +154,7 @@ pub(super) fn change(enable: bool) -> Result<()> {
     let key = open(true, enable)?.ok_or_else(conflict)?;
     // Reject stale UI state and foreign entries. Windows provides no atomic
     // compare-and-swap against a concurrent external editor of this value.
-    if registered(&key, &expected)? == enable {
-        return Err(conflict());
-    }
+    registered(&key, &expected).check_change(enable)?;
     // SAFETY: the key stays open with write rights. The single quoted command
     // has no arguments. Its terminating NUL is included in the byte count.
     let status = unsafe {
@@ -149,6 +181,20 @@ pub(super) fn change(enable: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protect_foreign_unreadable_and_stale_entries() {
+        for state in [Startup::Foreign, Startup::Unavailable] {
+            assert_eq!(state.editable(), None);
+            assert!(state.check_change(false).is_err());
+            assert!(state.check_change(true).is_err());
+        }
+        for (state, enabled) in [(Startup::Off, false), (Startup::Owned, true)] {
+            assert_eq!(state.editable(), Some(enabled));
+            assert!(state.check_change(enabled).is_err());
+            assert!(state.check_change(!enabled).is_ok());
+        }
+    }
 
     #[test]
     fn exact_command_only() {

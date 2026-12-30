@@ -42,11 +42,18 @@ pub mod windows;
 #[cfg(windows)]
 pub mod config;
 #[cfg(windows)]
+pub mod identity;
+#[cfg(windows)]
 pub mod integration;
 #[cfg(windows)]
 pub mod locale;
 #[cfg(windows)]
 pub mod notice;
+#[cfg(windows)]
+pub mod picker;
+#[cfg(windows)]
+#[path = "record/geometry.rs"]
+pub mod record_geometry;
 #[cfg(windows)]
 pub mod smooth;
 #[cfg(windows)]

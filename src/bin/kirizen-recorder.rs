@@ -6,6 +6,9 @@
 mod animation;
 #[path = "../record/audio.rs"]
 mod audio;
+#[path = "../record/delivery.rs"]
+#[cfg_attr(all(test, feature = "timing"), allow(dead_code))]
+mod delivery;
 #[path = "../record/desktop.rs"]
 mod desktop;
 #[path = "../record/engine.rs"]
@@ -17,8 +20,13 @@ mod file;
 mod loop_fixture;
 #[path = "../record/mp4.rs"]
 mod mp4;
+#[path = "../notification.rs"]
+#[allow(dead_code)]
+mod notification;
 #[path = "../record/prefs.rs"]
 mod prefs;
+#[path = "../record/request.rs"]
+mod request;
 #[path = "../record/select.rs"]
 mod select;
 #[path = "../record/ui.rs"]
@@ -46,7 +54,30 @@ fn main() {
     }
     let settings = kirizen::config::load().unwrap_or_default();
     set_language(settings.language);
-    // SAFETY: unowned process lifetime marker. No mutex wait or release.
+    if !cfg!(test)
+        && std::env::args_os()
+            .skip(1)
+            .eq([std::ffi::OsStr::new("--cleanup-recordings")])
+    {
+        if !delivery::uninstall() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    // Test harness arguments do not describe an interactive capture.
+    let request = if cfg!(test) {
+        None
+    } else {
+        let Ok(request) = request::command() else {
+            error(tr((
+                "Invalid recording options. Select the area again.",
+                "Недопустимые параметры записи. Выберите область заново.",
+            )));
+            return;
+        };
+        request
+    };
+    // SAFETY: unowned active-session marker. No mutex wait or release.
     let (handle, exists) = unsafe {
         let h = CreateMutexW(std::ptr::null(), 0, w!("Local\\Kirizen.Recorder.1"));
         (h, GetLastError() == ERROR_ALREADY_EXISTS)
@@ -58,9 +89,13 @@ fn main() {
         )));
         return;
     }
-    // SAFETY: successful create returns a private handle owned until process exit.
-    let _instance = unsafe { OwnedHandle::from_raw_handle(handle) };
-    if let Err(e) = ui::run(settings) {
+    // SAFETY: successful create returns a private handle. Keep the guard
+    // through every error, but a completed save toast need not block reentry.
+    let mut instance = Some(unsafe { OwnedHandle::from_raw_handle(handle) });
+    if !cfg!(test) {
+        delivery::cleanup();
+    }
+    if let Err(e) = ui::run(settings, request, &mut instance) {
         error(&e)
     }
 }
@@ -97,7 +132,8 @@ fn synthetic_recording() {
             audio::devices(true).map(|d| d.len())
         );
     }
-    assert!(!pair || !gif);
+    let single_input = args[4] == "mic-fixture";
+    assert!(!(pair || single_input) || !gif);
     assert!(!live_pair || (!gif && seconds <= 60));
     // The fixture option has a mandatory pixel oracle before encoding every frame.
     let (x, y) = if pattern { (0, 0) } else { desktop.origin() };
@@ -110,14 +146,14 @@ fn synthetic_recording() {
         fps,
         bitrate: 8_000_000,
         hardware: args[5] == "auto",
-        system: if gif || (!pattern && !live_pair) {
+        system: if gif || single_input || args[4] == "no-audio" || (!pattern && !live_pair) {
             None
         } else if pair && args.contains(&"half-system") {
             Some((String::new(), 50))
         } else {
             Some((String::new(), 100))
         },
-        mic: pair.then(|| {
+        mic: (pair || single_input).then(|| {
             (
                 String::new(),
                 if args.contains(&"half-input") {
@@ -184,7 +220,18 @@ fn synthetic_recording() {
         println!("vetoed silent fixture: {err}");
         return;
     }
-    let stats = engine::run(p, c).unwrap();
+    let drop_fixture = args.contains(&"sandbox-drop");
+    if drop_fixture {
+        assert_eq!(cfg, "320,240,30,4,dual,software,pause,sandbox-drop");
+        assert_eq!(std::env::var("KIRIZEN_GUEST_QA").unwrap(), "sandbox-v1");
+        assert_eq!(std::env::var("USERNAME").unwrap(), "WDAGUtilityAccount");
+        assert_eq!(
+            std::fs::read(r"C:\KirizenQA\guest.ok").unwrap(),
+            b"sandbox-v1"
+        );
+        assert_eq!(p.path, std::path::Path::new(r"C:\KirizenQA\dual.mp4"));
+    }
+    let stats = engine::run(p, c.clone()).unwrap();
     if pair {
         assert!(stats.packets.iter().all(|n| *n > 0));
         assert!(
@@ -201,6 +248,11 @@ fn synthetic_recording() {
     if let Some(task) = paused {
         assert!(task.join().unwrap());
     }
+    if drop_fixture {
+        let path = std::path::Path::new(r"C:\KirizenQA\dual.mp4");
+        let (_parents, file) = delivery::pin(path, &c.recovery).unwrap();
+        delivery::copy(path, &file).unwrap();
+    }
     println!("elapsed_ms={} {:?}", now.elapsed().as_millis(), stats);
 }
 
@@ -213,5 +265,16 @@ fn recorder_controls() {
         std::env::var("KIRIZEN_SAMPLE").unwrap(),
         "480,272,10,10,fixture,auto"
     );
+    main();
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "private non-input desktop, visual status fixture only"]
+fn strip_gallery() {
+    assert!(matches!(
+        std::env::var("KIRIZEN_STRIP_GALLERY").as_deref(),
+        Ok("paused" | "recording" | "receipt" | "compact" | "adaptive")
+    ));
     main();
 }

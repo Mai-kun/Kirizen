@@ -2,14 +2,74 @@
 //! A failed/aborted workflow deliberately leaves any partial file intact.
 use kirizen::locale::tr;
 use std::{
+    ffi::OsString,
     fs::{File, OpenOptions},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::*};
 
 pub fn failed() -> String {
-    tr(("Check free space and choose a new local filename. An incomplete file may remain.","Проверьте свободное место и выберите новое локальное имя. Может остаться незавершённый файл.")).into()
+    tr((
+        "Check free space and choose a new local filename.",
+        "Проверьте свободное место и выберите новое локальное имя.",
+    ))
+    .into()
+}
+
+pub fn create_error(error: std::io::Error) -> String {
+    let message = match error.kind() {
+        std::io::ErrorKind::PermissionDenied => tr((
+            "Windows denied access when creating the recording file. Choose a writable folder.",
+            "Windows запретила создание файла записи. Выберите папку с правом записи.",
+        )),
+        std::io::ErrorKind::AlreadyExists => tr((
+            "The temporary recording name is already in use. Start again.",
+            "Имя временного файла записи уже занято. Начните заново.",
+        )),
+        _ => tr((
+            "Could not create the recording file. Check the destination and free space.",
+            "Не удалось создать файл записи. Проверьте папку назначения и свободное место.",
+        )),
+    };
+    match error.raw_os_error() {
+        Some(code) => format!("{message} (Win32 {code})"),
+        None => message.into(),
+    }
+}
+
+/// Record only the generated basename and file ID, after exclusive creation.
+/// A preflight, collision or other job's partial file cannot supply a hint.
+#[derive(Default)]
+pub struct Recovery(OnceLock<(OsString, FileId)>);
+
+impl Recovery {
+    pub fn created(&self, path: &Path, file: &File) {
+        if let (Some(name), Ok(id)) = (path.file_name(), identity(file)) {
+            let _ = self.0.set((name.to_owned(), id));
+        }
+    }
+
+    /// The no-replace publication renames the original file in place.
+    /// Recheck that identity before exposing its new path to consumers.
+    pub fn matches(&self, file: &File) -> bool {
+        self.0
+            .get()
+            .is_some_and(|(_, id)| identity(file).as_ref() == Ok(id))
+    }
+
+    /// Advisory only, after the writer has exited. Never open for playback,
+    /// delete, or migrate a file based on this check.
+    pub fn retained(&self, destination: &Path) -> Option<PathBuf> {
+        let (name, id) = self.0.get()?;
+        let path = destination.with_file_name(name);
+        let gif = path.extension()?.eq_ignore_ascii_case("gif");
+        let _pins = kirizen::export::recording_directory(&path, gif).ok()?;
+        let file = Witness::open(&path).ok()?.0;
+        let meta = file.metadata().ok()?;
+        (identity(&file).ok()? == *id && meta.is_file() && meta.len() > 0).then_some(path)
+    }
 }
 
 pub enum Finalized {
@@ -34,7 +94,7 @@ impl Witness {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(NO_FOLLOW)
             .open(path)
-            .map_err(|_| failed())
+            .map_err(create_error)
     }
 
     /// Take a second, metadata-only reference under the creation pin.
@@ -66,7 +126,9 @@ impl Witness {
     }
 }
 
-fn identity(file: &File) -> Result<(u64, [u8; 16]), String> {
+pub(super) type FileId = (u64, [u8; 16]);
+
+pub(super) fn identity(file: &File) -> Result<FileId, String> {
     let mut info = FILE_ID_INFO::default();
     // SAFETY: File owns the handle through the synchronous query. The aligned
     // output has exactly the size and layout requested by FileIdInfo.
@@ -90,6 +152,10 @@ pub struct Stage {
     destination: PathBuf,
     limit: u64,
 }
+pub(super) fn size_limit(gif: bool) -> u64 {
+    if gif { 512 << 20 } else { 32u64 << 30 }
+}
+
 impl Stage {
     pub fn new(path: &Path, gif: bool) -> Result<Self, String> {
         let pins = kirizen::export::recording_directory(path, gif).map_err(|_| failed())?;
@@ -106,7 +172,7 @@ impl Stage {
             _pins: pins,
             temp,
             destination: path.to_owned(),
-            limit: if gif { 512 << 20 } else { 32u64 << 30 },
+            limit: size_limit(gif),
         })
     }
     pub fn path(&self) -> &Path {
@@ -180,7 +246,13 @@ impl Stage {
         if !permit() {
             return Err(failed());
         }
-        kirizen::export::publish_recording(f, &self.destination).map_err(|_| failed())
+        kirizen::export::publish_recording(f, &self.destination).map_err(|_| {
+            tr((
+                "Could not publish the recording. Check the destination and free space.",
+                "Не удалось сохранить запись. Проверьте папку назначения и свободное место.",
+            ))
+            .into()
+        })
     }
 }
 #[cfg(test)]
@@ -274,13 +346,47 @@ mod tests {
     }
 
     #[test]
+    fn output_denial_preserves_the_win32_code_without_recovery_advice() {
+        let error = create_error(std::io::Error::from_raw_os_error(5));
+        assert!(error.ends_with("(Win32 5)"));
+        assert!(!error.contains("incomplete") && !error.contains("незавершён"));
+    }
+
+    #[test]
+    fn recovery_requires_this_jobs_own_nonempty_file() {
+        fixture("recover.mp4", |stage| {
+            let recovery = Recovery::default();
+            let file = Witness::reserve(stage.path()).unwrap();
+            assert!(recovery.retained(&stage.destination).is_none());
+            recovery.created(stage.path(), &file);
+            drop(file);
+            assert!(recovery.retained(&stage.destination).is_none());
+            fs::write(stage.path(), b"partial").unwrap();
+            assert_eq!(
+                recovery.retained(&stage.destination).as_deref(),
+                Some(stage.path())
+            );
+            let moved = stage.path().with_extension("moved");
+            fs::rename(stage.path(), &moved).unwrap();
+            assert!(recovery.retained(&stage.destination).is_none());
+            fs::write(stage.path(), b"other").unwrap();
+            assert!(recovery.retained(&stage.destination).is_none());
+            fs::remove_file(stage.path()).unwrap();
+            fs::remove_file(moved).unwrap();
+        });
+    }
+
+    #[test]
     fn gif_remains_exclusive_through_publication() {
         fixture("exclusive.gif", |stage| {
-            let mut gif = crate::animation::Animation::open(stage.path(), 2, 2, false).unwrap();
+            let recovery = Recovery::default();
+            let mut gif =
+                crate::animation::Animation::open(stage.path(), 2, 2, false, &recovery).unwrap();
             gif.frame(&[0; 16], 0, 1_000_000).unwrap();
             let finalized = gif.finish().unwrap();
             assert!(fs::rename(stage.path(), stage.path().with_extension("moved")).is_err());
             stage.publish(finalized).unwrap();
+            assert!(recovery.retained(&stage.destination).is_none());
             assert!(!stage.path().exists());
             let bytes = fs::read(&stage.destination).unwrap();
             assert!(bytes.starts_with(b"GIF89a") && bytes.ends_with(b";"));

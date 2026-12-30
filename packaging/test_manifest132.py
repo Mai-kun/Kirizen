@@ -14,7 +14,7 @@ import rehearse_update as recipes
 from test_update import make_release, snapshot
 
 
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 ALL = list(recipes.targets(VERSION))
 NOTES = 'Test only.\nПроверка обновления.'
 
@@ -34,13 +34,13 @@ class ReleaseTests(unittest.TestCase):
         return sign
 
     def test_home_setup_is_manual_only(self):
-        for version in ('0.1.6', '0.1.7', '0.2.0'):
+        for version in ('0.1.6', '0.1.7', '0.2.0', '0.3.0'):
             expected = recipes.targets(version)
             public = release.targets(version)
             for kind in ('portable', 'native', 'appimage'):
                 self.assertEqual(public[kind], expected[kind])
-            if version == '0.1.7':
-                self.assertEqual(public['inno'][2], 'kirizen-0.1.7-windows-x64-manual-setup.exe')
+            if version in ('0.1.7', '0.2.0'):
+                self.assertEqual(public['inno'][2], f'kirizen-{version}-windows-x64-manual-setup.exe')
                 self.assertNotEqual(public['inno'], expected['inno'])
             else:
                 self.assertEqual(public['inno'], expected['inno'])
@@ -76,7 +76,7 @@ class ReleaseTests(unittest.TestCase):
         extra.write_bytes(b'unknown')
         self.rejected()
         extra.unlink()
-        self.rejected(version='0.3.0')
+        self.rejected(version='0.3.1')
         self.rejected(formats=['inno'])
         sig.write_bytes(bytes(64))
         self.rejected(subprocess.CalledProcessError)

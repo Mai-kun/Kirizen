@@ -1,0 +1,1 @@
+Capture and recording improvements. Windows Setup upgrades are manual. Linux is experimental. · Улучшения снимков и записи. Установленную версию Windows обновите вручную. Linux экспериментален.

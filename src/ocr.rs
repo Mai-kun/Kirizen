@@ -732,7 +732,12 @@ unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     // brush. No Rust borrow remains held across synchronous window calls.
     unsafe {
         match msg {
+            WM_DPICHANGED => {
+                kirizen::identity::resize(hwnd, wp as u16 as u32);
+                return 0;
+            }
             WM_INITDIALOG => {
+                kirizen::identity::attach(hwnd);
                 SetDialogDpiChangeBehavior(
                     hwnd,
                     DDC_DISABLE_CONTROL_RELAYOUT,

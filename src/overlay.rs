@@ -23,8 +23,11 @@ use windows_sys::{
     },
     core::{PCWSTR, w},
 };
+mod controls;
 mod panel;
-use panel::{ActionPanel, Choice};
+use controls::{Controls, Drag, Pixel};
+pub(crate) use panel::RecordingOptions;
+use panel::{Button, Toolbar};
 
 const CLASS: PCWSTR = w!("KirizenOverlay");
 const CANCEL: u32 = WM_APP;
@@ -43,6 +46,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // The outer loop validates the region only after presenting the frame.
             WM_PAINT => 0,
             WM_ERASEBKGND => 1,
+            // DefWindowProc would restore the class cursor before the next
+            // queued mouse message. Only the gesture owner sets it instead.
+            WM_SETCURSOR if lp as u16 == HTCLIENT as u16 => 1,
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_CLOSE | WM_KILLFOCUS | WM_CANCELMODE => {
                 CANCELLED.store(true, Ordering::Relaxed);
                 PostMessageW(hwnd, CANCEL, 0, 0);
@@ -80,13 +86,12 @@ impl Popup {
         // passed to User32. DWM copies both i32 attributes synchronously.
         unsafe {
             let instance = GetModuleHandleW(null());
-            let cursor = LoadCursorW(null_mut(), IDC_CROSS);
-            if instance.is_null() || cursor.is_null() {
+            if instance.is_null() {
                 return Err(());
             }
             let class = WNDCLASSW {
                 hInstance: instance,
-                hCursor: cursor,
+                hCursor: null_mut(),
                 lpszClassName: CLASS,
                 lpfnWndProc: Some(procedure),
                 ..Default::default()
@@ -282,327 +287,105 @@ fn packed_info(w: i32, h: i32) -> BITMAPINFO {
     }
 }
 
-// Stay on the current side until moving actually reveals obscured pixels.
-// A drag touching both edges must not toggle the strip on every update.
-struct Placement {
-    current: Rect,
-    other: Rect,
+fn output_button(choice: Action) -> Button {
+    match choice {
+        Action::Copy => Button::Copy,
+        Action::Edit => Button::Edit,
+        Action::Save => Button::Save,
+        Action::Ocr => Button::Ocr,
+        Action::Scroll => Button::Scroll,
+        Action::Sample => Button::Sample,
+        Action::Both | Action::Ask => Button::More,
+    }
 }
 
-impl Placement {
-    fn avoid(&mut self, selection: Rect) -> Option<Rect> {
-        let [l, t, r, b] = selection.bounds();
-        let overlaps = |area: Rect| {
-            let [a, c, u, v] = area.bounds();
-            l < u && a < r && t < v && c < b
-        };
-        if overlaps(self.current) && !overlaps(self.other) {
-            std::mem::swap(&mut self.current, &mut self.other);
-            Some(self.other)
+fn guidance(c: &Controls, selected: bool, drawing: bool) -> Option<&'static str> {
+    if c.hidden || c.menu || drawing || c.focus.is_some() || c.hover.is_some() {
+        return None;
+    }
+    if c.ready {
+        return Some(crate::tr(if c.mode == Button::Region {
+            (
+                "Redraw or use arrows · Shift to resize",
+                "Стрелки — сдвиг · Shift — размер",
+            )
         } else {
-            None
+            ("Click a monitor to change it", "Щёлкните нужный монитор")
+        }));
+    }
+    Some(crate::tr(if selected {
+        ("Enter to finish", "Enter — завершить")
+    } else if c.mode == Button::Lasso && matches!(c.output, Action::Copy | Action::Both) {
+        (
+            "Transparent PNG · White background in bitmap apps",
+            "Прозрачный PNG · Белый фон в приложениях без PNG",
+        )
+    } else if c.adjust {
+        (
+            "Adjust before finishing · Space",
+            "Уточнить выделение · Пробел",
+        )
+    } else {
+        match c.output {
+            Action::Ask => key::CHOOSE_ACTION,
+            Action::Both => key::COPY_SAVE,
+            Action::Sample => (
+                "Click a pixel to pick its color",
+                "Щёлкните пиксель, чтобы узнать цвет",
+            ),
+            Action::Scroll => ("Select a scrolling area", "Выделите область прокрутки"),
+            Action::Ocr => (
+                "Select text to recognize",
+                "Выделите текст для распознавания",
+            ),
+            _ => return None,
         }
+    }))
+}
+
+fn target(mode: Button, d: &Desktop, hwnd: HWND, p: Pixel) -> Option<Rect> {
+    match mode {
+        Button::Monitor => modes::monitor(d, p),
+        Button::Window => modes::window_at(d, hwnd, p),
+        Button::All => Rect::new(0, 0, d.layout().width(), d.layout().height()).ok(),
+        _ => None,
     }
 }
 
-/// Render once offscreen and stamp the opaque strip on every output before
-/// the sole visible upload. Repaints reuse those exact bytes. No intermediate
-/// desktop-only frame can erase the hints between GDI text operations.
-#[derive(Default)]
-struct Hints {
-    dc: HDC,
-    bitmap: HBITMAP,
-    font: HFONT,
-    bits: *mut u8,
-    width: i32,
-    line: i32,
-    placements: Vec<Placement>,
-    shortcuts: bool,
-    last_size: Option<(u32, u32)>,
-}
-
-impl Hints {
-    fn new(hwnd: HWND, d: &Desktop, settings: &Settings) -> Result<Self, ()> {
-        // SAFETY: hwnd belongs to this worker and is alive throughout selection.
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.clamp(96, 480) as i32;
-        let scale = |v: i32| (v * dpi + 48) / 96;
-        let shortcuts = settings.hints;
-        let width = scale(if shortcuts { 600 } else { 168 });
-        let line = scale(23);
-        let height = line * if shortcuts { 3 } else { 1 };
-        let cost = width as usize * height as usize * 4;
-        if d.layout().byte_len() > (MAX_LIVE_BYTES - cost) / 2 {
-            return Err(());
-        }
-        let colors = palette(settings.theme, settings.accent);
-        let mut hints = Self::canvas(width, line, shortcuts, scale(14), colors)?;
-        let (x, y) = d.origin();
-        for output in d.outputs() {
-            let [l, t, r, b] = output.bounds;
-            let w = width.min(r - l) as u32;
-            let h = height.min(b - t) as u32;
-            let left = (l - x) as u32 + ((r - l) as u32 - w) / 2;
-            let margin = (scale(6) as u32).min(((b - t) as u32 - h) / 2);
-            let area = |top| Rect::new(left, top, left + w, top + h).map_err(|_| ());
-            hints.placements.push(Placement {
-                current: area((t - y) as u32 + margin)?,
-                other: area((b - y) as u32 - h - margin)?,
-            });
-        }
-        hints.labels(settings, colors)?;
-        Ok(hints)
-    }
-
-    fn canvas(
-        width: i32,
-        line: i32,
-        shortcuts: bool,
-        font_height: i32,
-        colors: kirizen::theme::Palette,
-    ) -> Result<Self, ()> {
-        let mut hints = Self {
-            width,
-            line,
-            shortcuts,
-            placements: Vec::new(),
-            ..Default::default()
-        };
-        let height = line * if shortcuts { 3 } else { 1 };
-        let cost = width as usize * height as usize * 4;
-        // SAFETY: The private memory DC, bitmap and font belong to this UI
-        // thread. Positive, bounded dimensions give exactly cost packed bytes.
-        // Initialize even X before selecting. No bits are borrowed while
-        // drawing. On every error Drop releases partially created objects.
-        unsafe {
-            hints.dc = CreateCompatibleDC(null_mut());
-            if hints.dc.is_null() {
-                return Err(());
-            }
-            let mut bits = null_mut();
-            hints.bitmap = CreateDIBSection(
-                hints.dc,
-                &packed_info(width, height),
-                DIB_RGB_COLORS,
-                &mut bits,
-                null_mut(),
-                0,
-            );
-            if hints.bitmap.is_null() || bits.is_null() {
-                return Err(());
-            }
-            hints.bits = bits.cast();
-            hints.bits.write_bytes(0, cost);
-            hints.font = CreateFontW(
-                -font_height,
-                0,
-                0,
-                0,
-                FW_NORMAL as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET.into(),
-                0,
-                0,
-                CLEARTYPE_QUALITY.into(),
-                0,
-                w!("Segoe UI"),
-            );
-            if hints.font.is_null()
-                || SelectObject(hints.dc, hints.bitmap).is_null()
-                || SelectObject(hints.dc, hints.font).is_null()
-                || SetTextColor(hints.dc, colors.text) == CLR_INVALID
-                || SetBkColor(hints.dc, colors.surface) == CLR_INVALID
-            {
-                return Err(());
-            }
-        }
-        Ok(hints)
-    }
-
-    fn labels(&self, settings: &Settings, colors: kirizen::theme::Palette) -> Result<(), ()> {
-        use crate::tr;
-        if self.shortcuts {
-            let primary = match settings.action {
-                Action::Copy => tr(key::COPY_LABEL),
-                Action::Save => tr(key::SAVE),
-                Action::Both => tr(key::COPY_SAVE),
-                Action::Ask => tr(key::CHOOSE_ACTION),
-                Action::Edit => tr(key::EDIT_LABEL),
-                Action::Ocr => "OCR",
-                Action::Sample => tr(("Color", "Цвет")),
-                Action::Scroll => tr(("Scroll", "Прокрутка")),
-            };
-            let commands = tr(key::CTRL_C_COPY_CTRL_S);
-            self.text(1, &format!("Enter  {primary}      {commands}"))?;
-            self.text(
-                2,
-                &format!("{}    {}", tr(key::MODE_HINT), tr(("F Lasso", "F Лассо"))),
-            )?;
-            self.text(0, tr(key::DRAG_TO_SELECT_A_REGION))?;
-        }
-        // SAFETY: One bounded opaque accent strip. No text data requested.
-        // Keep the remaining first row as the dynamic text region.
-        let stripe = RECT {
-            left: 0,
-            top: 0,
-            right: self.width,
-            bottom: 2,
-        };
-        unsafe {
-            if SetBkColor(self.dc, colors.accent) == CLR_INVALID
-                || ExtTextOutW(self.dc, 0, 0, ETO_OPAQUE, &stripe, null(), 0, null()) == 0
-                || SetBkColor(self.dc, colors.surface) == CLR_INVALID
-                || GdiFlush() == 0
-            {
-                return Err(());
-            }
-        }
-        Ok(())
-    }
-
-    fn text(&self, line: i32, label: &str) -> Result<(), ()> {
-        let area = RECT {
-            left: 0,
-            top: (line * self.line).max(2),
-            right: self.width,
-            bottom: (line + 1) * self.line,
-        };
-        self.text_in(area, label)
-    }
-
-    fn text_in(&self, area: RECT, label: &str) -> Result<(), ()> {
-        let chars: Vec<_> = label.encode_utf16().collect();
-        let mut size = SIZE::default();
-        // SAFETY: Valid private DC and font. Bounded static labels and
-        // dimensions. UTF-16 data lives for both synchronous calls.
-        unsafe {
-            if GetTextExtentPoint32W(self.dc, chars.as_ptr(), chars.len() as i32, &mut size) == 0
-                || ExtTextOutW(
-                    self.dc,
-                    (area.left + area.right - size.cx) / 2,
-                    (area.top + area.bottom - size.cy) / 2,
-                    ETO_OPAQUE | ETO_CLIPPED,
-                    &area,
-                    chars.as_ptr(),
-                    chars.len() as u32,
-                    null(),
-                ) == 0
-            {
-                return Err(());
-            }
-        }
-        Ok(())
-    }
-
-    fn miss(&mut self, frame: &mut Frame<'_>, label: &str) -> Result<(), ()> {
-        // A failed mode shortcut must never leave the old region actionable.
-        if let Some(rect) = frame.rect.take() {
-            frame.restore(rect);
-        }
-        self.last_size = None;
-        if self.shortcuts {
-            self.text(0, label)?;
-            // SAFETY: Complete private text drawing before composition.
-            if unsafe { GdiFlush() } == 0 {
-                return Err(());
-            }
-        } else {
-            for panel in &self.placements {
-                frame.restore(panel.current);
-            }
-        }
-        Ok(())
-    }
-
-    fn avoid(&mut self, frame: &mut Frame<'_>, rect: Rect) {
-        for panel in &mut self.placements {
-            if let Some(old) = panel.avoid(rect) {
-                frame.restore(old);
-            }
-        }
-    }
-    fn compose(&mut self, frame: &mut Frame<'_>, next: Option<Rect>, free: bool) -> Result<(), ()> {
-        if let Some(rect) = next {
-            self.avoid(frame, rect);
-            if frame.rect != next {
-                frame.update(rect);
-            }
-            let [l, t, r, b] = rect.bounds();
-            let size = (r - l, b - t);
-            if self.last_size != Some(size) {
-                let suffix = if self.shortcuts && free {
-                    crate::tr((
-                        "    ·    Lasso · transparent PNG · F Rectangle",
-                        "    ·    Лассо · прозрачный PNG · F Прямоугольник",
-                    ))
-                } else if self.shortcuts {
-                    crate::tr(key::ARROWS_MOVE)
-                } else {
-                    ""
-                };
-                self.text(0, &format!("{} × {} px{suffix}", size.0, size.1))?;
-                // SAFETY: Complete all pending GDI writes before CPU access.
-                if unsafe { GdiFlush() } == 0 {
-                    return Err(());
-                }
-                self.last_size = Some(size);
-            }
-        } else if !self.shortcuts {
-            return Ok(());
-        }
-        self.stamp(frame)
-    }
-
-    fn stamp(&self, frame: &mut Frame<'_>) -> Result<(), ()> {
-        let stride = self.width as usize * 4;
-        let len = stride * self.line as usize * if self.shortcuts { 3 } else { 1 };
-        if self.bits.is_null() {
-            return Err(());
-        }
-        // SAFETY: Fully initialized packed DIB. All writes have flushed.
-        // Borrow ends before any further drawing or resource destruction.
-        let bytes = unsafe { std::slice::from_raw_parts(self.bits, len) };
-        for panel in &self.placements {
-            let [l, t, r, b] = panel.current.bounds().map(|n| n as usize);
-            let count = (r - l) * 4;
-            for (row, y) in (t..b).enumerate() {
-                let start = (y * frame.w as usize + l) * 4;
-                let from = row * stride + ((self.width as usize - (r - l)) / 2) * 4;
-                frame.display[start..start + count].copy_from_slice(&bytes[from..from + count]);
-            }
-        }
-        Ok(())
-    }
-
-    fn close(&mut self) -> Result<(), ()> {
-        self.bits = null_mut();
-        // SAFETY: Delete our private DC first to deselect both owned objects.
-        // The original stock objects belong to GDI. No borrows survive.
-        unsafe {
-            if !self.dc.is_null() {
-                if DeleteDC(self.dc) == 0 {
-                    return Err(());
-                }
-                self.dc = null_mut();
-            }
-            for object in [&mut self.font, &mut self.bitmap] {
-                if !object.is_null() {
-                    if DeleteObject(*object) == 0 {
-                        return Err(());
-                    }
-                    *object = null_mut();
-                }
-            }
-        }
-        Ok(())
+fn cursor(ui: bool) {
+    // SAFETY: LoadCursorW with a null instance borrows a shared system cursor.
+    unsafe {
+        SetCursor(LoadCursorW(
+            null_mut(),
+            if ui { IDC_ARROW } else { IDC_CROSS },
+        ));
     }
 }
 
-impl Drop for Hints {
-    fn drop(&mut self) {
-        let _ = self.close();
+fn monitor_dpi(d: &Desktop, monitor: Rect, hwnd: HWND) -> u32 {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (x, y) = d.origin();
+    let [l, t, _, _] = monitor.bounds();
+    let mut dpi = 0;
+    let mut vertical = 0;
+    // SAFETY: Coordinates come from the physical desktop snapshot. The PMv2
+    // thread borrows the monitor handle and supplies two writable outputs.
+    // The full virtual popup's DPI may belong to a different display.
+    unsafe {
+        let handle = MonitorFromPoint(
+            POINT {
+                x: x + l as i32,
+                y: y + t as i32,
+            },
+            MONITOR_DEFAULTTONULL,
+        );
+        if handle.is_null()
+            || GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical) < 0
+        {
+            dpi = GetDpiForWindow(hwnd);
+        }
     }
+    dpi.clamp(96, 480)
 }
 
 struct Frame<'a> {
@@ -651,6 +434,14 @@ impl<'a> Frame<'a> {
             display,
             rect: None,
         })
+    }
+
+    fn select(&mut self, next: Option<Rect>) {
+        if let Some(rect) = next {
+            self.update(rect);
+        } else if let Some(old) = self.rect.take() {
+            self.restore(old);
+        }
     }
 
     fn restore(&mut self, old: Rect) {
@@ -778,7 +569,7 @@ fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Actio
     match (key as u16, ctrl, repeat) {
         (VK_RETURN, false, false) => Some(default),
         (VK_C, true, false) => Some(Action::Copy),
-        (VK_S, true, false) => Some(Action::Save),
+
         (VK_E, true, false) => Some(Action::Edit),
         (VK_O, false, false) => Some(Action::Ocr),
         (VK_S, false, false) => Some(Action::Scroll),
@@ -788,6 +579,24 @@ fn action(key: usize, ctrl: bool, repeat: bool, default: Action) -> Option<Actio
 
 type Selection = (Rect, Action, Option<lasso::Mask>);
 
+pub(crate) enum Outcome {
+    Capture(Selection, &'static str),
+    Settings,
+    Recorder {
+        options: RecordingOptions,
+        area: Option<Rect>,
+        start: bool,
+    },
+}
+
+pub(crate) fn completion(primary: Action, automatic: bool) -> Action {
+    if primary == Action::Copy && automatic {
+        Action::Both
+    } else {
+        primary
+    }
+}
+
 enum FramePlan<'a> {
     #[cfg(any(test, feature = "timing"))]
     Local(ImageView<'a>),
@@ -795,7 +604,7 @@ enum FramePlan<'a> {
 }
 
 impl<'a> FramePlan<'a> {
-    // The popup and hints are always created, used and dropped by the
+    // The popup and toolbar are always created, used and dropped by the
     // selecting thread. Neither arm exposes a window until both are ready.
     fn prepare<T>(self, hidden: impl FnOnce() -> Result<T, ()>) -> Result<(Frame<'a>, T), ()> {
         match self {
@@ -815,7 +624,7 @@ impl<'a> FramePlan<'a> {
     }
 }
 
-pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Selection>, ()> {
+pub(crate) fn select(frozen: &Frozen, settings: &Settings) -> Result<Option<Outcome>, ()> {
     // Frozen and its detached bitmap stay on the acquiring thread. Only
     // initialized, immutable pixels and plain data are borrowed until join.
     let view = frozen.view();
@@ -879,7 +688,7 @@ fn select_on_thread(
     plan: FramePlan<'_>,
     desktop: &Desktop,
     settings: &Settings,
-) -> Result<Option<Selection>, ()> {
+) -> Result<Option<Outcome>, ()> {
     use windows_sys::Win32::{
         System::Threading::GetCurrentThreadId,
         UI::{
@@ -913,17 +722,31 @@ fn select_view(
     plan: FramePlan<'_>,
     desktop: &Desktop,
     settings: &Settings,
-) -> Result<Option<Selection>, ()> {
-    let (mut frame, (mut popup, mut hints)) = plan.prepare(|| {
+) -> Result<Option<Outcome>, ()> {
+    let mut controls = Controls::configured(settings);
+    let (mut frame, (mut popup, mut bar, pointer)) = plan.prepare(|| {
         CANCELLED.store(false, Ordering::Relaxed);
         let popup = Popup::open(desktop)?;
         crate::mark("window");
-        let hints = Hints::new(popup.hwnd, desktop, settings)?;
+        let p = modes::cursor(desktop).unwrap_or_else(|| {
+            let (x, y) = desktop.origin();
+            (x.unsigned_abs(), y.unsigned_abs())
+        });
+        let monitor = modes::monitor(desktop, p).ok_or(())?;
+        let dpi = monitor_dpi(desktop, monitor, popup.hwnd);
+        let bar = Toolbar::new(monitor, dpi, palette(settings.theme, settings.accent))?;
+        if desktop.layout().byte_len() * 2 + bar.scratch_bytes() + lasso::SCRATCH > MAX_LIVE_BYTES {
+            return Err(());
+        }
         crate::mark("hints");
-        Ok((popup, hints))
+        Ok((popup, bar, p))
     })?;
     let hwnd = popup.hwnd;
-    hints.compose(&mut frame, None, false)?;
+    controls.hover = bar.hit(pointer, false);
+    bar.draw(&mut frame, controls.state(settings.hints))?;
+    if let Some(label) = guidance(&controls, false, false) {
+        bar.message(&mut frame, label)?;
+    }
     #[cfg(feature = "timing")]
     if std::env::var_os("KIRIZEN_TIMING_NO_CONTEXT").as_deref() == Some(std::ffi::OsStr::new("1")) {
         popup.detach_context();
@@ -945,7 +768,6 @@ fn select_view(
     // close notification during setup. Do not expose a canceled selection.
     if CANCELLED.load(Ordering::Relaxed) {
         popup.close()?;
-        hints.close()?;
         return Ok(None);
     }
     #[cfg(feature = "timing")]
@@ -966,7 +788,6 @@ fn select_view(
     // without uploading the captured pixels or requesting foreground focus.
     if CANCELLED.load(Ordering::Relaxed) {
         popup.close()?;
-        hints.close()?;
         return Ok(None);
     }
     popup.present(&frame)?;
@@ -995,325 +816,618 @@ fn select_view(
             return Err(());
         }
     }
-    let mut msg = MSG::default();
-    let mut anchor = None;
-    let mut zoom = None;
-    let mut lens = None;
-    let mut path: Option<lasso::Path> = None;
-    let mut mask: Option<lasso::Mask> = None;
-    // Internal readiness only. A visible response still requires the
-    // independent marker and selection-edge checks in the controller.
-    #[cfg(feature = "timing")]
-    if !CANCELLED.load(Ordering::Relaxed) {
-        crate::mark("input_ready");
+    cursor(bar.covers(pointer));
+    Surface {
+        frame,
+        popup,
+        bar,
+        controls,
+        pointer,
     }
-    // Keep panel allocation, monitor lookup and drawing off the activation path.
-    let mut panel: Option<ActionPanel> = None;
-    let outcome = loop {
-        // SAFETY: Writable MSG on the sole window thread. Sent callbacks may
-        // run here. A cancellation takes precedence over queued completion.
-        let result = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };
-        if result == -1 {
-            return Err(());
+    .interact(desktop, settings, |h| {
+        // SAFETY: compare the owning thread's popup to both input owners.
+        unsafe { GetForegroundWindow() == h && GetFocus() == h }
+    })
+}
+
+struct Surface<'a> {
+    frame: Frame<'a>,
+    popup: Popup,
+    bar: Toolbar,
+    controls: Controls,
+    pointer: Pixel,
+}
+
+impl Surface<'_> {
+    fn interact(
+        self,
+        desktop: &Desktop,
+        settings: &Settings,
+        focused: impl Fn(HWND) -> bool,
+    ) -> Result<Option<Outcome>, ()> {
+        let Self {
+            mut frame,
+            mut popup,
+            mut bar,
+            mut controls,
+            mut pointer,
+        } = self;
+        let hwnd = popup.hwnd;
+        let mut msg = MSG::default();
+        let mut lens = None;
+        let mut path = lasso::Path::default();
+        let mut mask: Option<lasso::Mask> = None;
+        let mut selected = false;
+        let mut primary = controls.output;
+        let mut transition = panel::Transition::default();
+        let motion = kirizen::theme::motion(settings.animations);
+        #[cfg(feature = "timing")]
+        if !CANCELLED.load(Ordering::Relaxed) {
+            crate::mark("input_ready");
         }
-        if result == 0 || CANCELLED.load(Ordering::Relaxed) {
-            break None;
-        }
-        let current = frame.rect;
-        let mut next = current;
-        let mut next_zoom = zoom;
-        let mut miss = None;
-        let mut confirm = None;
-        let mut redraw = false;
-        if msg.hwnd != hwnd {
-            // SAFETY: Other windows on this thread retain their own messages.
-            unsafe {
-                DispatchMessageW(&msg);
+
+        let outcome = loop {
+            // SAFETY: MSG belongs to this thread. Urgent synchronous cancellation
+            // always wins over a posted input event, including a queued release.
+            let result = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };
+            if result == -1 {
+                return Err(());
             }
-            continue;
-        }
-        if zoom.is_some() && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP) {
-            next_zoom = Some(point(msg.lParam, frame.w, frame.h));
-        }
-        match msg.message {
-            WM_LBUTTONDOWN if anchor.is_none() => {
-                // SAFETY: Start a drag only on this foreground popup.
-                unsafe {
-                    if GetForegroundWindow() != hwnd {
-                        break None;
-                    }
-                    SetCapture(hwnd);
-                    if GetCapture() != hwnd {
-                        return Err(());
-                    }
-                }
-                let p = point(msg.lParam, frame.w, frame.h);
-                anchor = Some(p);
-                if let Some(buttons) = panel.as_mut() {
-                    if buttons.hit(p).is_some() {
-                        buttons.highlight(&mut frame, p, anchor)?;
-                        popup.present(&frame)?;
-                        continue;
-                    }
-                    frame.remove_lens(buttons.area());
-                    panel = None;
-                    redraw = true;
-                }
-                if let Some(trace) = path.as_mut() {
-                    if let Some(old) = frame.rect.take() {
-                        frame.restore(old);
-                    }
-                    mask = None;
-                    hints.last_size = None;
-                    trace.push(p, &mut frame.display, frame.w as u32)?;
-                    next = None;
-                    redraw = true;
-                } else {
-                    next = Some(Rect::from_drag(p, p).map_err(|_| ())?);
-                }
+            if result == 0 || CANCELLED.load(Ordering::Relaxed) {
+                break None;
             }
-            WM_MOUSEMOVE if anchor.is_none() => {
-                let p = point(msg.lParam, frame.w, frame.h);
-                if let Some(buttons) = panel.as_mut()
-                    && buttons.highlight(&mut frame, p, anchor)?
-                {
-                    popup.present(&frame)?;
-                }
-            }
-            WM_MOUSEMOVE | WM_LBUTTONUP => {
-                let Some(start) = anchor else { continue };
-                // SAFETY: Check the owner before accepting movement. Release
-                // only our own capture on the thread that established it.
-                unsafe {
-                    if GetCapture() != hwnd {
-                        break None;
-                    }
-                    if msg.message == WM_LBUTTONUP {
-                        anchor = None;
-                        if ReleaseCapture() == 0 {
-                            return Err(());
-                        }
-                    } else if msg.wParam & 1 == 0 {
-                        break None;
-                    }
-                }
-                let p = point(msg.lParam, frame.w, frame.h);
-                if let Some(buttons) = panel.as_mut() {
-                    // A drag that began inside the panel never changes the
-                    // selected pixels. Commit only over the original button.
-                    if anchor.is_none()
-                        && let Some(choice) = panel::release(buttons.area(), start, p)
-                    {
-                        let Choice::Publish(action) = choice else {
-                            break None;
-                        };
-                        confirm = Some(action);
-                    } else if buttons.highlight(&mut frame, p, anchor)? {
-                        popup.present(&frame)?;
-                    }
-                } else if let Some(trace) = path.as_mut() {
-                    trace.push(p, &mut frame.display, frame.w as u32)?;
-                    if anchor.is_none() {
-                        mask = trace.finish().ok();
-                        if let Some(old) = trace.clear() {
-                            frame.restore(old);
-                        }
-                        if let Some(m) = mask.as_ref() {
-                            next = Some(m.rect);
-                            frame.rect = next;
-                            hints.avoid(&mut frame, m.rect);
-                            m.preview(frame.source, &mut frame.display, frame.w as usize * 4);
-                        } else {
-                            miss = Some(crate::tr((
-                                "No usable area. Draw a simpler loop.",
-                                "Нет области. Нарисуйте контур попроще.",
-                            )));
-                        }
-                    }
-                    redraw = true;
-                } else {
-                    next = Some(Rect::from_drag(start, p).map_err(|_| ())?);
-                    redraw = settings.action_panel && anchor.is_none();
-                }
-            }
-            LOST => {
-                // SAFETY: Owner query on current UI thread after change.
-                if anchor.is_some() && unsafe { GetCapture() } != hwnd {
-                    break None;
-                }
-            }
-            WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => break None,
-            WM_KEYDOWN if anchor.is_none() => {
-                // SAFETY: GetKeyState reads the modifier as of this message.
-                let (ctrl, shift) = unsafe {
-                    if GetKeyState(VK_MENU as i32) < 0 {
-                        continue;
-                    }
-                    (
-                        GetKeyState(VK_CONTROL as i32) < 0,
-                        GetKeyState(VK_SHIFT as i32) < 0,
-                    )
-                };
-                let keycode = msg.wParam as u16;
-                let repeat = msg.lParam & (1 << 30) != 0;
-                if !ctrl && !shift && !repeat && keycode == VK_P && path.is_none() {
-                    let p = modes::cursor(desktop).ok_or(())?;
-                    break Some((Rect::from_drag(p, p).map_err(|_| ())?, Action::Sample, None));
-                }
-                if keycode == VK_TAB
-                    && !ctrl
-                    && let Some(buttons) = panel.as_mut()
-                {
-                    buttons.tab(&mut frame, shift)?;
-                    popup.present(&frame)?;
-                } else if matches!(keycode, VK_RETURN | VK_SPACE)
-                    && !ctrl
-                    && !shift
-                    && !repeat
-                    && let Some(choice) = panel.as_ref().and_then(|buttons| buttons.focus)
-                {
-                    let Choice::Publish(action) = choice else {
-                        break None;
-                    };
-                    confirm = Some(action);
-                } else if !ctrl && !shift && !repeat && keycode == VK_F {
-                    next = None;
-                    next_zoom = None;
-                    mask = None;
-                    if path.take().is_none() {
-                        let rows = if hints.shortcuts { 3 } else { 1 };
-                        let hint_cost = (hints.width * hints.line * rows * 4) as usize;
-                        if frame.source.len() * 2 + hint_cost + lasso::SCRATCH > MAX_LIVE_BYTES {
-                            return Err(());
-                        }
-                        path = Some(lasso::Path::default());
-                        miss = Some(crate::tr((
-                            "Draw a loop · transparent PNG · F Rectangle",
-                            "Обведите область · прозрачный PNG · F Прямоугольник",
-                        )));
-                    } else {
-                        miss = Some(crate::tr(key::DRAG_TO_SELECT_A_REGION));
-                    }
-                } else if shift && !ctrl && path.is_none() {
-                    if let Some(rect) = current {
-                        next = Some(resize(rect, keycode, frame.w, frame.h)?);
-                    }
-                } else if !ctrl
-                    && !shift
-                    && !repeat
-                    && matches!(keycode, VK_M | VK_A | VK_W | VK_R | VK_Z)
-                {
-                    if path.is_some() {
-                        if keycode == VK_Z {
-                            continue;
-                        }
-                        path = None;
-                        mask = None;
-                        if let Some(old) = frame.rect.take() {
-                            frame.restore(old);
-                        }
-                        hints.last_size = None;
-                        redraw = true;
-                    }
-                    match keycode {
-                        VK_M => {
-                            next = modes::cursor(desktop).and_then(|p| modes::monitor(desktop, p))
-                        }
-                        VK_A => {
-                            next = Some(
-                                Rect::new(0, 0, frame.w as u32, frame.h as u32).map_err(|_| ())?,
-                            )
-                        }
-                        VK_W => next = modes::window(desktop, hwnd),
-                        VK_R => {
-                            next = crate::previous::read(desktop).filter(|r| {
-                                let [_, _, right, bottom] = r.bounds();
-                                right <= frame.w as u32 && bottom <= frame.h as u32
-                            })
-                        }
-                        VK_Z => {
-                            next_zoom = if zoom.is_some() {
-                                None
-                            } else {
-                                modes::cursor(desktop)
-                            }
-                        }
-                        _ => {}
-                    }
-                    if next.is_none() && keycode != VK_Z {
-                        miss = Some(crate::tr(match keycode {
-                            VK_R => key::NO_PREVIOUS,
-                            VK_W => key::NO_WINDOW,
-                            _ => key::DRAG_TO_SELECT_A_REGION,
-                        }));
-                    }
-                } else if !shift
-                    && current.is_some()
-                    && let Some(action) = action(msg.wParam, ctrl, repeat, settings.action)
-                {
-                    confirm = Some(action);
-                } else if !ctrl
-                    && path.is_none()
-                    && let Some(rect) = current
-                {
-                    next = Some(nudge(rect, msg.wParam, frame.w, frame.h)?);
-                }
-            }
-            WM_PAINT => {
-                // SAFETY: Null output RECT asks only whether repaint is due.
-                if unsafe { GetUpdateRect(hwnd, null_mut(), 0) } != 0 {
-                    popup.present(&frame)?;
-                }
-            }
-            _ => {
-                // SAFETY: Pass the untouched message to its owning procedure.
+            if msg.hwnd != hwnd {
+                // SAFETY: Retain the original recipient and parameters.
                 unsafe {
                     DispatchMessageW(&msg);
                 }
+                continue;
             }
-        }
-        if let Some(action) = confirm {
-            // SAFETY: Require a live, focused foreground popup for both
-            // keyboard and pointer confirmation, including after release.
-            if unsafe { GetForegroundWindow() != hwnd || GetFocus() != hwnd }
-                || CANCELLED.load(Ordering::Relaxed)
-            {
-                break None;
+            #[cfg(test)]
+            if msg.message == WM_APP + 10 {
+                // SAFETY: this test-owned popup has the only capture on its
+                // private UI thread. Exercise synchronous cursor negotiation
+                // mid-gesture as well as after each posted pointer message.
+                unsafe {
+                    let expected = LoadCursorW(
+                        null_mut(),
+                        if msg.wParam == 1 {
+                            IDC_ARROW
+                        } else {
+                            IDC_CROSS
+                        },
+                    );
+                    assert_eq!(GetCursor(), expected);
+                    SendMessageW(hwnd, WM_SETCURSOR, hwnd as usize, HTCLIENT as isize);
+                    assert_eq!(GetCursor(), expected);
+                }
+                continue;
             }
-            // Never substitute a rectangular crop after a failed trace.
-            if path.is_some() != mask.is_some() {
-                return Err(());
+            if msg.message == WM_TIMER {
+                transition.tick(hwnd, &mut frame)?;
+                continue;
             }
-            break Some((current.ok_or(())?, action, mask));
-        }
-        if redraw || current != next || zoom != next_zoom || miss.is_some() {
-            if let Some(buttons) = panel.take() {
-                frame.remove_lens(buttons.area());
+            let old = controls.state(settings.hints);
+            let mut next = frame.rect;
+            let masked = mask.is_some();
+            let mut activate = None;
+            let mut confirm = None;
+            let mut status = None;
+            let mut keyboard = false;
+            match msg.message {
+                // Never let an unmatched down complete an earlier gesture.
+                WM_LBUTTONDOWN if controls.drag.is_some() => break None,
+                WM_LBUTTONDOWN => {
+                    // SAFETY: Only our focused popup may initiate a gesture.
+                    unsafe {
+                        if !focused(hwnd) {
+                            break None;
+                        }
+                        SetCapture(hwnd);
+                        if GetCapture() != hwnd {
+                            return Err(());
+                        }
+                    }
+                    pointer = point(msg.lParam, frame.w, frame.h);
+                    let inside = bar.covers(pointer);
+                    let hit = inside.then(|| bar.hit(pointer, controls.menu)).flatten();
+                    controls.begin(pointer, inside, hit);
+                    cursor(matches!(controls.drag, Some(Drag::Control(_))));
+                    if matches!(controls.drag, Some(Drag::Scene(_))) {
+                        controls.ready = false;
+                        selected = false;
+                        mask = None;
+                        next = None;
+                        if controls.output == Action::Sample {
+                            // Only the subsequent release can accept this pixel.
+                        } else if controls.mode == Button::Lasso {
+                            bar.clear(&mut frame);
+                            frame.select(None);
+                            path.push(pointer, &mut frame.display, frame.w as u32)?;
+                        } else if controls.mode == Button::Region {
+                            next = Some(Rect::from_drag(pointer, pointer).map_err(|_| ())?);
+                        } else {
+                            next = target(controls.mode, desktop, hwnd, pointer);
+                        }
+                    }
+                }
+                WM_MOUSEMOVE if controls.drag.is_none() => {
+                    let p = point(msg.lParam, frame.w, frame.h);
+                    let over =
+                        !controls.hidden && (bar.contains(p, controls.menu) || bar.covers(p));
+                    let hover = if over {
+                        bar.hit(p, controls.menu)
+                    } else {
+                        None
+                    };
+                    cursor(over || controls.menu);
+                    if !over
+                        && !controls.menu
+                        && !selected
+                        && matches!(
+                            controls.mode,
+                            Button::Window | Button::Monitor | Button::All
+                        )
+                    {
+                        next = target(controls.mode, desktop, hwnd, p);
+                    }
+                    let changed = controls.hover != hover
+                        || next != frame.rect
+                        || controls.zoom && pointer != p;
+                    pointer = p;
+                    if !changed {
+                        continue;
+                    }
+                    controls.hover = hover;
+                    controls.focus = None;
+                }
+                WM_MOUSEMOVE | WM_LBUTTONUP => {
+                    let Some(drag) = controls.drag else { continue };
+                    let released = msg.message == WM_LBUTTONUP;
+                    // SAFETY: Never complete a gesture after another window took
+                    // capture. Release only this thread's own capture.
+                    unsafe {
+                        if GetCapture() != hwnd {
+                            break None;
+                        }
+                        if released {
+                            controls.drag = None;
+                            if ReleaseCapture() == 0 {
+                                return Err(());
+                            }
+                        } else if msg.wParam & 1 == 0 {
+                            // A move without MK_LBUTTON is not a release, nor
+                            // evidence of lost capture. Ignore this coordinate
+                            // and wait for the explicit up or capture change.
+                            continue;
+                        }
+                    }
+                    pointer = point(msg.lParam, frame.w, frame.h);
+                    match drag {
+                        Drag::Control(start) => {
+                            let hit = bar.hit(pointer, controls.menu);
+                            cursor(!released || bar.covers(pointer) || controls.menu);
+                            if released {
+                                activate = controls.release_control(start, hit);
+                            } else {
+                                if controls.hover == hit {
+                                    continue;
+                                }
+                                controls.hover = hit;
+                            }
+                        }
+                        Drag::Scene(start) => {
+                            if controls.output == Action::Sample {
+                                if released && modes::monitor(desktop, pointer).is_some() {
+                                    next = Some(Rect::from_drag(pointer, pointer).map_err(|_| ())?);
+                                    confirm = Some(Action::Sample);
+                                }
+                            } else if controls.mode == Button::Lasso {
+                                bar.clear(&mut frame);
+                                path.push(pointer, &mut frame.display, frame.w as u32)?;
+                                if released {
+                                    mask = path.finish().ok();
+                                    if let Some(old) = path.clear() {
+                                        frame.restore(old);
+                                    }
+                                    next = mask.as_ref().map(|m| m.rect);
+                                    if next.is_none() {
+                                        status = Some(crate::tr((
+                                            "Draw a closed loop with some area.",
+                                            "Обведите область по контуру.",
+                                        )));
+                                    }
+                                }
+                            } else if controls.mode == Button::Region {
+                                next = if released && !controls::valid_drag(start, pointer) {
+                                    None
+                                } else {
+                                    Some(Rect::from_drag(start, pointer).map_err(|_| ())?)
+                                };
+                            } else {
+                                next = target(controls.mode, desktop, hwnd, pointer);
+                                if released && next.is_none() && controls.mode == Button::Window {
+                                    status = Some(crate::tr(key::NO_WINDOW));
+                                }
+                            }
+                            if released && next.is_some() {
+                                selected = true;
+                                if controls.recording {
+                                    controls.ready = true;
+                                    controls.hidden = false;
+                                } else if !controls.adjust {
+                                    confirm = Some(controls.output);
+                                }
+                            }
+                        }
+                    }
+                }
+                LOST => {
+                    // SAFETY: Query only the UI thread's mouse capture.
+                    if controls.drag.is_some() && unsafe { GetCapture() } != hwnd {
+                        break None;
+                    }
+                    continue;
+                }
+                WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => break None,
+                WM_KEYDOWN if controls.drag.is_none() => {
+                    keyboard = true;
+                    // SAFETY: Inspect modifiers as of this message on our thread.
+                    let (ctrl, shift) = unsafe {
+                        if GetKeyState(VK_MENU as i32) < 0 {
+                            continue;
+                        }
+                        (
+                            GetKeyState(VK_CONTROL as i32) < 0,
+                            GetKeyState(VK_SHIFT as i32) < 0,
+                        )
+                    };
+                    let k = msg.wParam as u16;
+                    let repeat = msg.lParam & (1 << 30) != 0;
+                    if !ctrl
+                        && (k == VK_TAB
+                            || controls.focus.is_some()
+                                && matches!(k, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN))
+                    {
+                        controls.step(shift || matches!(k, VK_UP | VK_LEFT));
+                    } else if !ctrl
+                        && !shift
+                        && !repeat
+                        && matches!(k, VK_SPACE | VK_RETURN)
+                        && controls.focus.is_some()
+                    {
+                        activate = controls.focus;
+                    } else if !ctrl && !shift && !repeat && k == VK_H {
+                        controls.hidden = !controls.hidden;
+                        controls.focus = None;
+                        controls.hover = None;
+                        controls.menu = false;
+                    } else if !ctrl && !shift && !repeat && matches!(k, VK_1 | VK_2) {
+                        activate = Some(if k == VK_1 {
+                            Button::Screenshot
+                        } else {
+                            Button::Recording
+                        });
+                    } else if ctrl && !shift && !repeat && k == VK_OEM_COMMA {
+                        activate = Some(Button::Preferences);
+                    } else if controls.recording
+                        && !shift
+                        && !ctrl
+                        && !repeat
+                        && k == VK_RETURN
+                        && next.is_some()
+                    {
+                        if controls.ready {
+                            activate = Some(Button::Start);
+                        } else {
+                            // Enter on a monitor preview first locks its bounds.
+                            selected = true;
+                            controls.ready = true;
+                            controls.hidden = false;
+                        }
+                    } else if controls.ready
+                        && controls.mode == Button::Region
+                        && !ctrl
+                        && let Some(rect) = next
+                        && matches!(k, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN)
+                    {
+                        next = Some(if shift {
+                            resize(rect, k, frame.w, frame.h)?
+                        } else {
+                            nudge(rect, msg.wParam, frame.w, frame.h)?
+                        });
+                    } else if controls.recording && !shift && !ctrl && !repeat {
+                        activate = Some(match k {
+                            VK_D => Button::Region,
+                            VK_M => Button::Monitor,
+                            VK_A => Button::Playback,
+                            VK_V => Button::Mic,
+                            VK_4 if !controls.ready => Button::Mp4,
+                            VK_G if !controls.ready => Button::Gif,
+                            VK_T => Button::RecordOptions,
+                            _ => continue,
+                        });
+                    } else if ctrl && !shift && !repeat && k == VK_S {
+                        activate = Some(Button::Save);
+                    } else if controls.recording {
+                        continue;
+                    } else if !ctrl && !shift && !repeat && k == VK_P {
+                        if let Some(p) =
+                            modes::cursor(desktop).filter(|p| modes::monitor(desktop, *p).is_some())
+                        {
+                            mask = None;
+                            next = Some(Rect::from_drag(p, p).map_err(|_| ())?);
+                            confirm = Some(Action::Sample);
+                        }
+                    } else if !shift
+                        && let Some(choice) = action(msg.wParam, ctrl, repeat, controls.output)
+                    {
+                        if k == VK_RETURN {
+                            if next.is_some() {
+                                confirm = Some(choice);
+                            }
+                        } else if choice == Action::Scroll && mask.is_some() {
+                            status = Some(crate::tr((
+                                "Scroll capture needs a rectangle.",
+                                "Для прокрутки нужен прямоугольник.",
+                            )));
+                        } else {
+                            // Hovering a window or monitor only previews it. A shortcut
+                            // can finish a recalled or explicitly held selection.
+                            activate = Some(output_button(choice));
+                            if selected && next.is_some() {
+                                confirm = Some(choice);
+                            }
+                        }
+                    } else if !ctrl
+                        && !shift
+                        && !repeat
+                        && let Some(button) = controls::shortcut(k)
+                    {
+                        activate = Some(if button == Button::Lasso && controls.mode == button {
+                            Button::Region
+                        } else {
+                            button
+                        });
+                    } else if !ctrl
+                        && mask.is_none()
+                        && let Some(rect) = next
+                        && matches!(k, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN)
+                    {
+                        next = Some(if shift {
+                            resize(rect, k, frame.w, frame.h)?
+                        } else {
+                            nudge(rect, msg.wParam, frame.w, frame.h)?
+                        });
+                        selected = true;
+                    } else {
+                        continue;
+                    }
+                }
+                WM_PAINT => {
+                    // SAFETY: Query this popup's pending update without erasing it.
+                    if unsafe { GetUpdateRect(hwnd, null_mut(), 0) } != 0 {
+                        popup.present(&frame)?;
+                    }
+                    continue;
+                }
+                _ => {
+                    // SAFETY: Forward unmodified messages on their owning thread.
+                    unsafe {
+                        DispatchMessageW(&msg);
+                    }
+                    continue;
+                }
             }
+
+            if let Some(button) = activate.filter(|&b| controls.state(false).enabled(b)) {
+                let open = button == Button::More && !controls.menu;
+                controls.menu = open;
+                controls.focus = None;
+                controls.hover = None;
+                match button {
+                    Button::Close => break None,
+                    Button::Preferences | Button::RecordOptions => {
+                        if !focused(hwnd) || CANCELLED.load(Ordering::Relaxed) {
+                            break None;
+                        }
+                        break Some(if button == Button::Preferences {
+                            Outcome::Settings
+                        } else {
+                            Outcome::Recorder {
+                                options: controls.options,
+                                area: next.filter(|r| controls.ready && controls.valid_area(*r)),
+                                start: false,
+                            }
+                        });
+                    }
+                    Button::Recording | Button::Screenshot => {
+                        let recording = button == Button::Recording;
+                        if controls.recording != recording {
+                            controls.switch(recording, primary);
+                            mask = None;
+                            selected = false;
+                            next = None;
+                        }
+                    }
+                    Button::Start => confirm = Some(controls.output),
+                    Button::Playback => controls.options.playback ^= true,
+                    Button::Mic => controls.options.mic ^= true,
+                    Button::Mp4 | Button::Gif => controls.options.gif = button == Button::Gif,
+                    Button::Save if controls.recording => {
+                        controls.options.autosave ^= true;
+                    }
+                    Button::Save => {
+                        controls.auto_save ^= true;
+                        if settings
+                            .remember_capture_auto_save(controls.auto_save)
+                            .is_err()
+                        {
+                            status = Some(crate::tr((
+                                "Auto-save changed for this session only.",
+                                "Автосохранение изменено только на этот раз.",
+                            )));
+                        }
+                    }
+                    Button::More => {
+                        if open && keyboard {
+                            controls.step(false);
+                        }
+                    }
+                    Button::Region
+                    | Button::Window
+                    | Button::Monitor
+                    | Button::All
+                    | Button::Lasso => {
+                        controls.ready = false;
+                        controls.set_mode(button, primary);
+                        mask = None;
+                        selected = false;
+                        next = if keyboard {
+                            target(button, desktop, hwnd, pointer)
+                        } else {
+                            None
+                        };
+                        if keyboard && button == Button::Window && next.is_none() {
+                            status = Some(crate::tr(key::NO_WINDOW));
+                        }
+                    }
+                    Button::Recall => {
+                        controls.set_mode(Button::Region, primary);
+                        mask = None;
+                        next = crate::previous::read(desktop).filter(|rect| {
+                            let [_, _, r, b] = rect.bounds();
+                            r <= frame.w as u32 && b <= frame.h as u32
+                        });
+                        selected = next.is_some();
+                        if !selected {
+                            status = Some(crate::tr(key::NO_PREVIOUS));
+                        }
+                    }
+                    Button::Zoom => {
+                        if controls.mode == Button::Lasso {
+                            controls.set_mode(Button::Region, primary);
+                            selected = false;
+                            mask = None;
+                            next = None;
+                        }
+                        controls.zoom = !controls.zoom;
+                    }
+                    Button::Adjust => controls.adjust = !controls.adjust,
+                    Button::Sample | Button::Ocr | Button::Scroll | Button::Copy | Button::Edit => {
+                        let choice = match button {
+                            Button::Sample => Action::Sample,
+                            Button::Ocr => Action::Ocr,
+                            Button::Scroll => Action::Scroll,
+                            Button::Copy => Action::Copy,
+                            _ => Action::Edit,
+                        };
+                        if matches!(choice, Action::Sample | Action::Scroll) && confirm.is_none() {
+                            next = None;
+                            mask = None;
+                            selected = false;
+                        }
+                        if matches!(choice, Action::Copy | Action::Edit) {
+                            primary = choice;
+                            if settings.remember_capture_action(choice).is_err() {
+                                status = Some(crate::tr((
+                                    "Action applies this time only.",
+                                    "Действие выбрано только на этот раз.",
+                                )));
+                            }
+                        }
+                        controls.choose(choice);
+                    }
+                }
+            }
+
+            if controls.ready && next.is_some_and(|r| !controls.valid_area(r)) {
+                confirm = None;
+                status = Some(crate::tr((
+                    "Unsupported size · Redraw the region",
+                    "Измените размер области",
+                )));
+            }
+            if let Some(output) = confirm {
+                // SAFETY: Recheck focus on the owning thread, including after
+                // ReleaseCapture, which can run callbacks synchronously.
+                if !focused(hwnd) || CANCELLED.load(Ordering::Relaxed) {
+                    break None;
+                }
+                if output != Action::Sample && (controls.mode == Button::Lasso) != mask.is_some() {
+                    return Err(());
+                }
+                // Use this release's final pixel, not the last painted mouse move.
+                // There is deliberately no final preview upload on this path.
+                let rect = next.ok_or(())?;
+                break Some(if controls.recording {
+                    Outcome::Recorder {
+                        options: controls.options,
+                        area: Some(rect),
+                        start: true,
+                    }
+                } else {
+                    Outcome::Capture(
+                        (rect, completion(output, controls.auto_save), mask),
+                        match controls.mode {
+                            Button::Window => "window",
+                            Button::Monitor => "monitor",
+                            Button::All => "desktop",
+                            Button::Lasso => "freeform",
+                            _ => "region",
+                        },
+                    )
+                });
+            }
+            transition.cancel(hwnd);
+            let drawing = matches!(controls.drag, Some(Drag::Scene(_)));
+            if motion && !drawing && !controls.hidden && frame.rect == next && !controls.zoom {
+                transition.prepare(&bar, &frame, old, controls.state(settings.hints))?;
+            }
+            bar.clear(&mut frame);
             if let Some(area) = lens.take() {
                 frame.remove_lens(area);
             }
-            if let Some(label) = miss {
-                hints.miss(&mut frame, label)?;
+            if frame.rect != next || masked != mask.is_some() {
+                if let Some(m) = mask.as_ref() {
+                    frame.select(None);
+                    frame.rect = Some(m.rect);
+                    m.preview(frame.source, &mut frame.display, frame.w as usize * 4);
+                } else {
+                    frame.select(next);
+                }
             }
-            hints.compose(&mut frame, next, path.is_some())?;
-            zoom = next_zoom;
-            if let Some(p) = zoom
-                && let Some(output) = modes::monitor(desktop, p)
+            if controls.zoom
+                && !controls.menu
+                && controls.hover.is_none()
+                && let Some(monitor) = modes::monitor(desktop, pointer)
             {
-                lens = frame.lens(p, output);
+                lens = frame.lens(pointer, monitor);
             }
-            if settings.action_panel && zoom.is_none() && anchor.is_none() && next.is_some() {
-                panel = ActionPanel::show(hwnd, desktop, &hints, settings, &mut frame);
+            if !drawing && !controls.hidden {
+                bar.draw(
+                    &mut frame,
+                    controls.state(settings.hints && status.is_none()),
+                )?;
             }
+            if let Some(label) = status.or_else(|| guidance(&controls, selected, drawing)) {
+                bar.message(&mut frame, label)?;
+            } else if drawing && let Some(rect) = next {
+                let [l, t, r, b] = rect.bounds();
+                bar.message(&mut frame, &format!("{} × {} px", r - l, b - t))?;
+            }
+            cursor(
+                matches!(controls.drag, Some(Drag::Control(_)))
+                    || !drawing && (controls.menu || bar.covers(pointer)),
+            );
+            transition.begin(hwnd, &mut frame)?;
             popup.present(&frame)?;
-        }
-    };
-    popup.close()?;
-    hints.close()?;
-    Ok(outcome)
+        };
+        transition.cancel(hwnd);
+        popup.close()?;
+        Ok(outcome)
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1429,24 +1543,79 @@ mod tests {
                     language,
                     theme,
                     hints: true,
-                    action_panel: true,
                     ..Settings::default()
                 };
-                let mut hints = Hints::new(popup.hwnd, &desktop, &settings).unwrap();
-                let mut frame = Frame::new(ImageView::new(layout, &source).unwrap()).unwrap();
+                let mut bar = Toolbar::new(
+                    monitor,
+                    monitor_dpi(&desktop, monitor, popup.hwnd),
+                    palette(settings.theme, settings.accent),
+                )
+                .unwrap();
                 for (state, rect) in [
                     ("ready", None),
+                    ("autosave", None),
+                    ("editing", None),
+                    ("recording", None),
+                    ("gif", None),
+                    ("armed", Some(selected)),
+                    ("armed150", Some(selected)),
+                    ("armed200", Some(selected)),
                     ("drag", Some(selection(390, 236))),
                     ("selected", Some(selected)),
                     ("lens", Some(selected)),
+                    ("menu", None),
+                    ("hidpi", None),
+                    ("pressed", None),
+                    ("focus", None),
                 ] {
-                    hints.compose(&mut frame, rect, false).unwrap();
-                    let panel = (state == "selected").then(|| {
-                        ActionPanel::show(popup.hwnd, &desktop, &hints, &settings, &mut frame)
-                            .unwrap()
-                    });
+                    let mut frame = Frame::new(ImageView::new(layout, &source).unwrap()).unwrap();
+                    frame.select(rect);
+                    let mut controls = Controls::new(Action::Copy);
+                    controls.auto_save = matches!(state, "editing" | "autosave");
+                    if state == "editing" {
+                        controls.choose(Action::Edit);
+                    }
+                    controls.ready = state.starts_with("armed");
+                    controls.recording = controls.ready || matches!(state, "recording" | "gif");
+                    if controls.ready {
+                        let dpi = match state {
+                            "armed150" => 144,
+                            "armed200" => 192,
+                            _ => 96,
+                        };
+                        bar = Toolbar::new(monitor, dpi, palette(settings.theme, settings.accent))
+                            .unwrap();
+                    }
+                    controls.options.gif = state == "gif";
+                    controls.options.playback = true;
+                    controls.menu = state == "menu";
+                    controls.adjust = state == "selected";
+                    if state == "pressed" {
+                        controls.hover = Some(Button::Save);
+                        controls.drag = Some(Drag::Control(controls.hover));
+                    }
+                    if state == "hidpi" {
+                        bar = Toolbar::new(monitor, 192, palette(settings.theme, settings.accent))
+                            .unwrap();
+                        controls.menu = true;
+                        controls.focus = Some(Button::Adjust);
+                    }
+                    if state == "focus" {
+                        controls.focus = Some(Button::Edit);
+                    }
                     if state == "lens" {
+                        controls.zoom = true;
                         frame.lens(at(559, 145), monitor).unwrap();
+                    }
+                    if state == "drag" {
+                        let [l, t, r, b] = rect.unwrap().bounds();
+                        bar.message(&mut frame, &format!("{} × {} px", r - l, b - t))
+                            .unwrap();
+                    } else {
+                        bar.draw(&mut frame, controls.state(true)).unwrap();
+                        if let Some(label) = guidance(&controls, state == "selected", false) {
+                            bar.message(&mut frame, label).unwrap();
+                        }
                     }
                     assert!(hidden_gallery());
                     if state == "ready" {
@@ -1462,16 +1631,390 @@ mod tests {
                         .unwrap();
                     let file = out.join(format!("overlay-{lang}-{style}-{state}.png"));
                     kirizen::export::save_png(image.view(), &file).unwrap();
-                    if let Some(panel) = panel {
-                        frame.remove_lens(panel.area());
+                    bar.clear(&mut frame);
+                    if state == "hidpi" || controls.ready {
+                        bar = Toolbar::new(
+                            monitor,
+                            monitor_dpi(&desktop, monitor, popup.hwnd),
+                            palette(settings.theme, settings.accent),
+                        )
+                        .unwrap();
                     }
                 }
-                hints.close().unwrap();
             }
         }
         popup.close().unwrap();
         // SAFETY: restore the same thread's original PMv2 context token.
         assert!(!unsafe { SetThreadDpiAwarenessContext(dpi) }.is_null());
+    }
+
+    #[test]
+    #[ignore = "isolated gallery desktop, synthetic pixels, never publishes the result"]
+    fn gallery_interaction() {
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        };
+        assert!(hidden_gallery());
+        // SAFETY: only this test thread uses the temporary DPI context.
+        let prior =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        assert!(!prior.is_null());
+        let d = kirizen::windows::discover().unwrap();
+        let layout = d.layout();
+        let pixels = vec![100; layout.byte_len()];
+        let view = ImageView::new(layout, &pixels).unwrap();
+        let (x, y) = d.origin();
+        println!(
+            "origin={x},{y} size={}x{} monitors={}",
+            layout.width(),
+            layout.height(),
+            d.outputs().len()
+        );
+        let p = |x: u32, y: u32| (x | (y << 16)) as isize;
+        let key = |k: u16| (WM_KEYDOWN, k as usize, 0);
+        let down = |x, y| (WM_LBUTTONDOWN, 1, p(x, y));
+        let up = |x, y| (WM_LBUTTONUP, 0, p(x, y));
+        let mv = |x, y| (WM_MOUSEMOVE, 1, p(x, y));
+        let mid = layout.width() / 2;
+        let drag = [down(mid - 20, 400), mv(mid + 7, 410), up(mid + 19, 419)];
+        let expected = Rect::new(mid - 20, 400, mid + 20, 420).unwrap();
+        let route = |events: Vec<(u32, usize, isize)>, settings: Settings| {
+            assert!(hidden_gallery());
+            CANCELLED.store(false, Ordering::Relaxed);
+            let popup = Popup::open(&d).unwrap();
+            let pointer = (x.unsigned_abs(), y.unsigned_abs());
+            let monitor = modes::monitor(&d, pointer).unwrap();
+            let mut frame = Frame::new(view).unwrap();
+            let controls = Controls::configured(&settings);
+            let mut bar =
+                Toolbar::new(monitor, 96, palette(settings.theme, settings.accent)).unwrap();
+            bar.draw(&mut frame, controls.state(true)).unwrap();
+            let h = popup.hwnd;
+            // SAFETY: the popup belongs to this test thread on the verified
+            // hidden desktop. Queue messages to it alone. No input injection,
+            // foreground request, real desktop pixels, output or clipboard.
+            unsafe {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                for (msg, wp, lp) in events {
+                    assert_ne!(PostMessageW(h, msg, wp, lp), 0);
+                }
+                assert_ne!(PostMessageW(h, WM_CLOSE, 0, 0), 0);
+            }
+            popup.present(&frame).unwrap();
+            // The input desktop owns system focus. Model only that boundary.
+            let result = Surface {
+                frame,
+                popup,
+                bar,
+                controls,
+                pointer,
+            }
+            .interact(&d, &settings, |hwnd| hwnd == h && hidden_gallery());
+            assert!(hidden_gallery());
+            result.unwrap()
+        };
+        let play = |events, settings| {
+            route(events, settings).map(|result| match result {
+                Outcome::Capture(capture, _) => capture,
+                _ => panic!("incorrect tool dispatch"),
+            })
+        };
+        let run = |prefix: &[_]| play([prefix, &drag].concat(), Settings::default()).unwrap();
+        for prefix in [
+            vec![],
+            vec![down(40, 400), up(40, 400)],
+            vec![down(40, 400), up(40, 450)],
+            vec![down(40, 400), up(50, 400)],
+        ] {
+            let (r, action, mask) = run(&prefix);
+            assert_eq!((r, action, mask.is_some()), (expected, Action::Copy, false));
+        }
+        let [left, _, right, _] = modes::monitor(&d, (x.unsigned_abs(), y.unsigned_abs()))
+            .unwrap()
+            .bounds();
+        let cx = (left + right) / 2;
+        assert_eq!(run(&[down(cx + 83, 45), up(cx + 83, 45)]).1, Action::Edit);
+        let (region, action, _) = run(&[down(cx + 121, 45), up(cx + 121, 45)]);
+        assert_eq!((region, action), (expected, Action::Both));
+        let click = |x| [down(x, 45), up(x, 45)];
+        let arrow = (WM_APP + 10, 1, 0);
+        let cross = (WM_APP + 10, 0, 0);
+        assert_eq!(
+            run(&[
+                mv(cx + 83, 45),
+                arrow,
+                down(cx + 83, 45),
+                arrow,
+                mv(40, 400),
+                arrow,
+                up(40, 400),
+                cross,
+                down(cx + 173, 45),
+                arrow,
+                up(cx + 173, 45),
+                arrow,
+                mv(cx + 100, 176),
+                arrow,
+                down(40, 400),
+                up(40, 400),
+                cross,
+            ])
+            .1,
+            Action::Copy
+        );
+        let save_button = click(cx + 121);
+        let edit = click(cx + 83);
+        let copy = click(cx + 45);
+        assert_eq!(
+            run(&[save_button, edit, save_button].concat()).1,
+            Action::Edit
+        );
+        assert_eq!(
+            run(&[save_button, edit, save_button, copy].concat()).1,
+            Action::Both
+        );
+        assert_eq!(run(&[save_button, save_button].concat()).1, Action::Copy);
+        assert!(matches!(
+            route(click(cx + 211).to_vec(), Settings::default()),
+            Some(Outcome::Settings)
+        ));
+        let record = click(cx - 211);
+        assert_eq!(run(&[record, click(cx - 249)].concat()).1, Action::Copy);
+        assert!(route([&record[..], &drag].concat(), Settings::default()).is_none());
+        assert!(
+            matches!(route([&record[..], &click(cx-57), &click(cx+81), &click(cx-19), &drag, &click(cx-96)].concat(),Settings::default()),
+            Some(Outcome::Recorder{options:RecordingOptions{gif:true,playback:true,mic:false,..},area:Some(rect),start:true}) if rect==expected)
+        );
+        // The recording toggle is available both before selection and on
+        // the smaller ready strip. The screenshot save choice is independent.
+        let save_state = |buttons: &[&[_]]| {
+            let Some(Outcome::Recorder { options, .. }) =
+                route(buttons.concat(), Settings::default())
+            else {
+                panic!()
+            };
+            options.autosave
+        };
+        let start = click(cx - 96);
+        let before = click(cx + 135);
+        let ready = click(cx + 75);
+        let initial = save_state(&[&record, &drag, &start]);
+        assert_ne!(save_state(&[&record, &before, &drag, &start]), initial);
+        assert_ne!(save_state(&[&record, &drag, &ready, &start]), initial);
+        assert_eq!(
+            save_state(&[&record, &before, &drag, &ready, &start]),
+            initial
+        );
+        for (k, start) in [(VK_RETURN, true), (VK_T, false)] {
+            assert!(
+                matches!(route([&record[..],&drag,&[key(VK_RIGHT),key(k)]].concat(),Settings::default()),
+                Some(Outcome::Recorder{area:Some(rect),start:go,..}) if go==start && rect.bounds()==[mid-19,400,mid+21,420])
+            );
+        }
+        assert!(matches!(
+            route(vec![key(VK_2), key(VK_V), key(VK_T)], Settings::default()),
+            Some(Outcome::Recorder {
+                options: RecordingOptions {
+                    gif: false,
+                    playback: false,
+                    mic: true,
+                    ..
+                },
+                area: None,
+                start: false
+            })
+        ));
+        let out = std::path::PathBuf::from(std::env::var_os("KIRIZEN_GALLERY").unwrap());
+        assert!(out.is_absolute() && out.is_dir());
+        let save = Settings {
+            directory: Some(out.clone()),
+            template: "cap-{width}x{height}-{seq}".into(),
+            ..Settings::default()
+        };
+        let first = out.join("cap-40x20-001.png");
+        std::fs::File::create_new(&first).unwrap();
+        let image = view.crop(region).unwrap();
+        assert_eq!(
+            crate::session::automatic_save(image.view(), &save, "region"),
+            Ok(true)
+        );
+        assert_eq!(first.metadata().unwrap().len(), 0);
+        for format in [
+            kirizen::config::CaptureFormat::Jpeg,
+            kirizen::config::CaptureFormat::Webp,
+        ] {
+            let config = Settings {
+                format,
+                ..save.clone()
+            };
+            assert_eq!(
+                crate::session::automatic_save(image.view(), &config, "region"),
+                Ok(true)
+            );
+        }
+        let no_seq = Settings {
+            template: "cap-40x20-001".into(),
+            ..save.clone()
+        };
+        assert!(crate::session::automatic_save(image.view(), &no_seq, "region").is_err());
+        assert_eq!(first.metadata().unwrap().len(), 0);
+        // Include toolbar and popup coordinates in a second saved crop.
+        let (all, action, _) = play(
+            vec![
+                key(VK_A),
+                down(cx + 121, 45),
+                up(cx + 121, 45),
+                down(40, 400),
+                up(40, 400),
+            ],
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(action, Action::Both);
+        assert_eq!(
+            crate::session::automatic_save(view.crop(all).unwrap().view(), &save, "desktop"),
+            Ok(true)
+        );
+        let remembered = Settings {
+            remember_action: true,
+            last_action: Some(Action::Edit),
+            ..Settings::default()
+        };
+        assert_eq!(play(drag.to_vec(), remembered).unwrap().1, Action::Edit);
+        assert_eq!(run(&[]).1, Action::Copy);
+        // T plus two forward steps arms the color picker. It is the only
+        // tool allowed to accept an individual pixel.
+        let (r, action, _) = play(
+            vec![
+                key(VK_T),
+                key(VK_TAB),
+                key(VK_TAB),
+                key(VK_RETURN),
+                down(40, 400),
+                up(40, 400),
+            ],
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!((r.bounds(), action), ([40, 400, 41, 401], Action::Sample));
+        let (r, action, _) = run(&[
+            down(cx + 173, 45),
+            up(cx + 173, 45),
+            down(40, 400),
+            up(50, 450),
+        ]);
+        assert_eq!((r, action), (expected, Action::Copy));
+        assert_eq!(run(&[down(cx + 121, 45), up(40, 400)]).1, Action::Copy);
+        assert!(
+            play(
+                vec![down(cx + 249, 45), up(cx + 249, 45)],
+                Settings::default()
+            )
+            .is_none()
+        );
+        for (index, choice) in [(8, Action::Edit), (9, Action::Both), (7, Action::Copy)] {
+            let mut keys = vec![key(VK_TAB); index + 1];
+            keys.push(key(VK_RETURN));
+            let (r, action, _) = run(&keys);
+            assert_eq!((r, action), (expected, choice));
+        }
+        assert!(
+            play(
+                vec![drag[0], drag[1], key(VK_ESCAPE), drag[2]],
+                Settings::default()
+            )
+            .is_none()
+        );
+        // Interleave a buttonless move with a held reverse drag. A correct
+        // release preserves Adjust and ignores the stale coordinate.
+        let reverse = [
+            key(VK_SPACE),
+            down(mid + 19, 419),
+            mv(mid - 20, 400),
+            (WM_MOUSEMOVE, 0, p(0, 0)),
+            up(mid - 20, 400),
+            key(VK_RIGHT),
+            key(VK_RETURN),
+        ];
+        let held = play(reverse.to_vec(), Settings::default()).unwrap().0;
+        assert_eq!(held.bounds(), [mid - 19, 400, mid + 21, 420]);
+        let (r, action, _) = play(
+            [
+                &[key(VK_SPACE)][..],
+                &drag,
+                &[key(VK_RIGHT), key(VK_RETURN)],
+            ]
+            .concat(),
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            (r, action),
+            (
+                Rect::new(mid - 19, 400, mid + 21, 420).unwrap(),
+                Action::Copy
+            )
+        );
+        let (r, _, _) = play(
+            vec![key(VK_A), down(40, 400), up(40, 400)],
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(r.bounds(), [0, 0, layout.width(), layout.height()]);
+        let (r, _, _) = play(
+            vec![key(VK_M), down(40, 400), up(40, 400)],
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(Some(r), modes::monitor(&d, (40, 400)));
+        // A visible, borderless fixture behind the popup verifies that
+        // window targeting skips the overlay and respects signed origins.
+        // SAFETY: this test thread creates and destroys its own STATIC on
+        // the non-input desktop. The system borrows the two static strings.
+        let fixture = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("Synthetic"),
+                WS_POPUP,
+                x + 20,
+                y + 370,
+                240,
+                100,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!fixture.is_null());
+        // SAFETY: owned window and non-activating display on the same thread.
+        unsafe { ShowWindow(fixture, SW_SHOWNOACTIVATE) };
+        let window = play(
+            vec![key(VK_W), down(40, 400), up(40, 400)],
+            Settings::default(),
+        );
+        // SAFETY: the popup has closed and the fixture is still ours.
+        assert_ne!(unsafe { DestroyWindow(fixture) }, 0);
+        assert_eq!(window.unwrap().0.bounds(), [20, 370, 260, 470]);
+        let (_, action, mask) = play(
+            vec![
+                key(VK_F),
+                down(20, 400),
+                mv(70, 400),
+                mv(70, 460),
+                up(20, 460),
+            ],
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!((action, mask.is_some()), (Action::Copy, true));
+        assert_eq!(run(&[key(VK_O)]).1, Action::Ocr);
+        assert_eq!(run(&[key(VK_S)]).1, Action::Scroll);
+        assert_eq!(run(&[key(VK_Z)]).0, expected);
+        assert!(pixels.iter().all(|&b| b == 100));
+        // SAFETY: restore the same thread's DPI context.
+        assert!(!unsafe { SetThreadDpiAwarenessContext(prior) }.is_null());
     }
 
     #[test]
@@ -1581,17 +2124,11 @@ mod tests {
 
     #[test]
     fn explicit_output_only() {
-        for default in [
-            Action::Copy,
-            Action::Save,
-            Action::Both,
-            Action::Ask,
-            Action::Edit,
-        ] {
+        for default in [Action::Copy, Action::Edit] {
             let press = |key: u16, ctrl, repeat| action(key as usize, ctrl, repeat, default);
             assert_eq!(press(VK_RETURN, false, false), Some(default));
             assert_eq!(press(VK_C, true, false), Some(Action::Copy));
-            assert_eq!(press(VK_S, true, false), Some(Action::Save));
+            assert_eq!(press(VK_S, true, false), None);
             assert_eq!(press(VK_E, true, false), Some(Action::Edit));
             assert_eq!(press(VK_RETURN, true, false), None);
             assert_eq!(press(VK_RETURN, false, true), None);
@@ -1623,24 +2160,6 @@ mod tests {
         assert_eq!(other.bounds(), [494, 174, 615, 295]);
         frame.remove_lens(other);
         assert_eq!(frame.display, before);
-    }
-
-    #[test]
-    fn strip_moves_only_to_an_unobstructed_edge() {
-        let top = Rect::new(25, 5, 75, 15).unwrap();
-        let bottom = Rect::new(25, 85, 75, 95).unwrap();
-        let mut panel = Placement {
-            current: top,
-            other: bottom,
-        };
-        assert_eq!(panel.avoid(Rect::new(0, 0, 25, 100).unwrap()), None);
-        assert_eq!(panel.avoid(top), Some(top));
-        assert_eq!(panel.current, bottom);
-        assert_eq!(panel.avoid(Rect::new(40, 20, 90, 50).unwrap()), None);
-        assert_eq!(panel.avoid(Rect::new(0, 0, 100, 100).unwrap()), None);
-        assert_eq!(panel.current, bottom);
-        assert_eq!(panel.avoid(bottom), Some(bottom));
-        assert_eq!(panel.current, top);
     }
 
     #[test]
