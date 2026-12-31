@@ -1,0 +1,48 @@
+{
+  "assets": {
+    "kirizen-0.2.1-experimental-linux-x86_64-full.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "e621f0b779b6d3adda117efa9212227319f30dbcf3063d37b56b9c6ec3bfd51e",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "6bf6fa66914830dcf618e139e216b92b6ea87918c85608864e20fb42461c3307",
+        "check-runtime.sh": "777b519f22361789a21925875226a24d6384e16f44cc2a09942801fe89ed6d5d",
+        "kirizen": "f0903e0c43632cc7ec152458bbc959b5f23ae9d47ff53811bdb7f20353f6ec54",
+        "kirizen-recorder": "5410342ec91678c14f860425a983a8a763d0adc338e177075d1141fdd7029894"
+      },
+      "sha256": "6074256866e69b7dd86ce21769e8852e319a9e436637bc817347b543d35f3ba5",
+      "size": 1551184
+    },
+    "kirizen-0.2.1-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "4942ce97c5c3e5681cca4d75170b59ccd969faa76aa632f0c950408827998296",
+      "size": 3154560
+    },
+    "kirizen-0.2.1-windows-x64-manual-setup.exe": {
+      "files": {},
+      "sha256": "e8a71c1a50a425d063940244fdc226c9a81c4c13324238cd78bdb8100ba570aa",
+      "size": 4806843
+    },
+    "kirizen-0.2.1-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "f08eea2d354347f1a2f039d4e25cc4b526f5c8c21bab5679166c7a8b5eca46e8",
+        "kirizen-listener.exe": "906bdf9f6ce291a569608e892152a9c1ff7800c7874bce6e0cd91c3a5edfd265",
+        "kirizen-recorder.exe": "dd09695044ee25bec4d25df2fb94a525ec94bf03552288efb0d03cd6644fe18c",
+        "kirizen-settings.exe": "ad805c9e845219aef0dd45598ca44cf3c08714bd84ea83b872b0653bce7ad97f",
+        "kirizen.exe": "43f85ec85f932498ed5d65002200207689c43e6640c3db174749590311cc1669",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "72bf776312a60799fc956a1f29eaa6a848f6f604eeeccb403f1f66fef4fef9d0",
+      "size": 3237352
+    }
+  },
+  "channel": "early-access",
+  "expires": 1814243620,
+  "issued": 1798691620,
+  "notes": "Smoother cursor recording, resizable Settings, Win+Shift+S diagnostics and activation testing. Choose Stable or Early access in About. Installed Windows updates require manual Setup.",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.2.1"
+}

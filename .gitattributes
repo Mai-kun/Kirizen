@@ -35,3 +35,6 @@ packaging/RELEASE_NOTES.md text eol=lf
 packaging/UPDATE_NOTES_020.txt text eol=lf
 docs/research/release_0_2_0/* text eol=lf
 docs/research/release_0_2_0/*.sig binary
+packaging/UPDATE_NOTES_021.txt text eol=lf
+docs/research/release_0_2_1/* text eol=lf
+docs/research/release_0_2_1/*.sig binary

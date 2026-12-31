@@ -9,7 +9,7 @@ if [[ $# != 2 || $2 != /* || ! -d $1 ]]; then
 fi
 bin=$1
 out=$2
-base=kirizen-0.2.0-experimental-linux-x86_64
+base=kirizen-0.2.1-experimental-linux-x86_64
 [[ $(uname -m) == x86_64 && $(uname -s) == Linux ]]
 programs=("$bin/kirizen")
 if [[ ${KIRIZEN_STILLS:-} != 1 ]]; then programs+=("$bin/kirizen-recorder"); fi
@@ -64,7 +64,7 @@ runtime_docs=$(dirname "$APPIMAGE_RUNTIME")/runtime-notices.txt
 install -m 644 "$runtime_docs" "$app/usr/share/doc/kirizen/RUNTIME.txt"
 install -m 755 linux/AppRun "$app/"
 install -m 644 linux/io.github.kirizen.Kirizen.desktop linux/kirizen.svg "$app/"
-echo 'X-AppImage-Version=0.2.0-experimental' >> "$app/io.github.kirizen.Kirizen.desktop"
+echo 'X-AppImage-Version=0.2.1-experimental' >> "$app/io.github.kirizen.Kirizen.desktop"
 cp "$app/kirizen.svg" "$app/.DirIcon"
 mksquashfs "$app" "$work/kirizen.sqfs" -noappend -processors 2 -all-root -no-xattrs -comp zstd
 cat "$APPIMAGE_RUNTIME" "$work/kirizen.sqfs" > "$work/$base.AppImage"

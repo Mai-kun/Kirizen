@@ -44,12 +44,19 @@ use windows_sys::{
 
 #[path = "../home.rs"]
 mod home;
+#[path = "../settings_geometry.rs"]
+mod settings_geometry;
+#[path = "../settings_layout.rs"]
+mod settings_layout;
+#[path = "../shortcut_ui.rs"]
+mod shortcut_ui;
 #[path = "../wizard.rs"]
 mod wizard;
 use wizard::{REVIEW, Setup, WELCOME};
 
 const CLASS: PCWSTR = w!("KirizenSettings");
-const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+const STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+const HOME_STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const COMMAND: u32 = WM_APP + 1;
 const RETHEME: u32 = WM_APP + 2;
 const RESCALE: u32 = WM_APP + 3;
@@ -76,10 +83,18 @@ const TOUR: i32 = 174;
 const RESTORE: i32 = 175;
 const CLIP_HISTORY: i32 = 176;
 const CLIP_CLOUD: i32 = 177;
+const EARLY: i32 = 207;
+const UPDATE_STATUS: i32 = 208;
 const UPDATES: i32 = 178;
 const PRINT: i32 = 180;
 const OPTIONS: i32 = 181;
 const SNIPPING: i32 = 182;
+const SNIPPING_HELP: i32 = 198;
+const SNIPPING_STATE: i32 = 199;
+const TEST_SHORTCUT: i32 = 209;
+const REFRESH_SHORTCUT: i32 = 210;
+const SNIPPING_TITLE: i32 = 211;
+const SNIPPING_ICON: i32 = 212;
 const SELECTION_HELP: i32 = 179;
 const LANGUAGE: i32 = 110;
 const RESIDENT: i32 = 111;
@@ -164,7 +179,7 @@ fn update_labels() -> [&'static str; 3] {
     [
         tr(("Manual checks only", "Только вручную")),
         tr(("Check automatically", "Автопроверка")),
-        tr(("Auto-install", "Автоустановка")),
+        tr(("Auto-install (Portable)", "Автоустановка (Portable)")),
     ]
 }
 
@@ -232,7 +247,7 @@ fn toggle(id: i32) -> bool {
                 | CLIP_HISTORY
                 | CLIP_CLOUD
                 | PRINT
-                | SNIPPING
+                | EARLY
                 | REMEMBER_ACTION
                 | AUTO_SAVE
                 | REMEMBER_AUTO_SAVE
@@ -242,7 +257,7 @@ fn toggle(id: i32) -> bool {
 fn combo(id: i32) -> bool {
     matches!(
         id,
-        LANGUAGE | ACTION | MODE | FORMAT | DELAY | MODIFIER | KEY | THEME | UPDATES
+        LANGUAGE | ACTION | MODE | FORMAT | DELAY | MODIFIER | KEY | THEME | UPDATES | SNIPPING
     )
 }
 
@@ -264,6 +279,9 @@ unsafe extern "system" fn field_proc(
     // cross the subclass boundary. WM_PRINTCLIENT borrows its caller's DC.
     unsafe {
         let id = GetDlgCtrlID(hwnd);
+        if msg == WM_SETFOCUS {
+            settings_layout::reveal(GetParent(hwnd), hwnd);
+        }
         match msg {
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, Some(field_proc), token);
@@ -600,7 +618,9 @@ impl Paint {
             let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
             SetTextColor(
                 dc,
-                if primary {
+                if IsWindowEnabled(item.hwndItem) == 0 {
+                    self.muted
+                } else if primary {
                     contrasting(color)
                 } else {
                     self.text
@@ -657,14 +677,17 @@ impl Paint {
             }
             let mut rail = RECT::default();
             GetClientRect(hwnd, &mut rail);
-            rail.right = scale(202, self.dpi);
+            let pan = settings_layout::pan();
+            rail.right = scale(202 - pan, self.dpi);
             SetDCBrushColor(dc, self.surface);
             FillRect(dc, &rail, brush);
+            settings_layout::paint(hwnd, dc, self);
+            let indicator = settings_layout::indicator(hwnd, self.indicator);
             let bar = RECT {
-                left: scale(12, self.dpi),
-                right: scale(16, self.dpi),
-                top: scale(self.indicator, self.dpi),
-                bottom: scale(self.indicator + 32, self.dpi),
+                left: scale(12 - pan, self.dpi),
+                right: scale(16 - pan, self.dpi),
+                top: scale(indicator, self.dpi),
+                bottom: scale(indicator + 32, self.dpi),
             };
             round(dc, bar, scale(2, self.dpi), self.accent, self.accent, 0);
             EndPaint(hwnd, &paint);
@@ -679,7 +702,39 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     // carry scalar IDs only and are validated in the outer loop.
     unsafe {
         match msg {
-            kirizen::updates::DONE => kirizen::updates::finish(true),
+            WM_GETMINMAXINFO
+                if lp != 0 && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME != 0 =>
+            {
+                settings_geometry::min_size(hwnd, &mut *(lp as *mut MINMAXINFO));
+            }
+            WM_SIZE if wp != SIZE_MINIMIZED as usize => settings_layout::resize(hwnd),
+            WM_VSCROLL if lp == 0 => settings_layout::scroll(hwnd, SB_VERT, (wp & 0xffff) as i32),
+            WM_HSCROLL if lp == 0 => settings_layout::scroll(hwnd, SB_HORZ, (wp & 0xffff) as i32),
+            WM_MOUSEWHEEL => settings_layout::wheel(hwnd, wp),
+            WM_DESTROY => {
+                if (GENERAL..=FILES).contains(&style.section) {
+                    settings_geometry::save(hwnd);
+                }
+                settings_layout::clear();
+                PostQuitMessage(0);
+            }
+            kirizen::updates::DONE => {
+                kirizen::updates::finish(true);
+                if kirizen::updates::progress(russian()).is_none() {
+                    SetDlgItemTextW(hwnd, UPDATE_STATUS, w!(""));
+                    SetDlgItemTextW(
+                        hwnd,
+                        CHECK_UPDATES,
+                        wide(tr(("Check for updates", "Проверить обновления"))).as_ptr(),
+                    );
+                }
+            }
+            WM_TIMER if wp == kirizen::updates::UPDATE_TIMER => {
+                if let Some(text) = kirizen::updates::progress(russian()) {
+                    SetDlgItemTextW(hwnd, UPDATE_STATUS, wide(&text).as_ptr());
+                    SetDlgItemTextW(hwnd, CHECK_UPDATES, wide(tr(("Cancel", "Отмена"))).as_ptr());
+                }
+            }
             WM_COMMAND => {
                 PostMessageW(hwnd, COMMAND, wp, 0);
             }
@@ -713,7 +768,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_DRAWITEM if lp != 0 => {
                 let item = *(lp as *const DRAWITEMSTRUCT);
-                if item.CtlType == ODT_COMBOBOX {
+                if matches!(item.CtlID as i32, SNIPPING_ICON | shortcut_ui::TEST_ICON) {
+                    shortcut_ui::icon(item, style);
+                } else if item.CtlType == ODT_COMBOBOX {
                     style.popup_item(item);
                 } else {
                     style.draw_button(item);
@@ -723,7 +780,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_CTLCOLORBTN | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
                 let dc = wp as HDC;
                 let id = GetDlgCtrlID(lp as HWND);
-                let color = if id == BRAND || matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX) {
+                let color = if id == SNIPPING_TITLE
+                    || (style.section == BINDINGS
+                        && matches!(
+                            id,
+                            SNIPPING_STATE | shortcut_ui::TEST_TITLE | shortcut_ui::TEST_DETAIL
+                        )) {
+                    shortcut_ui::band(lp as HWND, style)
+                } else if id == BRAND || matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX) {
                     style.surface
                 } else {
                     style.background
@@ -732,7 +796,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 SetBkColor(dc, color);
                 SetTextColor(
                     dc,
-                    if matches!(id, HELP | STARTUP_HELP) || home::muted(id) {
+                    if id == STATUS && (GENERAL..=FILES).contains(&style.section) {
+                        shortcut_ui::saved_color(style)
+                    } else if matches!(id, HELP | STARTUP_HELP | SNIPPING_HELP) || home::muted(id) {
                         style.muted
                     } else {
                         style.text
@@ -740,13 +806,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 );
                 return GetStockObject(DC_BRUSH) as LRESULT;
             }
-            WM_DESTROY => PostQuitMessage(0),
+
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
     0
 }
 
+#[derive(Clone, Copy)]
 struct Control {
     hwnd: HWND,
     id: i32,
@@ -755,6 +822,7 @@ struct Control {
 }
 
 struct Form {
+    shortcut_test: Option<shortcut_ui::Trial>,
     hwnd: HWND,
     current: Settings,
     startup: Startup,
@@ -762,7 +830,7 @@ struct Form {
     // On a language change, replay the fixed page definitions over their
     // existing HWNDs. The wizard has its own changing set of controls.
     relabel_at: Option<usize>,
-    fonts: [HFONT; 3],
+    fonts: [HFONT; 4],
     initial_resident: bool,
     setup: Option<Setup>,
     slide: Option<(Instant, i32)>,
@@ -879,7 +947,7 @@ impl Form {
         y: i32,
     ) -> Result<(), ()> {
         let width = match id {
-            UPDATES => 470,
+            UPDATES | SNIPPING => 470,
             ACTION if page == CAPTURE => 184,
             MODE => 156,
             DELAY => 106,
@@ -1051,7 +1119,7 @@ impl Form {
     }
 
     fn bindings(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
-        self.text(page, 0, tr(key::CAPTURE_SHORTCUT), 87, 24)?;
+        self.text(page, 0, tr(key::CAPTURE_SHORTCUT), 69, 21)?;
         let labels = MODIFIERS.map(|(_, v)| v);
         self.combo(
             page,
@@ -1062,7 +1130,7 @@ impl Form {
                 .position(|(m, _)| *m == cfg.hotkey.modifiers)
                 .ok_or(())?,
             236,
-            119,
+            92,
         )?;
         let labels: Vec<_> = keys()
             .map(|k| {
@@ -1079,17 +1147,7 @@ impl Form {
             &labels.iter().map(String::as_str).collect::<Vec<_>>(),
             keys().position(|k| k == cfg.hotkey.key).ok_or(())?,
             464,
-            119,
-        )?;
-        self.text(
-            page,
-            HELP,
-            tr((
-                "Enable background mode for this shortcut. Ctrl+Alt+F9 stops it. If the shortcut is taken, choose a different combination.",
-                "Сочетание работает в фоновом режиме. Ctrl+Alt+F9 выключает его. Если сочетание занято, выберите другое.",
-            )),
-            168,
-            54,
+            92,
         )?;
         self.check(
             page,
@@ -1098,31 +1156,10 @@ impl Form {
                 "Also try Print Screen · experimental",
                 "Также пробовать Print Screen · эксперимент",
             )),
-            223,
+            132,
             cfg.print_screen,
         )?;
-        self.check(
-            page,
-            SNIPPING,
-            tr((
-                "Try Win+Shift+S · keyboard hook if needed · experimental",
-                "Win+Shift+S · возможен перехват клавиш · тест",
-            )),
-            256,
-            cfg.snipping_hook,
-        )?;
-        self.text(page, HELP, tr((
-            "First turn off Windows snipping for Print Screen. Saving a reset stops the listener and restores Ctrl+Alt+F8. Sign-in is separate.",
-            "Отключите «Ножницы» для Print Screen в Windows. Сохраните сброс, чтобы отключить фоновый режим и вернуть Ctrl+Alt+F8. Автозапуск — отдельно."
-        )),290,63)?;
-        self.child(
-            page,
-            OPTIONS,
-            w!("BUTTON"),
-            tr(("Windows integration…", "Интеграция с Windows…")),
-            WS_TABSTOP | BS_OWNERDRAW as u32,
-            [236, 354, 246, 36],
-        )?;
+        self.snipping_controls(page, cfg)?;
         self.child(
             page,
             RESTORE,
@@ -1182,10 +1219,20 @@ impl Form {
             236,
             top + 28,
         )?;
+        self.check(
+            page,
+            EARLY,
+            tr((
+                "Early access (Stable + prereleases)",
+                "Ранний доступ (стабильные и тестовые версии)",
+            )),
+            top + 67,
+            cfg.early_access,
+        )?;
         self.text(page, HELP, tr((
-            "Automatic modes check GitHub when Settings opens. Portable and per-user Setup updates apply on close. Quit other Kirizen tools first. All-user installs require manual setup.",
-            "Автопроверка на GitHub при открытии настроек. При закрытии обновляются Portable и личная установка. Закройте другие окна Kirizen. Общая установка обновляется вручную.",
-        )), top+72, 81)
+            "Off selects Stable. Apply changes before checking. Launch checks only notify. Setup always requires manual installation.",
+            "Без флажка — стабильные версии. Сначала примените изменения. При запуске — только уведомление. Setup запускается вручную.",
+        )), top+102, 68)
     }
 
     fn appearance(&mut self, page: i32, cfg: &Settings) -> Result<(), ()> {
@@ -1443,20 +1490,29 @@ impl Form {
         self.text(
             ABOUT,
             HELP,
-            tr(key::A_LOCAL_SCREENSHOT_UTILITY_FOR),
-            118,
-            75,
+            tr(("Capture screenshots, edit images and record your screen as MP4 or GIF. These tools work offline.",
+                "Делайте снимки экрана, редактируйте изображения и записывайте экран в MP4 или GIF. Эти функции работают без интернета.")),
+            112,
+            59,
         )?;
-        self.updates(ABOUT, &cfg, 203)?;
+        self.updates(ABOUT, &cfg, 178)?;
         self.child(
             ABOUT,
             CHECK_UPDATES,
             w!("BUTTON"),
             tr(("Check for updates", "Проверить обновления")),
             button,
-            [236, 368, 236, 38],
+            [236, 357, 236, 38],
         )?;
 
+        self.child(
+            ABOUT,
+            UPDATE_STATUS,
+            w!("STATIC"),
+            "",
+            0,
+            [480, 360, 232, 55],
+        )?;
         self.check(
             FILES,
             HISTORY,
@@ -1571,25 +1627,30 @@ impl Form {
             if dpi == 0 {
                 return Err(());
             }
-            let fonts =
-                [(16, FW_NORMAL), (24, FW_SEMIBOLD), (15, FW_NORMAL)].map(|(height, weight)| {
-                    CreateFontW(
-                        -scale(height, dpi),
-                        0,
-                        0,
-                        0,
-                        weight as i32,
-                        0,
-                        0,
-                        0,
-                        DEFAULT_CHARSET as u32,
-                        0,
-                        0,
-                        CLEARTYPE_QUALITY as u32,
-                        0,
-                        w!("Segoe UI"),
-                    )
-                });
+            let fonts = [
+                (16, FW_NORMAL),
+                (24, FW_SEMIBOLD),
+                (15, FW_NORMAL),
+                (17, FW_SEMIBOLD),
+            ]
+            .map(|(height, weight)| {
+                CreateFontW(
+                    -scale(height, dpi),
+                    0,
+                    0,
+                    0,
+                    weight as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as u32,
+                    0,
+                    w!("Segoe UI"),
+                )
+            });
             if fonts.iter().any(|f| f.is_null()) {
                 for f in fonts {
                     if !f.is_null() {
@@ -1603,7 +1664,15 @@ impl Form {
                 let [x, y, w, h] = control.bounds.map(|v| scale(v, dpi));
                 let font = match control.id {
                     TITLE | BRAND => fonts[1],
-                    HELP | STARTUP_HELP | STATUS => fonts[2],
+                    0 if control.section == BINDINGS && control.bounds[1] == 164 => fonts[3],
+                    SNIPPING_TITLE | shortcut_ui::TEST_TITLE | shortcut_ui::SAVED => fonts[3],
+                    STATUS if control.section == 0 => fonts[3],
+                    HELP
+                    | STARTUP_HELP
+                    | SNIPPING_STATE
+                    | SNIPPING_HELP
+                    | shortcut_ui::TEST_DETAIL
+                    | STATUS => fonts[2],
                     _ => fonts[0],
                 };
                 SendMessageW(control.hwnd, WM_SETFONT, font as WPARAM, 0);
@@ -1625,6 +1694,7 @@ impl Form {
                 }
                 MoveWindow(control.hwnd, x, y, w, h, 0);
             }
+            settings_layout::resize(self.hwnd);
             for f in std::mem::replace(&mut self.fonts, fonts) {
                 if !f.is_null() {
                     DeleteObject(f);
@@ -1670,6 +1740,8 @@ impl Form {
     }
 
     fn navigate(&mut self, section: i32, animate: bool) {
+        self.stop_shortcut_test();
+        self.refresh_snipping(section);
         let before = PAINT.get();
         let first = if self.setup.is_some() {
             WELCOME
@@ -1693,6 +1765,7 @@ impl Form {
                 section,
                 ..before
             });
+            settings_layout::show(self, section);
             for c in &self.controls {
                 ShowWindow(
                     c.hwnd,
@@ -1849,7 +1922,8 @@ impl Form {
             // Opening Updates from Home must not silently finish setup.
             onboarded: self.current.onboarded,
             print_screen: self.checked(PRINT),
-            snipping_hook: self.checked(SNIPPING),
+            snipping_hook: self.selected(SNIPPING) == 2,
+            snipping_register_only: self.selected(SNIPPING) == 1,
             action_panel: self.current.action_panel,
             remember_action: self.checked(REMEMBER_ACTION),
             last_action: self.current.last_action,
@@ -1861,6 +1935,7 @@ impl Form {
             clipboard_history: self.checked(CLIP_HISTORY),
             clipboard_cloud: self.checked(CLIP_CLOUD),
             updates: self.policy()?,
+            early_access: self.checked(EARLY),
             history: self.checked(HISTORY),
             history_limit,
             quality,
@@ -1899,6 +1974,8 @@ impl Form {
     }
 
     fn commit(&mut self, mut next: Settings, requested: Option<bool>) -> Result<(), ()> {
+        self.stop_shortcut_test();
+        self.refresh_snipping(PAINT.get().section);
         // A newly selected default takes effect on the next capture. Do not
         // resurrect an old toolbar override after turning remembering off.
         if !next.remember_action || next.action != self.current.action {
@@ -1907,16 +1984,12 @@ impl Form {
         if !next.remember_auto_save || next.auto_save != self.current.auto_save {
             next.last_auto_save = None;
         }
-        if next.snipping_hook
-            && !self.current.snipping_hook
-            && !ask(
-                self.hwnd,
-                tr((
-                    "Try Win+Shift+S whenever the listener runs? If Windows refuses registration, a keyboard hook receives events for ALL keys, including sensitive input. Kirizen does not log or transmit them. Other apps can conflict and Windows can silently remove the hook. To stop it, clear this option and apply, or quit with Ctrl+Alt+F9.",
-                    "Пробовать Win+Shift+S в фоновом режиме? Если Windows откажет в регистрации, перехватчик получит события ВСЕХ клавиш, включая ввод паролей. Kirizen их не записывает и не передаёт. Возможны конфликты с программами и отключение перехвата без предупреждения. Для отмены снимите флажок и примените или нажмите Ctrl+Alt+F9.",
-                )),
-            )
-        {
+        if next.snipping_hook && !self.current.snipping_hook && !shortcut_ui::consent() {
+            if self.setup.is_some() {
+                self.keep_standard_in_setup()?;
+            } else {
+                self.choose_snipping(1);
+            }
             return Ok(());
         }
         if next.print_screen
@@ -1936,8 +2009,8 @@ impl Form {
             && !ask(
                 self.hwnd,
                 tr((
-                    "Allow verified updates to download and install without asking again when Settings closes? This applies to Portable and per-user Setup. Change this in About.",
-                    "Загружать и устанавливать проверенные обновления без запроса при закрытии настроек? Это касается Portable и установки для одного пользователя. Изменить выбор можно в разделе «О программе».",
+                    "Allow verified updates to download and install without asking again when Settings closes? Portable only. Setup is always manual. Change this in About.",
+                    "Загружать и устанавливать проверенные обновления без запроса при закрытии настроек? Только для Portable. Setup запускается вручную. Изменить выбор можно в разделе «О программе».",
                 )),
             )
         {
@@ -1965,6 +2038,7 @@ impl Form {
             }
         }
         if let Err(message) = integration::apply(&self.current, &next, startup) {
+            self.refresh_snipping(PAINT.get().section);
             error(message);
             if startup.is_some() && self.setup.is_none() {
                 self.refresh_listener();
@@ -1995,6 +2069,7 @@ impl Form {
             }
             self.relabel_at = Some(0);
             self.populate()?;
+            self.refresh_snipping(PAINT.get().section);
             if self.relabel_at.take() != Some(self.controls.len()) {
                 return Err(());
             }
@@ -2004,15 +2079,25 @@ impl Form {
             self.initial_resident = self.checked(RESIDENT);
             self.refresh_listener();
         }
+        if PAINT.get().section == BINDINGS {
+            // SAFETY: this live page owns the details being revealed.
+            settings_layout::reveal(self.hwnd, unsafe { GetDlgItem(self.hwnd, SNIPPING_STATE) });
+        }
         // SAFETY: the status label belongs to this window. Keep focus and
         // navigation intact, including when Enter was pressed in an edit.
         unsafe {
-            SetDlgItemTextW(self.hwnd, STATUS, wide(tr(key::SAVED)).as_ptr());
+            let saved = if PAINT.get().section == BINDINGS {
+                tr(("Settings saved", "Настройки сохранены"))
+            } else {
+                tr(key::SAVED)
+            };
+            SetDlgItemTextW(self.hwnd, STATUS, wide(saved).as_ptr());
         }
         Ok(())
     }
 
     fn clear_controls(&mut self, title: &str) {
+        settings_layout::clear();
         // SAFETY: destruction occurs outside all child callbacks. The parent
         // window and its fonts remain live throughout the rebuild.
         unsafe {
@@ -2063,11 +2148,34 @@ impl Form {
             }
             return Ok(true);
         }
+        if (event == CBN_SELCHANGE && combo(id))
+            || (event == EN_CHANGE && field(id))
+            || (event == 0 && toggle(id))
+            || (event == 0 && id == IDOK)
+        {
+            // SAFETY: clear the previous acknowledgement when editing a new draft.
+            unsafe {
+                SetDlgItemTextW(self.hwnd, STATUS, w!(""));
+            }
+        }
+        if id == SNIPPING && event == CBN_SELCHANGE {
+            self.snipping_help();
+            return Ok(true);
+        }
+        if id == TEST_SHORTCUT && event == 0 {
+            self.toggle_shortcut_test();
+            return Ok(true);
+        }
+        if id == REFRESH_SHORTCUT && event == 0 {
+            self.stop_shortcut_test();
+            self.refresh_snipping(PAINT.get().section);
+            return Ok(true);
+        }
         if id == OPTIONS && event == 0 {
             kirizen::notice::show(
                 tr((
-                    "For Print Screen, turn off snipping in Windows Settings → Accessibility → Keyboard. Windows can still copy the screen. Try Win+Shift+S only as a last resort. Its fallback receives all keyboard events. Other apps can conflict. If it stops working, apply again or use the ordinary shortcut. Reset stops the listener. Restore Windows settings separately.",
-                    "Для Print Screen отключите «Ножницы» в параметрах Windows → Специальные возможности → Клавиатура. Windows всё ещё может скопировать экран. Win+Shift+S — крайняя мера. Перехватчик получает события всех клавиш. Возможны конфликты. При сбое примените ещё раз или используйте обычное сочетание. Сброс выключит фоновый режим. Верните параметры Windows отдельно.",
+                    "Kirizen first asks Windows to register Win+Shift+S (RegisterHotKey). Only the optional fallback uses a low-level keyboard hook. Windows can remove it silently. Choose the first option and apply to release Win+Shift+S alone. Ctrl+Alt+F9 stops this listener. Reset and apply restores Ctrl+Alt+F8 and stops the listener. Sign-in stays separate. For Print Screen, turn off snipping in Windows Settings → Accessibility → Keyboard first.",
+                    "Сначала Kirizen запрашивает регистрацию Win+Shift+S в Windows (RegisterHotKey). Только резервный режим использует низкоуровневый перехват клавиш. Windows может снять его без предупреждения. Выберите первый вариант и примените, чтобы освободить только Win+Shift+S. Ctrl+Alt+F9 выключает фоновый режим. Сброс вернёт Ctrl+Alt+F8 и выключит фоновый режим. Автозапуск отдельно. Для Print Screen сначала отключите «Ножницы» в параметрах Windows → Специальные возможности → Клавиатура.",
                 )),
                 MB_ICONINFORMATION,
             );
@@ -2122,7 +2230,18 @@ impl Form {
             SELECTION_HELP if event == 0 => {
                 kirizen::notice::show(tr(key::SELECTION_SHORTCUTS), MB_ICONINFORMATION);
             }
-            CHECK_UPDATES if event == 0 => kirizen::updates::show(self.hwnd, russian()),
+            CHECK_UPDATES if event == 0 => {
+                if self.checked(EARLY) != self.current.early_access
+                    && kirizen::updates::progress(russian()).is_none()
+                {
+                    error(tr((
+                        "Apply the update channel first.",
+                        "Сначала примените выбранный канал обновлений.",
+                    )));
+                } else {
+                    kirizen::updates::show(self.hwnd, russian())
+                }
+            }
             RECORDER if event == 0 => {
                 if integration::open_recorder().is_err() {
                     error(tr((
@@ -2171,6 +2290,7 @@ impl Form {
     }
 
     fn refresh_listener(&mut self) {
+        self.refresh_snipping(PAINT.get().section);
         // Re-read on activation, without creating a key or generating a click.
         // An external change invalidates a draft against the previous owner.
         let status = integration::startup();
@@ -2224,7 +2344,15 @@ impl Form {
         // GetMessageW before dispatch. IsDialogMessageW supplies native tab,
         // button and Escape handling. No Rust pointers are held by Windows.
         unsafe {
-            ShowWindow(self.hwnd, SW_NORMAL);
+            let maximized = !home && settings_geometry::restore(self.hwnd);
+            ShowWindow(
+                self.hwnd,
+                if maximized {
+                    SW_SHOWMAXIMIZED
+                } else {
+                    SW_NORMAL
+                },
+            );
             // A capture handoff destroys the active popup before spawning us.
             // Use the launcher's one-time foreground grant for this first
             // show, never when applying changes or refreshing the controls.
@@ -2247,6 +2375,41 @@ impl Form {
                     -1 => return Err(()),
                     0 => return Ok(()),
                     _ => {}
+                }
+                if !home
+                    && msg.message == WM_KEYDOWN
+                    && msg.hwnd == GetFocus()
+                    && GetParent(msg.hwnd) == self.hwnd
+                {
+                    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_NEXT, VK_PRIOR};
+                    let key = msg.wParam as u16;
+                    if matches!(key, VK_PRIOR | VK_NEXT)
+                        && (!combo(GetDlgCtrlID(msg.hwnd))
+                            || SendMessageW(msg.hwnd, CB_GETDROPPEDSTATE, 0, 0) == 0)
+                    {
+                        settings_layout::scroll(
+                            self.hwnd,
+                            SB_VERT,
+                            if key == VK_PRIOR {
+                                SB_PAGEUP
+                            } else {
+                                SB_PAGEDOWN
+                            },
+                        );
+                        continue;
+                    }
+                    if key != VK_TAB {
+                        settings_layout::reveal(self.hwnd, msg.hwnd);
+                    }
+                }
+                if !home
+                    && msg.message == WM_MOUSEWHEEL
+                    && (msg.hwnd == self.hwnd || GetParent(msg.hwnd) == self.hwnd)
+                    && (!combo(GetDlgCtrlID(msg.hwnd))
+                        || SendMessageW(msg.hwnd, CB_GETDROPPEDSTATE, 0, 0) == 0)
+                {
+                    settings_layout::wheel(self.hwnd, msg.wParam);
+                    continue;
                 }
                 if msg.hwnd == self.hwnd {
                     match msg.message {
@@ -2280,8 +2443,16 @@ impl Form {
                             }
                             continue;
                         }
-                        REFRESH if self.setup.is_none() => {
-                            self.refresh_listener();
+                        REFRESH => {
+                            if self.setup.is_none() {
+                                self.refresh_listener();
+                            } else {
+                                self.refresh_snipping(PAINT.get().section);
+                            }
+                            continue;
+                        }
+                        WM_TIMER if msg.wParam == shortcut_ui::TIMER => {
+                            self.poll_shortcut();
                             continue;
                         }
                         WM_TIMER if msg.wParam == 1 => {
@@ -2425,14 +2596,15 @@ fn settings() -> Result<(), ()> {
             right: scale(width, dpi),
             bottom: scale(height, dpi),
         };
-        if AdjustWindowRectExForDpi(&mut frame, STYLE, 0, 0, dpi) == 0 {
+        let style = if home { HOME_STYLE } else { STYLE };
+        if AdjustWindowRectExForDpi(&mut frame, style, 0, 0, dpi) == 0 {
             return Err(());
         }
         CreateWindowExW(
             0,
             class_name,
             w!("Kirizen"),
-            STYLE,
+            style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             frame.right - frame.left,
@@ -2449,12 +2621,13 @@ fn settings() -> Result<(), ()> {
     // SAFETY: our new, hidden top-level window delegates WM_SETICON to Windows.
     unsafe { kirizen::identity::attach(hwnd) };
     Form {
+        shortcut_test: None,
         hwnd,
         current,
         startup,
         controls: Vec::new(),
         relabel_at: None,
-        fonts: [null_mut(); 3],
+        fonts: [null_mut(); 4],
         initial_resident: false,
         setup: None,
         slide: None,

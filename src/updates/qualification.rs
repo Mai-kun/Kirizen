@@ -4,6 +4,12 @@ use super::*;
 use std::{fs, process::Command};
 
 #[cfg(windows)]
+fn run(ru: bool, mode: u8) -> Result<String, ()> {
+    // The portable fixture has its own disposable profile and test key.
+    run_with_channel(ru, mode, true)
+}
+
+#[cfg(windows)]
 #[test]
 fn settings_parent() {
     let root = root().unwrap();
@@ -15,6 +21,9 @@ fn settings_parent() {
         return;
     }
     assert!(lease());
+    if root.join("kirizen.installed").is_file() {
+        return installed_bridge(&root);
+    }
     for policy in [0, 1] {
         assert!(run(false, policy).unwrap().starts_with('+'));
         assert!(READY.lock().unwrap().is_none());
@@ -27,8 +36,7 @@ fn settings_parent() {
     assert!(run(false, 2).unwrap().is_empty());
     assert!(READY.lock().unwrap().as_ref().unwrap().auto);
     discard();
-    // The installed bridge only exercises a manual commit. Never load a
-    // host profile. Policy changes below require the copied portable image.
+    // Policy changes below require the copied portable image.
     if let Some(policy) = std::env::var_os("KZ_PORTABLE_POLICY") {
         use crate::config::{self, Settings};
         assert!(root.join("kirizen.portable").is_file());
@@ -36,6 +44,7 @@ fn settings_parent() {
         let current = config::load().unwrap();
         let next = Settings {
             onboarded: true,
+            early_access: true,
             updates: policy.to_str().unwrap().parse().unwrap(),
             ..current.clone()
         };
@@ -62,34 +71,53 @@ fn settings_parent() {
     }
     assert!(run(false, 0).unwrap().starts_with('+'));
     run(false, 3).unwrap();
-    if root.join("kirizen.installed").is_file() {
-        let ready = READY.lock().unwrap();
-        let staged = ready.as_ref().unwrap();
+    commit().unwrap();
+}
+
+// Only this copied test binary exercises old signed Setup transactions.
+// The production manual download never enters the helper or stages bytes.
+#[cfg(windows)]
+fn installed_bridge(root: &Path) {
+    let read = |name| fs::read(root.join(name)).unwrap();
+    let meta = read("update.json");
+    let sig = read("update.json.sig");
+    let bytes = read("package");
+    let release = authenticate_for(
+        &meta,
+        &sig,
+        &read("fixture.pub"),
+        now().unwrap(),
+        SINGLE,
+        false,
+    )
+    .unwrap();
+    release.verify(&bytes).unwrap();
+    {
         let intent = journal::Intent {
-            meta: &staged.offer.manifest,
-            sig: &staged.offer.sig,
-            bytes: &staged.bytes,
+            meta: &meta,
+            sig: &sig,
+            bytes: &bytes,
         };
         // First refusal comes from the active shared lease. The second
         // checks Inno's independent busy check while this Settings image
         // is still mapped but no longer holds the shared lock.
-        assert!(lock(&root, true).is_err());
-        assert!(!journal::pending(&root).unwrap());
+        assert!(lock(root, true).is_err());
+        assert!(!journal::pending(root).unwrap());
         LEASE.lock().unwrap().take();
-        let exclusive = lock(&root, true).unwrap();
-        let before = journal::snapshot(&root).unwrap();
-        assert!(intent.complete(&root, false).is_err());
+        let exclusive = lock(root, true).unwrap();
+        let before = journal::snapshot(root).unwrap();
+        assert!(intent.complete(root, false).is_err());
         assert_eq!(
             super::super::installed::EXIT.load(std::sync::atomic::Ordering::Acquire),
             7
         );
-        assert_eq!(journal::snapshot(&root).unwrap(), before);
-        assert!(!journal::pending(&root).unwrap());
-        super::super::installed::check(&root, CURRENT).unwrap();
+        assert_eq!(journal::snapshot(root).unwrap(), before);
+        assert!(!journal::pending(root).unwrap());
+        super::super::installed::check(root, CURRENT).unwrap();
         drop(exclusive);
         assert!(lease());
     }
-    commit().unwrap();
+    super::super::helper::spawn(&meta, &sig, &bytes, false).unwrap();
 }
 
 #[test]
@@ -161,6 +189,44 @@ create(base/'release','0.3.0',['full' if k=='native' else k for k in files],'Tes
     assert!(authenticate_for(&raw, sig.as_ref(), key, stamp + 181 * 86400, SUFFIX, false).is_err());
     assert!(authenticate_for(&raw[1..], sig.as_ref(), key, stamp, SUFFIX, false).is_err());
     let offer = authenticate_for(&raw, sig.as_ref(), key, stamp, SUFFIX, false).unwrap();
+    assert!(offer.early);
+    let signed = |doc: &Value, suffix| {
+        let body = serde_json::to_vec(doc).unwrap();
+        authenticate_for(
+            &body,
+            signer.sign(&body).as_ref(),
+            key,
+            stamp,
+            suffix,
+            false,
+        )
+    };
+    let mut catalog: Value = serde_json::from_slice(&raw).unwrap();
+    catalog["channel"] = "other".into();
+    assert!(signed(&catalog, SUFFIX).is_err());
+    catalog["channel"] = "stable".into();
+    assert!(!signed(&catalog, SUFFIX).unwrap().early);
+    for bad in [Value::Null, "a".repeat(63).into(), "G".repeat(64).into()] {
+        let mut malformed = catalog.clone();
+        malformed["assets"][&offer.name]["sha256"] = bad.clone();
+        assert!(signed(&malformed, SUFFIX).is_err());
+        malformed = catalog.clone();
+        malformed["assets"][&offer.name]["files"][MEMBERS[0]] = bad;
+        assert!(signed(&malformed, SUFFIX).is_err());
+    }
+    #[cfg(windows)]
+    {
+        let name = format!("kirizen-{}-{MANUAL}", offer.version);
+        let bytes = b"inert";
+        catalog["assets"][name] = serde_json::json!({
+            "size": bytes.len(), "sha256": hash(bytes), "files": {}
+        });
+        let setup = signed(&catalog, MANUAL).unwrap();
+        assert!(setup.verify(bytes).is_ok());
+        assert!(setup.verify(b"other").is_err());
+        assert!(setup.install(&root, bytes).is_err());
+        assert!(!journal::pending(&root).unwrap());
+    }
     let single = authenticate_for(&raw, sig.as_ref(), key, stamp, SINGLE, false).unwrap();
     assert!(single.name.ends_with(SINGLE));
     assert!(single.verify(&read("package")).is_err());

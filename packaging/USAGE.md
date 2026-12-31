@@ -1,12 +1,12 @@
-# Kirizen for Windows 11 x64 · 0.2.0 candidate
+# Kirizen for Windows 11 x64 · 0.2.1 candidate
 
 This candidate is for isolated evaluation. Release and upgrade qualification are pending. It has no production update offer. Verify the source and compare SHA-256 against the independently retained review manifest. Windows executables have no Authenticode signature. Respect Windows security warnings.
 
-## Testing migration from public v0.1.7
+## Testing migration from public v0.2.0
 
 Finish edits and recordings, paste temporary recordings into a permanent folder and exit Kirizen and its listener. Make a private offline backup of the old package, settings, optional history and saved files, including custom destinations. Preserve the original startup and shortcut choices. Use a disposable system snapshot for installation tests.
 
-- **Installer** · Launch the verified 0.2.0 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
+- **Installer** · Launch the verified 0.2.1 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
 - **Portable** · Extract the ZIP into a new, private local folder where you can write files. Keep the four programs and the empty `kirizen.portable` marker together. Open `kirizen.exe` and select the gear for Settings. Preferences live alongside the programs. Keep `recorder.ini` private because it can identify audio devices.
 
 For portable migration, copy only your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` folder into the new directory before launch. Setup uses a separate profile. Run one listener at a time. Check capture, recording, output paths and startup ownership before retiring the old copy.
@@ -51,11 +51,17 @@ Requires Windows components including the x64 Visual C++ runtime, Media Foundati
 
 Capture settings offer separate window capture and HDR monitor capture. Select a visible window, confirm its title and inspect the editor before sharing. W in an ordinary screenshot still selects visible bounds. HDR monitor capture converts to SDR for editing. Neither option removes Windows protection.
 
-In Hotkeys, Print Screen and Win+Shift+S are separate experimental opt-ins. If Windows refuses Win+Shift+S, the listener can receive general keyboard events. It retains only chord state, never typed text. Windows can silently disable interception. Apply again to re-arm, or restore shortcuts and apply to stop the listener. OS snipping settings remain yours to change. Check with harmless content before relying on suppression.
+In **Hotkeys**, Print Screen and Win+Shift+S are independent. For Win+Shift+S, leave Windows in control, ask Windows to assign the shortcut, or permit fallback interception if Windows refuses. Interception can receive all key events, including sensitive input. Kirizen only checks for the shortcut and never logs or transmits keystrokes. Other apps can conflict and Windows can silently disable interception. Choose **Keep standard method** to decline. To release the shortcut select **Do not replace Windows Snipping Tool** and apply. Windows snipping preferences stay unchanged.
+
+**Refresh status** checks the running listener. Another copy can own the listener, and older versions cannot report how they handle the shortcut. **Test shortcut** waits up to 12 seconds for activation. Hide sensitive content before testing. Press Escape to dismiss the usual capture overlay. You can cancel the test without changing your preference.
 
 ## Updates and recovery
 
-Open **About** in Kirizen Settings. Manual checking is the default. Automatic checks run when you reopen Settings and ask for approval before downloading and installing. Unattended updates require explicit opt-in and allow Kirizen to download and install without further prompts. To disable automatic updates, select manual mode and save. Checks and downloads use the system curl client.
+Open **About** in Settings. New profiles use Stable. Existing profiles keep access to prereleases. Early access includes stable releases. Apply your choice before checking. Switching channels never requests an older version.
+
+New Windows profiles check automatically and notify you. A previous manual-only choice stays manual. When automatic checks are enabled, a normal capture launch can notify you of a verified newer release after the capture window closes. Open the notification to reach About. Checks are limited to once a day after success, with an hour before retrying a failed check. Starting the listener alone never requests updates. Manual checks remain available. Checking uses Windows curl.
+
+Choose **Update** to download and verify the offered package or **Later** to decline. Use **Cancel** during transfer. An installed copy saves verified manual Setup to Downloads and selects it in Explorer. Close Kirizen and run it yourself, keeping the previous scope. Portable applies verified updates when Settings closes. Only Portable supports the separate option to install without asking on Settings launch.
 
 For this candidate, use only the manual migration procedures above. Future in-app installation requires an eligible signed offer for the exact package and installation scope. Kirizen verifies the release manifest's Ed25519 signature with the embedded public key and checks the package's SHA-256. A checksum alone cannot verify the publisher. For a machine-wide installation or repair, close Kirizen, then run the verified new installer with the same scope and directory. Do not add a portable marker to an installed copy.
 

@@ -11,9 +11,9 @@ import candidate
 import manifest132
 from notices import assemble
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 APPROVED = ["portable", "inno", "full", "appimage"]
-REF = Path("docs/research/release_0_2_0")
+REF = Path("docs/research/release_0_2_1")
 
 
 def build(root):
@@ -43,7 +43,7 @@ def build(root):
     # Retain the exact prequalified metadata ZIP including runtime notices.
     metadata = root/"release-metadata.zip"
     if hashlib.sha256(metadata.read_bytes()).hexdigest() != (
-            "04edc0c4e5fee978cc806873763988975c06f16e0a4acd5883b0629866fea4c7"):
+            "f5514c60cf49239d0c2056381a2de64716595fca43f352cfa69fc6a97d58275e"):
         raise ValueError("Unexpected metadata archive")
     with zipfile.ZipFile(metadata) as z:
         if z.testzip() or z.read("release-1.der") != manifest132.KEY.read_bytes():

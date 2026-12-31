@@ -118,7 +118,7 @@ impl Form {
             SendDlgItemMessageW(self.hwnd, MODIFIER, CB_SETCURSEL, modifier, 0);
             SendDlgItemMessageW(self.hwnd, KEY, CB_SETCURSEL, key, 0);
             SendDlgItemMessageW(self.hwnd, PRINT, BM_SETCHECK, 0, 0);
-            SendDlgItemMessageW(self.hwnd, SNIPPING, BM_SETCHECK, 0, 0);
+            self.choose_snipping(0);
             if let Some(setup) = &mut self.setup {
                 setup.draft.resident = false;
             } else {
@@ -130,6 +130,13 @@ impl Form {
                 wide(tr(("Reset pending", "Сброс при сохранении"))).as_ptr(),
             );
         }
+    }
+
+    pub(super) fn keep_standard_in_setup(&mut self) -> Result<(), ()> {
+        let mut setup = self.setup.clone().ok_or(())?;
+        setup.draft.snipping_hook = false;
+        setup.draft.snipping_register_only = true;
+        self.show_setup(KEYS, setup)
     }
 
     fn show_setup(&mut self, page: i32, setup: Setup) -> Result<(), ()> {
@@ -208,7 +215,7 @@ impl Form {
             }
             KEYS => {
                 self.bindings(page, cfg)?;
-                self.child(page, STATUS, w!("STATIC"), "", 0, [523, 364, 192, 52])?;
+                self.child(page, STATUS, w!("STATIC"), "", 0, [523, 398, 192, 35])?;
             }
             OUTPUT => {
                 self.action(page, cfg)?;
@@ -313,7 +320,16 @@ impl Form {
             (tr(("Start at sign-in", "Автозапуск")), startup),
             (tr(("Shortcut", "Сочетание")), shortcut.as_str()),
             ("Print Screen", state(cfg.print_screen)),
-            ("Win+Shift+S", state(cfg.snipping_hook)),
+            (
+                "Win+Shift+S",
+                if cfg.snipping_hook {
+                    tr(("Hook allowed", "Перехват разрешён"))
+                } else if cfg.snipping_register_only {
+                    tr(("Registration only", "Только регистрация"))
+                } else {
+                    state(false)
+                },
+            ),
             (tr(("Default action", "Действие")), action),
             (
                 tr(("Remember action", "Запоминать выбор")),
@@ -364,7 +380,8 @@ impl Form {
             KEYS => {
                 cfg.hotkey = self.hotkey()?;
                 cfg.print_screen = self.checked(PRINT);
-                cfg.snipping_hook = self.checked(SNIPPING);
+                cfg.snipping_hook = self.selected(SNIPPING) == 2;
+                cfg.snipping_register_only = self.selected(SNIPPING) == 1;
             }
             OUTPUT => {
                 cfg.action = *ACTIONS.get(self.selected(ACTION)).ok_or(invalid)?;
@@ -377,6 +394,7 @@ impl Form {
                 cfg.clipboard_history = self.checked(CLIP_HISTORY);
                 cfg.clipboard_cloud = self.checked(CLIP_CLOUD);
                 cfg.updates = self.policy()?;
+                cfg.early_access = self.checked(EARLY);
             }
             _ => {}
         }

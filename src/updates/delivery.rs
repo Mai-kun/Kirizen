@@ -1,4 +1,4 @@
-//! Signed early-access releases. API metadata is only an untrusted version hint.
+//! Signed releases. API metadata is only an untrusted version and channel hint.
 use super::{CURRENT, LIMIT, archive, client, fetch, get, transaction};
 use ring::{digest, signature};
 use semver::Version;
@@ -38,6 +38,11 @@ const MEMBERS: &[&str] = &[
 
 #[cfg(windows)]
 const SINGLE: &str = "windows-x64-setup.exe";
+#[cfg(windows)]
+const MANUAL: &str = "windows-x64-manual-setup.exe";
+#[cfg(windows)]
+#[path = "manual.rs"]
+mod manual;
 #[cfg(target_os = "linux")]
 const SINGLE: &str = "experimental-linux-x86_64.AppImage";
 const MAX: usize = 32 << 20;
@@ -49,6 +54,9 @@ struct Offer {
     manifest: Vec<u8>,
     sig: Vec<u8>,
     recorder_only: bool,
+    version: Version,
+    early: bool,
+    suffix: &'static str,
 }
 struct Staged {
     offer: Offer,
@@ -57,6 +65,7 @@ struct Staged {
 }
 struct Release {
     version: Version,
+    early: bool,
     name: String,
     asset: Value,
     #[cfg(windows)]
@@ -78,6 +87,11 @@ fn hash(data: &[u8]) -> String {
         write!(out, "{b:02x}").unwrap()
     }
     out
+}
+fn valid_hash(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
 }
 fn authenticate_for(
     raw: &[u8],
@@ -109,9 +123,13 @@ fn authenticate_mode(
     let expires = m["expires"].as_u64().ok_or(())?;
     let tag = m["version"].as_str().ok_or(())?;
     let version = Version::parse(tag).map_err(|_| ())?;
+    let early = match m["channel"].as_str() {
+        Some("early-access") => true,
+        Some("stable") if version.pre.is_empty() => false,
+        _ => return Err(()),
+    };
     if m["schema"] != 1
         || m["project"] != "Mai-kun/Kirizen"
-        || m["channel"] != "early-access"
         || issued > time
         // An accepted intent is a local commit already in progress. Do not
         // strand a partially replaced tree if its network offer later expires.
@@ -134,12 +152,18 @@ fn authenticate_mode(
     let count = match suffix {
         SUFFIX => MEMBERS.len(),
         SINGLE => 0,
+        #[cfg(windows)]
+        MANUAL => 0,
         _ => return Err(()),
     };
     let name = format!("kirizen-{version}-{suffix}");
     let asset = m["assets"][&name].clone();
     if !(1..=MAX as u64).contains(&asset["size"].as_u64().ok_or(())?)
+        || !valid_hash(&asset["sha256"])
         || asset["files"].as_object().ok_or(())?.len() != count
+        || MEMBERS[..count]
+            .iter()
+            .any(|name| !valid_hash(&asset["files"][*name]))
     {
         return Err(());
     }
@@ -156,11 +180,9 @@ fn authenticate_mode(
     let payload = m["assets"][format!("kirizen-{version}-{SUFFIX}")]["files"].clone();
     #[cfg(windows)]
     if suffix == SINGLE
-        && MEMBERS[..MEMBERS.len() - 1].iter().any(|name| {
-            !payload[*name]
-                .as_str()
-                .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-        })
+        && MEMBERS[..MEMBERS.len() - 1]
+            .iter()
+            .any(|name| !valid_hash(&payload[*name]))
     {
         return Err(());
     }
@@ -168,6 +190,7 @@ fn authenticate_mode(
         #[cfg(windows)]
         payload,
         version,
+        early,
         name,
         asset,
         notes,
@@ -182,14 +205,21 @@ fn authenticate(offer: &Offer) -> Result<Release, ()> {
     let public = fixture.as_deref().unwrap_or(&SPKI[12..]);
     #[cfg(not(test))]
     let public = &SPKI[12..];
-    authenticate_for(
+    if client().ok_or(())?.1 != offer.suffix {
+        return Err(());
+    }
+    let release = authenticate_for(
         &offer.manifest,
         &offer.sig,
         public,
         now()?,
-        client().ok_or(())?.1,
+        offer.suffix,
         offer.recorder_only,
-    )
+    )?;
+    if release.version != offer.version || release.early != offer.early {
+        return Err(());
+    }
+    Ok(release)
 }
 impl Release {
     fn verify(&self, bytes: &[u8]) -> Result<(), ()> {
@@ -199,6 +229,10 @@ impl Release {
     }
     fn install(&self, root: &Path, bytes: &[u8]) -> Result<(), ()> {
         self.verify(bytes)?;
+        #[cfg(windows)]
+        if self.name.ends_with(MANUAL) {
+            return Err(());
+        }
         if self.name.ends_with(SINGLE) {
             #[cfg(windows)]
             {
@@ -238,7 +272,38 @@ fn download(v: &Version, name: &str, limit: usize) -> Result<Vec<u8>, ()> {
         true,
     )
 }
-fn run(ru: bool, mode: u8) -> Result<String, ()> {
+fn discover(early: bool, recorder_only: bool) -> Result<Option<Offer>, ()> {
+    let suffix = client().ok_or(())?.1;
+    let (version, prerelease) = if recorder_only {
+        (Version::parse(CURRENT).map_err(|_| ())?, true)
+    } else {
+        let Some((version, _, prerelease)) = fetch(early)? else {
+            return Ok(None);
+        };
+        (version, prerelease)
+    };
+    if prerelease && !early {
+        return Err(());
+    }
+    Ok(Some(Offer {
+        manifest: download(&version, "update.json", LIMIT)?,
+        sig: download(&version, "update.json.sig", 64)?,
+        recorder_only,
+        version,
+        early: prerelease,
+        suffix,
+    }))
+}
+
+/// Metadata checks never download a package or arm a confirmation.
+#[cfg(windows)]
+pub(super) fn available_version(early: bool) -> Result<Option<String>, ()> {
+    discover(early, false)?
+        .map(|offer| authenticate(&offer).map(|r| r.version.to_string()))
+        .transpose()
+}
+
+fn run_with_channel(ru: bool, mode: u8, early: bool) -> Result<String, ()> {
     let t = |a, b| if ru { b } else { a };
     if READY.lock().map_err(|_| ())?.is_some() {
         return Ok(t(
@@ -247,8 +312,8 @@ fn run(ru: bool, mode: u8) -> Result<String, ()> {
         )
         .into());
     }
-    let (offer, hint) = if mode == 3 {
-        (OFFER.lock().map_err(|_| ())?.take().ok_or(())?, None)
+    let offer = if mode == 3 {
+        OFFER.lock().map_err(|_| ())?.take().ok_or(())?
     } else {
         *OFFER.lock().map_err(|_| ())? = None;
         // The published Linux launcher can only accept six named files.
@@ -269,45 +334,40 @@ fn run(ru: bool, mode: u8) -> Result<String, ()> {
             )
             .into());
         }
-        let hint = if recorder_only {
-            Some((Version::parse(CURRENT).map_err(|_| ())?, String::new()))
-        } else {
-            fetch()?
-        };
-        let Some((v, _)) = hint else {
+        let Some(offer) = discover(early, recorder_only)? else {
             return Ok(if mode == 0 {
                 format!(
                     "Kirizen {CURRENT}\n{}",
                     t(
-                        "No newer early-access package found.",
-                        "Новых пакетов раннего доступа нет."
+                        "No newer package found for the selected channel.",
+                        "Для выбранного канала нет более новых пакетов."
                     )
                 )
             } else {
                 String::new()
             });
         };
-        (
-            Offer {
-                manifest: download(&v, "update.json", LIMIT)?,
-                sig: download(&v, "update.json.sig", 64)?,
-                recorder_only,
-            },
-            Some(v),
-        )
+        offer
     };
-    let release = authenticate(&offer)?;
-    if hint.is_some_and(|v| v != release.version) {
+    if mode > 3 || offer.early && !early {
         return Err(());
     }
+    let release = authenticate(&offer)?;
+    let channel = if release.early {
+        t("Early access", "Ранний доступ")
+    } else {
+        t("Stable", "Стабильный")
+    };
     #[cfg(windows)]
-    if release.name.ends_with(SINGLE) && super::installed::check(&root()?, CURRENT).is_err() {
+    if offer.suffix == MANUAL && mode != 3 {
+        *OFFER.lock().map_err(|_| ())? = Some(offer);
         return Ok(format!(
-            "Kirizen {CURRENT} → {}\n{}",
+            "+Kirizen {CURRENT} → {} · {channel}\n{}\n\n{}",
             release.version,
+            release.notes,
             t(
-                "Use the signed Setup package manually. Only a registered per-user installation can upgrade here.",
-                "Установите подписанный пакет вручную. Здесь обновляется только личная установка."
+                "Download Setup to Downloads, verify it and show it in Explorer? Run it yourself after closing Kirizen. Nothing will be installed automatically.",
+                "Скачать установщик в папку загрузок, проверить его и показать в Проводнике? Закройте Kirizen и запустите установщик вручную. Автоматической установки не будет."
             )
         ));
     }
@@ -326,7 +386,7 @@ fn run(ru: bool, mode: u8) -> Result<String, ()> {
     if mode <= 1 {
         *OFFER.lock().map_err(|_| ())? = Some(offer);
         return Ok(format!(
-            "+Kirizen {CURRENT} → {}\n{}\n\n{}",
+            "+Kirizen {CURRENT} → {} · {channel}\n{}\n\n{}",
             release.version,
             release.notes,
             t(
@@ -335,15 +395,25 @@ fn run(ru: bool, mode: u8) -> Result<String, ()> {
             )
         ));
     }
-    if !matches!(mode, 2 | 3) {
-        return Err(());
-    }
+    #[cfg(windows)]
+    super::phase(1);
     let bytes = download(
         &release.version,
         &release.name,
         release.asset["size"].as_u64().ok_or(())? as usize,
     )?;
+    #[cfg(windows)]
+    super::phase(2);
     release.verify(&bytes)?;
+    if super::CANCEL.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(());
+    }
+    #[cfg(windows)]
+    if offer.suffix == MANUAL {
+        return Ok(manual::save(&release, &bytes, ru));
+    }
+    #[cfg(windows)]
+    super::phase(3);
     *READY.lock().map_err(|_| ())? = Some(Staged {
         offer,
         bytes,
@@ -359,7 +429,28 @@ fn run(ru: bool, mode: u8) -> Result<String, ()> {
     Ok(t("Update verified. Exit other Kirizen processes, then close Settings to apply.","Обновление проверено. Завершите другие процессы Kirizen и закройте настройки для установки.").into())
 }
 pub(super) fn check(ru: bool, mode: u8) -> String {
-    let result = run(ru, mode);
+    #[cfg(all(windows, not(test)))]
+    let result = (|| {
+        let settings = crate::config::load().map_err(|_| ())?;
+        if matches!(mode, 1 | 2) && settings.updates != mode {
+            return Ok(String::new());
+        }
+        let check = if mode == 1 {
+            let Some(check) = super::LaunchCheck::begin(settings.early_access) else {
+                return Ok(String::new());
+            };
+            Some(check)
+        } else {
+            None
+        };
+        let result = run_with_channel(ru, mode, settings.early_access);
+        if let Some(check) = check {
+            check.finish(result.is_ok());
+        }
+        result
+    })();
+    #[cfg(any(not(windows), test))]
+    let result = run_with_channel(ru, mode, true);
     if super::CANCEL.load(std::sync::atomic::Ordering::Acquire) {
         if let Ok(mut stage) = READY.lock() {
             stage.take();
@@ -370,6 +461,10 @@ pub(super) fn check(ru: bool, mode: u8) -> String {
             "Update canceled."
         }
         .into();
+    }
+    #[cfg(windows)]
+    if matches!(mode, 1 | 2) && result.is_err() {
+        return String::new();
     }
     result.unwrap_or_else(|_|if ru{"Проверка или загрузка не удалась. Проверьте соединение, часы и curl. Повторите из настроек. Ничего не установлено."}else{"Check, download or signature verification failed. Check connectivity, clock and curl, then retry in Settings. Nothing installed."}.into())
 }
@@ -522,8 +617,16 @@ pub(super) fn discard() {
 #[cfg(windows)]
 pub fn commit() -> Result<(), &'static str> {
     if let Some(s) = READY.lock().unwrap().take() {
-        if s.auto && !crate::config::load().is_ok_and(|c| c.updates == 2) {
+        if s.auto
+            && !crate::config::load()
+                .is_ok_and(|c| c.updates == 2 && (!s.offer.early || c.early_access))
+        {
             return Ok(());
+        }
+        // Only a portable archive can be staged by the current UI. Legacy
+        // journal replay has a separate authenticated startup path.
+        if s.offer.suffix != SUFFIX || client().map(|c| c.1) != Some(SUFFIX) {
+            return Err("changed update target");
         }
         root()
             .and_then(|r| windows_target(&r))

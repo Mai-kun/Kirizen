@@ -1,0 +1,1 @@
+Smoother cursor recording, resizable Settings, Win+Shift+S diagnostics and activation testing. Choose Stable or Early access in About. Installed Windows updates require manual Setup.

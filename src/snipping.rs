@@ -1,7 +1,8 @@
 //! Last-resort Win+Shift+S interception. The hook thread owns no window and
 //! never launches a worker, waits for the application, logs or replays input.
 
-use super::{Hotkey, bind, matches_key, unbind};
+use super::{Hotkey, matches_key, try_bind, unbind};
+use kirizen::integration::SnippingMethod;
 use std::{
     cell::Cell,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -222,21 +223,47 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 }
 
 pub(super) struct Binding {
-    // None means Windows accepted ordinary registration without interception.
+    method: SnippingMethod,
     hook: Option<Hook>,
 }
 
 impl Binding {
-    pub(super) fn acquire(hwnd: HWND) -> Option<Self> {
+    pub(super) fn acquire(hwnd: HWND, fallback: bool) -> Option<Self> {
         // Do not take a system shortcut for a missing or redirected worker.
         // spawn() repeats this check at use time.
         super::check_worker().ok()?;
-        let hook = if bind(ID, shortcut()) {
-            None
-        } else {
-            Some(Hook::start(hwnd)?)
+        Some(Self::resolve(try_bind(ID, shortcut()), fallback, || {
+            Hook::start(hwnd)
+        }))
+    }
+
+    fn resolve(
+        registration: Result<(), u32>,
+        fallback: bool,
+        start: impl FnOnce() -> Option<Hook>,
+    ) -> Self {
+        let (method, hook) = match registration {
+            Ok(()) => (SnippingMethod::Registered, None),
+            Err(_) if fallback => match start() {
+                Some(hook) => (SnippingMethod::Hook, Some(hook)),
+                None => (SnippingMethod::Failed, None),
+            },
+            Err(super::ERROR_HOTKEY_ALREADY_REGISTERED) => (SnippingMethod::Conflict, None),
+            Err(_) => (SnippingMethod::Unavailable, None),
         };
-        Some(Self { hook })
+        Self { method, hook }
+    }
+
+    pub(super) fn method(&self) -> SnippingMethod {
+        if self
+            .hook
+            .as_ref()
+            .is_some_and(|hook| hook.thread.is_finished())
+        {
+            SnippingMethod::Failed
+        } else {
+            self.method
+        }
     }
 
     pub(super) fn activate(&self) {
@@ -246,7 +273,11 @@ impl Binding {
     }
 
     pub(super) fn registered(&self) -> bool {
-        self.hook.is_none()
+        self.method == SnippingMethod::Registered
+    }
+
+    pub(super) fn bound(&self) -> bool {
+        self.registered() || self.hook.is_some()
     }
 
     pub(super) fn matches(&self, msg: &MSG) -> bool {
@@ -260,9 +291,10 @@ impl Binding {
     }
 
     pub(super) fn release(self) -> bool {
+        let registered = self.registered();
         match self.hook {
             Some(hook) => hook.stop(),
-            None => unbind(ID),
+            None => !registered || unbind(ID),
         }
     }
 }
@@ -380,6 +412,27 @@ fn pump(stop: &OwnedHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_wins_and_hook_requires_separate_consent() {
+        let forbidden = || panic!("unexpected fallback");
+        assert!(Binding::resolve(Ok(()), true, forbidden).registered());
+        for (error, expected) in [
+            (
+                super::super::ERROR_HOTKEY_ALREADY_REGISTERED,
+                SnippingMethod::Conflict,
+            ),
+            (0, SnippingMethod::Unavailable),
+            (5, SnippingMethod::Unavailable),
+        ] {
+            let route = Binding::resolve(Err(error), false, forbidden);
+            assert_eq!(route.method(), expected);
+            assert!(!route.bound());
+        }
+        let failed = Binding::resolve(Err(5), true, || None);
+        assert_eq!(failed.method(), SnippingMethod::Failed);
+        assert!(!failed.bound());
+    }
 
     fn modifier(chord: &mut Chord, key: u16, down: bool) {
         assert!(!chord.consume(key, down, false, |_| unreachable!(), || unreachable!()));

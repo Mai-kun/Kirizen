@@ -1,13 +1,13 @@
 """Prepare or independently verify the signed early-access update catalog.
 
 Use an exclusive local staging directory containing ONLY the approved packages.
-Example for the 0.2.0 release
+Example for the 0.2.1 release
 (Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.2.0 --approve portable inno full appimage --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.2.1 --approve portable inno full appimage --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.2.0 --approve portable inno full appimage
+  python -B packaging/manifest132.py verify DIR --version 0.2.1 --approve portable inno full appimage
 
 Verify v0.1.6 with --version 0.1.6 --approve portable inno full appimage.
 Verify v0.1.1 with --version 0.1.1 --approve portable inno stills appimage.
@@ -148,9 +148,8 @@ def targets(version):
     available['stills'] = available['native']
     platform, arch, name = available['native']
     available['full'] = (platform, arch, name.removesuffix('.tar.xz') + '-full.tar.xz')
-    # Legacy installed clients discover Setup by exact filename before
-    # authentication. Home needs a normal migration with a new uninstaller.
-    if version in ('0.1.7', '0.2.0'):
+    # Keep manual migrations out of the legacy automatic Setup discovery path.
+    if version in ('0.1.7', '0.2.0', '0.2.1'):
         platform, arch, name = available['inno']
         available['inno'] = (platform, arch, name.removesuffix('-setup.exe') + '-manual-setup.exe')
     return available
@@ -202,11 +201,13 @@ def inventory(directory, version, approved, signed=None):
     return assets
 
 
-def encode(version, issued, notes, assets):
+def encode(version, issued, notes, assets, channel='early-access'):
+    if channel not in ('early-access', 'stable') or (channel == 'stable' and '-' in version):
+        raise ValueError('Invalid release channel')
     if (type(issued) is not int or not isinstance(notes, str) or not notes.strip()
             or any(ord(c) < 32 and c not in '\n\r\t' for c in notes)):
         raise ValueError('Invalid release details')
-    record = dict(schema=1, project='Mai-kun/Kirizen', channel='early-access',
+    record = dict(schema=1, project='Mai-kun/Kirizen', channel=channel,
                   version=version, issued=issued, expires=issued + LIFETIME,
                   assets=assets, notes=notes)
     raw = (json.dumps(record, sort_keys=True, ensure_ascii=False, indent=2) + '\n').encode()
@@ -215,14 +216,14 @@ def encode(version, issued, notes, assets):
     return raw
 
 
-def create(directory, version, approved, notes):
+def create(directory, version, approved, notes, channel='early-access'):
     assets = inventory(directory, version, approved)
-    raw = encode(version, int(time.time()), notes, assets)
+    raw = encode(version, int(time.time()), notes, assets, channel)
     with (directory / JSON).open('xb') as output:
         output.write(raw)
 
 
-def verify(directory, version, approved):
+def verify(directory, version, approved, channel='early-access'):
     candidate.check_path(directory, directory=True)
     raw = read(directory / JSON, MAX_JSON)
     signature = read(directory / SIG, 64)
@@ -243,7 +244,7 @@ def verify(directory, version, approved):
         raise ValueError('Outside release validity period')
     assets = inventory(directory, version, approved, record['assets'])
     # Exact canonical comparison rejects extra fields and JSON type confusion.
-    if raw != encode(version, issued, record.get('notes'), assets):
+    if raw != encode(version, issued, record.get('notes'), assets, channel):
         raise ValueError('Release identity, inventory or digest mismatch')
 
 
@@ -253,16 +254,17 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--version', required=True)
     parser.add_argument('--approve', nargs='+', required=True, choices=list(targets(candidate.VERSION)))
+    parser.add_argument('--channel', choices=['early-access', 'stable'], default='early-access')
     parser.add_argument('--notes-file', type=Path)
     args = parser.parse_args()
     if (args.action == 'create') != (args.notes_file is not None):
         parser.error('Supply --notes-file for creation only')
     try:
         if args.action == 'create':
-            create(args.directory, args.version, args.approve, read(args.notes_file, MAX_JSON).decode('utf-8-sig'))
+            create(args.directory, args.version, args.approve, read(args.notes_file, MAX_JSON).decode('utf-8-sig'), args.channel)
             print('Created unsigned update.json. External signing and verification required.')
         else:
-            verify(args.directory, args.version, args.approve)
+            verify(args.directory, args.version, args.approve, args.channel)
             print('Verified Ed25519 signature, release identity, approved set and payload hashes.')
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile,
             tarfile.TarError, lzma.LZMAError) as error:

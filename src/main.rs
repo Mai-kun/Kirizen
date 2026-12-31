@@ -42,9 +42,50 @@ use windows_sys::{
     core::w,
 };
 
+// A one-shot child can outlive a short capture. It inherits no pixels,
+// clipboard handles or UI session state, and never starts another capture.
+const CHECK: &str = "--launch-update-check";
+const HANDOFF: &[u8; 13] = b"KirizenCheck1";
+
+fn launch_check() -> std::io::Result<()> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg(CHECK)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(HANDOFF)?;
+    }
+    Ok(())
+}
+
+fn update_request() -> ExitCode {
+    use std::io::{IsTerminal, Read};
+    let mut input = std::io::stdin();
+    let mut data = [0; HANDOFF.len()];
+    if input.is_terminal() || input.read_exact(&mut data).is_err() || &data != HANDOFF {
+        return ExitCode::FAILURE;
+    }
+    if let Ok(settings) = config::load() {
+        set_language(settings.language);
+        kirizen::updates::check_on_launch(|version| {
+            notification::cache::update(version, settings.early_access).is_some()
+        });
+    }
+    ExitCode::SUCCESS
+}
+
 fn request() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new(CHECK)) && args.len() == 0 {
+        return update_request();
+    }
     let opt_out = command.as_deref() == Some(std::ffi::OsStr::new("--notifications-disabled"));
     if (opt_out || command.as_deref() == Some(std::ffi::OsStr::new("--forget-notifications")))
         && args.len() == 0
@@ -106,9 +147,26 @@ fn request() -> ExitCode {
         let Some(token) = notification::activate() else {
             return ExitCode::FAILURE;
         };
-        let entry = notification::cache::get(&token)
-            .filter(|_| config::load().is_ok_and(|s| s.notifications));
+        let entry = notification::cache::get(&token).filter(|entry| {
+            config::load().is_ok_and(|s| match entry {
+                notification::cache::Entry::Update { early } => {
+                    s.updates != 0 && *early == s.early_access
+                }
+                _ => s.notifications,
+            })
+        });
         let image = match entry {
+            Some(notification::cache::Entry::Update { .. }) => {
+                return if kirizen::integration::preferences(true).is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    error(tr((
+                        "Could not open update settings.",
+                        "Не удалось открыть настройки обновлений.",
+                    )));
+                    ExitCode::FAILURE
+                };
+            }
             Some(notification::cache::Entry::Image(image)) => image,
             Some(notification::cache::Entry::Recording(recording)) => {
                 if recording.reveal().is_some() {
@@ -227,6 +285,15 @@ fn request() -> ExitCode {
         unsafe {
             windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
         }
+    }
+    if ok
+        && command.is_none()
+        && settings.updates != 0
+        && std::env::var_os("KIRIZEN_LISTENER_REQUEST").is_none()
+    {
+        // All capture, clipboard and notification work has finished. Failures
+        // in optional metadata discovery cannot change the capture result.
+        let _ = launch_check();
     }
     if ok {
         ExitCode::SUCCESS

@@ -39,6 +39,38 @@ const RELOAD: u32 = WM_APP + 20;
 const STOP: u32 = WM_APP + 21;
 pub const READY: u32 = WM_APP + 24;
 pub const STATUS: u32 = WM_APP + 25;
+pub const SNIPPING_STATUS: u32 = WM_APP + 26;
+pub const SNIPPING_ACTIVITY: u32 = WM_APP + 27;
+pub const ACTIVITY_TAG: usize = 0x4b03;
+
+/// Last committed method on this listener. Registration and installation
+/// cannot prove delivery. Windows can silently remove a low-level hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(isize)]
+pub enum SnippingMethod {
+    Disabled = 0x4b02_0000,
+    Registered,
+    Hook,
+    Conflict,
+    Unavailable,
+    Failed,
+}
+
+impl SnippingMethod {
+    fn decode(value: usize) -> Result<Self> {
+        [
+            Self::Disabled,
+            Self::Registered,
+            Self::Hook,
+            Self::Conflict,
+            Self::Unavailable,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|method| *method as usize == value)
+        .ok_or_else(unavailable)
+    }
+}
 
 // The hub presents startup errors itself. Only a child started with this
 // argument returns the detailed failure codes instead of displaying a dialog.
@@ -212,6 +244,11 @@ pub fn existing_ui(home: bool) -> Option<(HWND, OwnedHandle)> {
 }
 
 fn identify(hwnd: HWND, expected: PathBuf) -> Result<Option<Peer>> {
+    let (peer, path) = inspect_peer(hwnd)?;
+    Ok((path == expected).then_some(peer))
+}
+
+fn inspect_peer(hwnd: HWND) -> Result<(Peer, PathBuf)> {
     // SAFETY: class name is static, PID and path buffers are caller-owned.
     // Keep the process pinned until after the command. No remote memory access.
     unsafe {
@@ -237,14 +274,15 @@ fn identify(hwnd: HWND, expected: PathBuf) -> Result<Option<Peer>> {
         {
             return Err(unavailable());
         }
-        if OsString::from_wide(&buf[..len as usize]) != expected {
-            return Ok(None);
-        }
-        Ok(Some(Peer {
-            hwnd,
-            pid,
-            _process: process,
-        }))
+        let path = PathBuf::from(OsString::from_wide(&buf[..len as usize]));
+        Ok((
+            Peer {
+                hwnd,
+                pid,
+                _process: process,
+            },
+            path,
+        ))
     }
 }
 
@@ -305,6 +343,108 @@ pub fn listener_status() -> Result<Option<Hotkey>> {
     peer()?
         .map(|p| decode_status(p.request(STATUS, 150)?))
         .transpose()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnippingDiagnostic {
+    Stopped,
+    Local(SnippingMethod),
+    Other {
+        installed: bool,
+        version: String,
+        method: Option<SnippingMethod>,
+    },
+    Legacy,
+    Unreachable,
+}
+
+// Only display numeric resource metadata. Never execute another installation
+// or trust its path or version to authorize a command.
+fn file_version(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: terminated filename, owned aligned buffer sized by Windows.
+    // The returned root record is checked and copied before releasing storage.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
+        if !(1..=1048576).contains(&size) {
+            return None;
+        }
+        let mut data = vec![0u32; (size as usize).div_ceil(4)];
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0;
+        if GetFileVersionInfoW(path.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0
+            || VerQueryValueW(data.as_ptr().cast(), w!("\\"), &mut ptr, &mut len) == 0
+            || ptr.is_null()
+            || (len as usize) < size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let info = ptr.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        let (hi, lo) = (info.dwProductVersionMS, info.dwProductVersionLS);
+        (info.dwSignature == 0xfeef04bd)
+            .then(|| format!("{}.{}.{}", hi >> 16, hi & 65535, lo >> 16))
+    }
+}
+
+fn diagnose() -> Result<SnippingDiagnostic> {
+    use SnippingDiagnostic::*;
+    // SAFETY: constant class, no user-provided arguments.
+    let hwnd = unsafe { FindWindowW(w!("KirizenListener"), null()) };
+    if hwnd.is_null() {
+        return Ok(Stopped);
+    }
+    let (p, path) = inspect_peer(hwnd)?;
+    if path.file_name() != Some(std::ffi::OsStr::new("kirizen-listener.exe"))
+        || !path
+            .symlink_metadata()
+            .is_ok_and(|f| f.is_file() && f.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+        || p.request(READY, 150)? != 1
+    {
+        return Ok(Unreachable);
+    }
+    decode_status(p.request(STATUS, 150)?)?;
+    let reply = p.request(SNIPPING_STATUS, 150)?;
+    let method = SnippingMethod::decode(reply).ok();
+    if path
+        == env::current_exe()
+            .map_err(|_| unavailable())?
+            .with_file_name("kirizen-listener.exe")
+    {
+        return Ok(match method {
+            Some(m) => Local(m),
+            None if reply == 0
+                && file_version(&path).is_some_and(|s| matches!(s.as_str(), "0.2.0" | "0.1.7")) =>
+            {
+                Legacy
+            }
+            None => Unreachable,
+        });
+    }
+    let installed = path.with_file_name("kirizen.installed").is_file();
+    let version = file_version(&path).unwrap_or_default();
+    if p.request(READY, 150)? != 1 {
+        return Ok(Unreachable);
+    }
+    Ok(Other {
+        installed,
+        version,
+        method,
+    })
+}
+
+pub fn snipping_diagnostic() -> SnippingDiagnostic {
+    diagnose().unwrap_or(SnippingDiagnostic::Unreachable)
+}
+
+// A per-process count of accepted requests, no keys, timestamps or history.
+pub fn snipping_activity() -> Option<(u32, u32)> {
+    let p = peer().ok()??;
+    let value = p.request(SNIPPING_ACTIVITY, 150).ok()?;
+    (value >> 32 == ACTIVITY_TAG).then_some((p.pid, value as u32))
 }
 
 /// Change this session only. Do not write settings or the sign-in entry.
@@ -470,6 +610,36 @@ pub fn apply(previous: &Settings, next: &Settings, startup: Option<bool>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "read-only check with the published v0.2.0 installed listener"]
+    fn installed_listener_diagnosis() {
+        assert_eq!(
+            snipping_diagnostic(),
+            SnippingDiagnostic::Other {
+                installed: true,
+                version: "0.2.0".into(),
+                method: None
+            }
+        );
+        assert!(peer().is_err());
+        assert_eq!(snipping_activity(), None);
+    }
+
+    #[test]
+    fn shortcut_method_rejects_busy_old_and_unrecognized_replies() {
+        for reply in [0, 1, 2, 3, 4, 0x4b01_0377, 0x4b02_0006, usize::MAX] {
+            assert!(SnippingMethod::decode(reply).is_err());
+        }
+        assert_eq!(
+            SnippingMethod::decode(0x4b02_0001),
+            Ok(SnippingMethod::Registered)
+        );
+        assert_eq!(
+            SnippingMethod::decode(0x4b02_0002),
+            Ok(SnippingMethod::Hook)
+        );
+    }
 
     #[test]
     fn hub_distinguishes_shortcut_failures_and_unknown_exit_codes() {

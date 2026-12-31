@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 · Early access
+
+[Recording, Settings and updates](docs/research/release_0_2_1/RELEASE.md) improves cursor pacing, adds resizable Settings with separate shortcut and activation feedback, and introduces Windows Stable and Early access channels with signed update delivery.
+
 ## 0.2.0 · Early access
 
 [Unified capture and recording](docs/research/release_0_2_0/RELEASE.md) adds immediate copying, independent saving, native notifications, file paste for MP4 and GIF, compact controls and recoverable manual upgrades. Both Linux downloads remain experimental.

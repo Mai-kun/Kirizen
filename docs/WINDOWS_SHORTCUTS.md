@@ -2,6 +2,18 @@
 
 For regular use, open **Kirizen Settings → General**, select **Keep hotkeys active in the background** and choose **Apply**. Press **Ctrl+Alt+F8** to capture. You can change this combination under **Hotkeys** without changing any Windows shortcut. **Ctrl+Alt+F9** stops the listener.
 
+## Win+Shift+S in 0.2.1
+
+1. Enable background hotkeys in **General**. Under **Hotkeys**, choose how this copy should handle Win+Shift+S and select **Apply**.
+   - **Do not replace Windows Snipping Tool** leaves the combination alone. Choose this to release a previous replacement.
+   - **Use standard hotkey registration** asks Windows for the shortcut. If Windows or another utility already holds it, Kirizen leaves it alone.
+   - **Allow fallback interception if registration is unavailable** makes the same request first. If it fails, Kirizen can receive keyboard events for **all keys**, including potentially sensitive input. The listener checks the shortcut and its modifiers. It does not record, transmit or replay keystrokes. It can stop this shortcut from reaching Windows snipping. Other utilities can conflict and Windows can silently remove interception. Select **Allow fallback** to consent, or **Keep standard method** to decline and return to the standard choice. Apply to save changes.
+   - **Apply** saves the preference and checks the listener automatically. **Settings saved** confirms the preference. The first panel shows what the running listener actually did. If background mode is off, the choice takes effect when this copy's listener starts.
+   - **Refresh status** checks again after an external change. An installed v0.2.0 listener predates method reporting. Use that copy’s settings, or stop its listener with Ctrl+Alt+F9 and enable background mode in this copy. Kirizen does not take control of a different copy.
+   - **Test shortcut** waits 12 seconds for this listener to receive Win+Shift+S. Hide private content first. The ordinary capture overlay may open. Press Escape there to close it. You can cancel the test in Settings. A timeout means no activation was observed during that interval. One activation does not establish physical input provenance or guarantee future delivery.
+   - To turn off interception only, select the standard method and apply. To release the shortcut, select the first choice and apply. Neither method edits Explorer settings or changes app associations.
+2. The choice applies whenever this listener runs, including at sign-in if you separately enable startup. Another utility or Windows can interfere. If the combination stops working, use your ordinary shortcut and choose **Apply** again to retry registration and replace a missing hook. If the listener reports that it released Win+Shift+S after a launch failure, check that the package is intact and choose **Apply** after repair. Kirizen keeps the saved choice.
+
 ## Add Print Screen
 
 Print Screen is experimental and off by default. While the listener is running, it can start the same capture as your usual shortcut. You keep both shortcuts.

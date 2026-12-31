@@ -237,13 +237,14 @@ impl Runtime {
         }
         // A hook can disappear without notice. Apply always retries registration
         // and prepares a fresh fallback before retiring the old one.
-        let renew = next.snipping_hook
+        let requested = next.snipping_hook || next.snipping_register_only;
+        let renew = requested
             && !self
                 .snipping
                 .as_ref()
                 .is_some_and(snipping::Binding::registered);
         let pending = if renew {
-            let Some(route) = snipping::Binding::acquire(hwnd) else {
+            let Some(route) = snipping::Binding::acquire(hwnd, next.snipping_hook) else {
                 let restored = !toggle || set_print_screen(self.print_screen);
                 if !restored {
                     self.print_screen = next.print_screen;
@@ -278,7 +279,7 @@ impl Runtime {
             self.capture = next.hotkey;
         }
         self.print_screen = next.print_screen;
-        if renew || !next.snipping_hook {
+        if renew || !requested {
             let old = std::mem::replace(&mut self.snipping, pending);
             if !old.is_none_or(snipping::Binding::release) {
                 STOPPING.set(true);
@@ -300,6 +301,7 @@ thread_local! {
     static DELIVERED: Cell<u32> = const { Cell::new(0) };
     static LIVE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
     static PENDING: Cell<Option<Action>> = const { Cell::new(None) };
+    static SNIP_COUNT: Cell<u32> = const { Cell::new(0) };
     static HOOK_CAPTURE: Cell<bool> = const { Cell::new(false) };
     static STOPPING: Cell<bool> = const { Cell::new(false) };
     static TRAY_WARNING: Cell<bool> = const { Cell::new(false) };
@@ -339,6 +341,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     // Accept only an outstanding internal request, even across a hook rebind.
     if msg == snipping::CAPTURE {
         if lp == 0 && snipping::take_request(wp) && !STOPPING.get() {
+            SNIP_COUNT.set(SNIP_COUNT.get().wrapping_add(1));
             HOOK_CAPTURE.set(true);
             wake(hwnd);
         }
@@ -354,6 +357,32 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let Some(live) = slot.as_mut() else { return 3 };
             if msg == integration::READY {
                 return if STOPPING.get() { 0 } else { 1 };
+            }
+            if msg == integration::SNIPPING_ACTIVITY {
+                return if wp == 0
+                    && lp == 0
+                    && !STOPPING.get()
+                    && live.snipping.as_ref().is_some_and(|route| {
+                        matches!(
+                            route.method(),
+                            integration::SnippingMethod::Registered
+                                | integration::SnippingMethod::Hook
+                        )
+                    }) {
+                    ((integration::ACTIVITY_TAG << 32) | SNIP_COUNT.get() as usize) as isize
+                } else {
+                    0
+                };
+            }
+            if msg == integration::SNIPPING_STATUS {
+                return if wp == 0 && lp == 0 && !STOPPING.get() {
+                    live.snipping.as_ref().map_or(
+                        integration::SnippingMethod::Disabled,
+                        snipping::Binding::method,
+                    ) as isize
+                } else {
+                    0
+                };
             }
             if msg == integration::STATUS {
                 return if wp == 0 && lp == 0 && !STOPPING.get() {
@@ -447,6 +476,9 @@ fn check_worker() -> io::Result<()> {
 fn spawn(path: &Path) -> io::Result<Child> {
     check_program(path)?;
     let mut command = Command::new(path);
+    if path.ends_with(WORKER) {
+        command.env("KIRIZEN_LISTENER_REQUEST", "1");
+    }
     #[cfg(feature = "timing")]
     if path.ends_with(WORKER) {
         timing::mark("spawn");
@@ -474,7 +506,7 @@ fn launch_failed(lease_refused: bool) -> io::Result<()> {
         tr(key::COULD_NOT_START_CAPTURE_PLACE)
     };
     let route = LIVE.with_borrow_mut(|slot| slot.as_mut().and_then(|live| live.snipping.take()));
-    if let Some(route) = route {
+    if let Some(route) = route.filter(snipping::Binding::bound) {
         if !route.release() {
             return Err(io::Error::other("Win+Shift+S release failed"));
         }
@@ -657,7 +689,9 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
                     launch_failed(true)?;
                 } else if !matches!(status.code(), Some(0..=2))
                     && LIVE.with_borrow(|slot| {
-                        slot.as_ref().is_some_and(|live| live.snipping.is_some())
+                        slot.as_ref().is_some_and(|live| {
+                            live.snipping.as_ref().is_some_and(snipping::Binding::bound)
+                        })
                     })
                 {
                     launch_failed(false)?;
@@ -682,6 +716,13 @@ fn listen(worker: &mut Option<Child>) -> io::Result<()> {
             return Ok(());
         }
         if LIVE.with_borrow(|slot| slot.as_ref().is_some_and(|live| live.matches_capture(&msg))) {
+            if LIVE.with_borrow(|slot| {
+                slot.as_ref()
+                    .and_then(|live| live.snipping.as_ref())
+                    .is_some_and(|route| route.matches(&msg))
+            }) {
+                SNIP_COUNT.set(SNIP_COUNT.get().wrapping_add(1));
+            }
             #[cfg(feature = "timing")]
             timing::mark("hotkey");
             PENDING.set(Some(Action::Capture));
@@ -736,6 +777,7 @@ fn main() -> ExitCode {
         hotkey,
         print_screen,
         snipping_hook,
+        snipping_register_only,
         tray,
         ..
     }) = config::load()
@@ -789,8 +831,8 @@ fn main() -> ExitCode {
         tray: None,
         menu: None,
     };
-    if snipping_hook {
-        let Some(route) = snipping::Binding::acquire(hwnd) else {
+    if snipping_hook || snipping_register_only {
+        let Some(route) = snipping::Binding::acquire(hwnd, snipping_hook) else {
             // SAFETY: this thread owns the endpoint. No hook or tray survives.
             unsafe { DestroyWindow(hwnd) };
             release_shortcuts(1, print_screen);
@@ -937,11 +979,22 @@ mod tests {
             menu: None,
         }));
         assert_eq!(query(0, 0), integration::status_reply(capture));
+        // SAFETY: this status request has no pointers or mutable payload.
+        // SAFETY: exercise only the scalar query with this thread's test state.
+        assert_eq!(
+            unsafe { procedure(null_mut(), integration::SNIPPING_ACTIVITY, 0, 0) },
+            0
+        );
+        // SAFETY: scalar status query, no pointer access.
+        let method = |wp| unsafe { procedure(null_mut(), integration::SNIPPING_STATUS, wp, 0) };
+        assert_eq!(method(0), integration::SnippingMethod::Disabled as isize);
+        assert_eq!(method(1), 0);
         assert_eq!(query(1, 0), 0);
         assert_eq!(query(0, 1), 0);
         LIVE.with_borrow_mut(|_| assert_eq!(query(0, 0), 3));
         STOPPING.set(true);
         assert_eq!(query(0, 0), 0);
+        assert_eq!(method(0), 0);
         STOPPING.set(false);
         LIVE.set(None);
     }

@@ -21,7 +21,7 @@ of real sessions.
 
 Use the [release verification procedure](docs/DISTRIBUTION.md#trust). Windows executables lack Authenticode. The Ed25519 signature covers the update manifest including package hashes. Establish trust in the public key independently. Never ignore an OS warning, mismatched digest or verification error.
 
-Manual checking is the default. Settings can check GitHub on launch, with a separate opt-in for unattended installation. Keep manual mode and skip checks for offline operation. See [trust and recovery](docs/adr/0013-signed-delivery.md).
+New Windows profiles check GitHub during interactive use. Choose manual mode in About and skip checks for offline operation. Automatic installation requires separate opt-in on eligible Portable copies. Installed Windows users launch verified Setup manually. See [trust and recovery](docs/adr/0013-signed-delivery.md).
 
 ## Protecting captures
 

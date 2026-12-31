@@ -143,14 +143,40 @@ fn read_samples(
 #[test]
 #[ignore = "generated two-display scene from tests/host_record.py only"]
 fn host_motion() -> Result<()> {
+    host_decode(false)
+}
+
+#[test]
+#[ignore = "guarded shipped-recorder motion from tests/host_record.py only"]
+fn host_indexed() -> Result<()> {
+    host_decode(true)
+}
+
+fn host_decode(indexed: bool) -> Result<()> {
     let path = PathBuf::from(env::var_os("KIRIZEN_RECORD_PATH").unwrap());
     let base = env::current_dir().unwrap();
-    assert!(
-        path.starts_with(base.join("target/stabilize"))
-            || path.starts_with(base.join("target/recordux"))
-    );
+    if indexed {
+        assert!(
+            path.canonicalize()
+                .unwrap()
+                .starts_with(base.join("target").canonicalize().unwrap())
+        );
+    } else {
+        assert!(
+            path.starts_with(base.join("target/stabilize"))
+                || path.starts_with(base.join("target/recordux"))
+        );
+    }
     assert!(path.extension().is_some_and(|s| s == "mp4"));
-    let (w, h) = if path
+    let (w, h) = if indexed {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        if name.starts_with("motion-720-") {
+            (1280usize, 720usize)
+        } else {
+            assert!(name.starts_with("motion-1080-"));
+            (1920, 1080)
+        }
+    } else if path
         .file_stem()
         .unwrap()
         .to_string_lossy()
@@ -189,6 +215,23 @@ fn host_motion() -> Result<()> {
             .GetUINT32(&MF_MT_DEFAULT_STRIDE)
             .unwrap_or(w as u32) as usize
     };
+    if indexed {
+        assert!((w..=8192).contains(&stride));
+        let mut ids = Vec::new();
+        let mut pts = Vec::new();
+        let (count, end) = read_samples(&video, VIDEO, |tick, frame| {
+            assert!(frame.len() >= stride * h);
+            let id = full_motion_id(frame, stride);
+            check_indexed(frame, w, h, stride, Some(id));
+            ids.push(id);
+            pts.push(tick);
+        })?;
+        assert!(count > 1 && end > 0);
+        println!("host_end_100ns={end}");
+        println!("host_pts_100ns={pts:?}");
+        println!("host_ids={ids:?}");
+        return Ok(());
+    }
     let (mut dark, mut bright, mut worst) = (0, 0, 0);
     let mut times = Vec::new();
     let mut edge = 0;

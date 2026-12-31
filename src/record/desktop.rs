@@ -474,7 +474,11 @@ impl Grabber {
         }
         let device = device.ok_or(E_FAIL)?;
         let context = context.ok_or(E_FAIL)?;
-        let mut wrapper = if use_compositor(cursor, rect, desktop.outputs()) {
+        #[cfg(all(test, feature = "timing"))]
+        let cursor_choice = cursor && std::env::var("KIRIZEN_FORCE_WGC").as_deref() != Ok("1");
+        #[cfg(not(all(test, feature = "timing")))]
+        let cursor_choice = cursor;
+        let mut wrapper = if use_compositor(cursor_choice, rect, desktop.outputs()) {
             *operation = tr(("WGC device", "Устройство WGC"));
             Some(compositor::Device::open(&device, &context)?)
         } else {
@@ -574,6 +578,9 @@ impl Grabber {
         })
     }
 
+    pub(super) fn single_output(&self) -> bool {
+        self.parts.len() == 1
+    }
     pub(super) fn single_compositor(&self) -> bool {
         self.parts.len() == 1 && self.compositor.is_some()
     }

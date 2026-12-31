@@ -1,4 +1,8 @@
-//! GitHub discovery and authenticated portable delivery. Only Settings checks.
+//! GitHub discovery and authenticated portable delivery. Interactive launches check metadata only.
+#[cfg(windows)]
+mod launch;
+#[cfg(windows)]
+pub use launch::{LaunchCheck, check_on_launch};
 mod archive;
 mod delivery;
 #[cfg(windows)]
@@ -26,7 +30,7 @@ const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LIMIT: usize = 2 * 1024 * 1024;
 const API: &str = "https://api.github.com/repos/Mai-kun/Kirizen/releases?per_page=100";
 
-fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, String)>, ()> {
+fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, String, bool)>, ()> {
     if bytes.len() > LIMIT {
         return Err(());
     }
@@ -39,7 +43,10 @@ fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, S
         return Err(());
     }
     for release in entries {
-        if release["draft"] != false || release["prerelease"] != early {
+        let Some(pre) = release["prerelease"].as_bool() else {
+            continue;
+        };
+        if release["draft"] != false || (!early && pre) {
             continue;
         }
         let Some(tag) = release["tag_name"]
@@ -53,12 +60,12 @@ fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, S
         }
         let Ok(v) = Version::parse(tag) else { continue };
         if !v.build.is_empty()
-            || (!early && !v.pre.is_empty())
+            || (!pre && !v.pre.is_empty())
             || !v.cmp_precedence(&current).is_gt()
             || tag == "0.1.2"
             || best
                 .as_ref()
-                .is_some_and(|(prev, _)| !v.cmp_precedence(prev).is_gt())
+                .is_some_and(|(prev, _, _)| !v.cmp_precedence(prev).is_gt())
         {
             continue;
         }
@@ -81,7 +88,7 @@ fn resolve(bytes: &[u8], early: bool, suffix: &str) -> Result<Option<(Version, S
             })
             .take(140)
             .collect::<String>();
-        best = Some((v, notes))
+        best = Some((v, notes, pre))
     }
     Ok(best)
 }
@@ -108,7 +115,7 @@ fn client() -> Option<(PathBuf, &'static str)> {
     {
         "windows-x64-portable.zip"
     } else {
-        "windows-x64-setup.exe"
+        "windows-x64-manual-setup.exe"
     };
     Some((
         PathBuf::from(OsString::from_wide(&dir[..n])).join("curl.exe"),
@@ -128,11 +135,20 @@ fn client() -> Option<(PathBuf, &'static str)> {
     ))
 }
 
-fn fetch() -> Result<Option<(Version, String)>, ()> {
+fn fetch(early: bool) -> Result<Option<(Version, String, bool)>, ()> {
     let (_, suffix) = client().ok_or(())?;
-    resolve(&get(API, LIMIT, false)?, true, suffix)
+    resolve(&get(API, LIMIT, false)?, early, suffix)
 }
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(windows)]
+static PHASE: AtomicUsize = AtomicUsize::new(0);
+#[cfg(windows)]
+fn phase(n: usize) {
+    PHASE.store(n, Ordering::Release);
+    if n == 1 {
+        RECEIVED.store(0, Ordering::Release);
+    }
+}
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static RECEIVED: AtomicUsize = AtomicUsize::new(0);
 static CURL: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
@@ -240,7 +256,7 @@ fn get(url: &str, limit: usize, redirect: bool) -> Result<Vec<u8>, ()> {
     bytes.strip_suffix(b"200").map(|v| v.to_vec()).ok_or(())
 }
 #[cfg(test)]
-fn response(bytes: &[u8], suffix: &str) -> Result<Option<(Version, String)>, ()> {
+fn response(bytes: &[u8], suffix: &str) -> Result<Option<(Version, String, bool)>, ()> {
     resolve(bytes.strip_suffix(b"200").ok_or(())?, true, suffix)
 }
 #[test]
@@ -278,6 +294,7 @@ mod dialog {
             }
             return;
         }
+        phase(0);
         kz_transfer(-1);
         *job = std::thread::Builder::new()
             .spawn(move || {
@@ -290,7 +307,12 @@ mod dialog {
             })
             .ok()
             .map(|task| (addr, ru, mode, task));
-        if job.is_none() {
+        if job.is_some() {
+            // SAFETY: the owner thread removes this timer when the worker finishes.
+            unsafe {
+                SetTimer(owner, UPDATE_TIMER, 150, None);
+            }
+        } else {
             drop(job);
             crate::notice::show(
                 if ru {
@@ -301,6 +323,22 @@ mod dialog {
                 MB_ICONERROR,
             );
         }
+    }
+    pub const UPDATE_TIMER: usize = 21;
+    pub fn progress(ru: bool) -> Option<String> {
+        JOB.lock().ok()?.as_ref()?;
+        let t = |a, b| if ru { b } else { a };
+        Some(match PHASE.load(Ordering::Acquire) {
+            1 => format!(
+                "{} {} {}",
+                t("Downloaded", "Загружено"),
+                kz_transfer(0) / 1024,
+                t("KiB", "КиБ")
+            ),
+            2 => t("Verifying package…", "Проверка пакета…").into(),
+            3 => t("Preparing update…", "Подготовка обновления…").into(),
+            _ => t("Checking for updates…", "Проверка обновлений…").into(),
+        })
     }
     pub fn show(owner: HWND, ru: bool) {
         start(owner, ru, 0)
@@ -314,13 +352,33 @@ mod dialog {
     }
     pub fn finish(display: bool) {
         let job = JOB.lock().unwrap().take();
+        if !display && job.as_ref().is_some_and(|job| job.2 < 2) {
+            kz_transfer(1);
+        }
+        if let Some((addr, ..)) = &job {
+            // SAFETY: only remove the Settings-owned job timer.
+            unsafe {
+                KillTimer(*addr as HWND, UPDATE_TIMER);
+            }
+        }
         if let Some((addr, ru, mode, task)) = job
             && let Ok(message) = task.join()
             && (display || mode >= 2)
             && !message.is_empty()
         {
             if let Some(prompt) = message.strip_prefix('+') {
-                if crate::notice::show(prompt, MB_YESNO | MB_DEFBUTTON2) == IDYES {
+                if display
+                    && crate::notice::confirm(
+                        prompt,
+                        if ru {
+                            "Доступно обновление Kirizen"
+                        } else {
+                            "Kirizen update available"
+                        },
+                        if ru { "Обновить" } else { "Update" },
+                        if ru { "Позже" } else { "Later" },
+                    )
+                {
                     start(addr as HWND, ru, 3)
                 }
             } else {
@@ -371,7 +429,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             resolve(&data, true, "test").unwrap().unwrap(),
-            (Version::parse("0.2.10-rc.10").unwrap(), "Note".into())
+            (Version::parse("0.3.0").unwrap(), "Note".into(), false)
         );
         assert_eq!(
             resolve(&data, false, "test")
@@ -382,6 +440,22 @@ mod tests {
             "0.3.0"
         );
         assert_eq!(resolve(&data, true, "other"), Ok(None));
+        let bridge = serde_json::to_vec(&[
+            release(CURRENT, false),
+            release("0.3.0-rc.2", true),
+            release("0.3.0-rc.10", true),
+            release("0.4.0-rc.1", false),
+        ])
+        .unwrap();
+        assert_eq!(resolve(&bridge, false, "test"), Ok(None));
+        assert_eq!(
+            resolve(&bridge, true, "test")
+                .unwrap()
+                .unwrap()
+                .0
+                .to_string(),
+            "0.3.0-rc.10"
+        );
     }
     #[test]
     fn private_old_and_invalid() {

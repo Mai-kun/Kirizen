@@ -501,8 +501,8 @@ fn recoverable(base: u64, n: u64, next: u64, elapsed: u128) -> bool {
     next > n + 1 && elapsed <= deadline + 500_000_000
 }
 
-fn paced_output(fps: u32, source: (usize, usize), output: (u32, u32), single_wgc: bool) -> bool {
-    single_wgc
+fn paced_output(fps: u32, source: (usize, usize), output: (u32, u32), single_output: bool) -> bool {
+    single_output
         && fps == 60
         && source == (output.0 as usize, output.1 as usize)
         && source.0 * source.1 <= 1920 * 1080
@@ -645,8 +645,11 @@ fn acquire(
     let _trace = (motion && std::env::var("KIRIZEN_FRAME_TRACE").as_deref() == Ok("1"))
         .then(timeline::Trace::start);
     #[cfg(all(test, feature = "timing"))]
-    let catchup =
-        motion && fps == 60 && std::env::var("KIRIZEN_PACING").as_deref() == Ok("catchup");
+    let production = motion && std::env::var("KIRIZEN_PACING").as_deref() == Ok("production");
+    #[cfg(all(test, feature = "timing"))]
+    let catchup = motion
+        && fps == 60
+        && (production || std::env::var("KIRIZEN_PACING").as_deref() == Ok("catchup"));
     #[cfg(all(test, feature = "timing"))]
     let crossover = motion
         && timeline::enabled()
@@ -729,8 +732,7 @@ fn acquire(
             fps,
             (w, h),
             (p.width, p.height),
-            grab.as_ref()
-                .is_some_and(desktop::Grabber::single_compositor),
+            grab.as_ref().is_some_and(desktop::Grabber::single_output),
         );
         #[cfg(test)]
         let paced = paced && !grace.is_zero(); // Preserve the immediate-read control.
@@ -738,14 +740,22 @@ fn acquire(
         // and its crossover experiments. The default-build probe below uses
         // exactly the production path, with the additional full RGB check.
         #[cfg(all(test, feature = "timing"))]
-        let paced = (paced && !motion) || sync_probe;
-        let grace = if paced {
+        let paced = (paced && (!motion || production)) || sync_probe;
+        #[cfg(all(test, feature = "timing"))]
+        if production && !paced {
+            return Err("Expected single-output pacing".into());
+        }
+        let paced_wgc = paced
+            && grab
+                .as_ref()
+                .is_some_and(desktop::Grabber::single_compositor);
+        let grace = if paced_wgc {
             Duration::from_millis(13)
         } else {
             grace
         };
         #[cfg(test)]
-        if n == 0 && paced {
+        if n == 0 && paced_wgc {
             println!("wgc_slot_budget_us=13000 bounded_recovery=true");
         }
         #[cfg(all(test, feature = "timing"))]
@@ -892,6 +902,8 @@ fn acquire(
         let elapsed_ns = epoch.elapsed().as_nanos();
         let elapsed = elapsed_ns * fps as u128;
         let next = next_slot(base, n, max, elapsed);
+        #[cfg(all(test, feature = "timing"))]
+        let nominal = next;
         let next = if paced && recoverable(base, n, next, elapsed) {
             #[cfg(all(test, feature = "timing"))]
             if delayed && !recovered {
@@ -906,7 +918,15 @@ fn acquire(
         let next = {
             timeline::mark("schedule_ns", elapsed_ns as u64);
             if motion && fps == 60 {
-                trial_slot(&mut stats, catchup, base, n, next, elapsed)
+                // Observe the same recovery candidate before the production
+                // branch consumes it. Never apply recovery a second time.
+                let trial = trial_slot(&mut stats, catchup, base, n, nominal, elapsed);
+                if production {
+                    assert_eq!(trial, next);
+                    next
+                } else {
+                    trial
+                }
             } else {
                 next
             }
@@ -1206,6 +1226,7 @@ mod tests {
             let due = 2_000_000_000;
             for (overrun, recover) in [
                 (4_308_000 * 60, true),
+                (5_000_000 * 60, true),
                 (500_000_000, true),
                 (500_000_001, false),
                 (36_000_000_000, false),

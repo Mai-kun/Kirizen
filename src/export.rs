@@ -444,7 +444,7 @@ pub(crate) mod local {
         Ok(pins)
     }
 
-    pub(super) fn publish_recording(file: File, destination: &Path) -> Result<(), Error> {
+    pub(crate) fn publish_recording(file: File, destination: &Path) -> Result<(), Error> {
         Stage {
             file,
             pending: false,

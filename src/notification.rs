@@ -59,7 +59,7 @@ pub(crate) struct Publisher {
     _apartment: Apartment,
 }
 
-/// Run only after clipboard success, before writing any private image data.
+/// Run only for eligible notifications, before writing any private image data.
 pub(crate) fn prepare() -> Option<Publisher> {
     let owner = native::Identity::current()?;
     let apartment = Apartment::enter()?;
@@ -98,19 +98,20 @@ fn may_submit(setting: windows::core::Result<NotificationSetting>) -> bool {
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)] // Sender and activator are separate binaries.
-pub(crate) enum Message {
+pub(crate) enum Message<'a> {
     Screenshot,
     Copied,
     Saved,
     Both,
+    Update(&'a str),
 }
 
-fn payload(id: &str, message: Message) -> Option<String> {
+fn payload(id: &str, message: Message<'_>) -> Option<String> {
     if !valid(id) {
         return None;
     }
-    // Both strings are static. Only the checked hexadecimal token varies per
-    // capture. No screenshot pixels, arbitrary XML, local paths or remote URIs.
+    // No remote notes, URIs or executable arguments. The version is parsed
+    // separately below before interpolating it into XML.
     let title = tr(match message {
         Message::Screenshot => ("Screenshot copied", "Снимок экрана скопирован"),
         Message::Copied => ("Recording copied", "Запись скопирована"),
@@ -119,8 +120,17 @@ fn payload(id: &str, message: Message) -> Option<String> {
             "Recording copied and saved",
             "Запись скопирована и сохранена",
         ),
+        Message::Update(_) => ("Kirizen update available", "Доступно обновление Kirizen"),
     });
-    let body = if matches!(message, Message::Screenshot) {
+    let update;
+    let body = if let Message::Update(version) = message {
+        if version.len() > 96 || semver::Version::parse(version).is_err() {
+            return None;
+        }
+        let open = tr(("Open update settings", "Открыть настройки обновлений"));
+        update = format!("Kirizen {version} · {open}");
+        &update
+    } else if matches!(message, Message::Screenshot) {
         tr((
             "Click to open the screenshot in the editor.",
             "Нажмите, чтобы открыть снимок в редакторе.",
@@ -151,11 +161,11 @@ fn deadline(expiry: SystemTime) -> Option<DateTime> {
 impl Publisher {
     /// True means accepted by the API. Windows controls popup visibility,
     /// Notification Center and Do Not Disturb independently.
-    pub(crate) fn show(&self, id: &str, expiry: SystemTime, message: Message) -> bool {
+    pub(crate) fn show(&self, id: &str, expiry: SystemTime, message: Message<'_>) -> bool {
         self.post(id, expiry, message).is_some()
     }
 
-    fn post(&self, id: &str, expiry: SystemTime, message: Message) -> Option<()> {
+    fn post(&self, id: &str, expiry: SystemTime, message: Message<'_>) -> Option<()> {
         let body = payload(id, message)?;
         let xml = XmlDocument::new().ok()?;
         xml.LoadXml(&HSTRING::from(body)).ok()?;
@@ -312,6 +322,9 @@ mod tests {
         assert!(xml.contains(&format!("launch=\"{a}\"")));
         assert!(!xml.contains(b) && !xml.contains("src=") && !xml.contains("http"));
         assert_ne!(xml, payload(b, Message::Screenshot).unwrap());
+        let upgrade = payload(a, Message::Update("3.1.4")).unwrap();
+        assert!(upgrade.contains("Kirizen 3.1.4") && upgrade.contains(&format!("launch=\"{a}\"")));
+        assert!(payload(a, Message::Update("2.0.0</text>")).is_none());
         assert!(logo().unwrap().starts_with(b"\x89PNG"));
     }
 

@@ -104,6 +104,8 @@ pub struct Settings {
     pub print_screen: bool,
     /// Explicit consent for the Win+Shift+S fallback on this installation.
     pub snipping_hook: bool,
+    pub snipping_register_only: bool,
+    pub early_access: bool,
     /// Round-trip older profiles without treating the old panel as opt-in.
     pub action_panel: bool,
     pub clipboard_history: bool,
@@ -142,10 +144,12 @@ impl Default for Settings {
             onboarded: false,
             print_screen: false,
             snipping_hook: false,
+            snipping_register_only: false,
+            early_access: false,
             action_panel: false,
             clipboard_history: true,
             clipboard_cloud: false,
-            updates: 0,
+            updates: u8::from(cfg!(windows)),
             history: false,
             history_limit: 20,
             quality: 90,
@@ -249,6 +253,7 @@ impl Settings {
 
     fn validate(&self) -> Result<(), ConfigError> {
         if self.updates > 2
+            || (self.snipping_hook && self.snipping_register_only)
             || !matches!(self.action, Action::Copy | Action::Edit)
             || self.last_action.is_some_and(|action| {
                 !self.remember_action || !matches!(action, Action::Copy | Action::Edit)
@@ -321,6 +326,12 @@ impl Settings {
             self.updates
         ));
         // Keep profiles readable by older versions unless explicitly opted in.
+        if !self.early_access {
+            text.push_str("\nupdate_channel=stable");
+        }
+        if self.snipping_register_only {
+            text.push_str("\nsnipping_register_only=true");
+        }
         if self.snipping_hook {
             text.push_str("\nsnipping_hook=true");
         }
@@ -374,7 +385,7 @@ impl Settings {
         let mut fields = std::collections::BTreeMap::new();
         for line in lines {
             let (key, value) = line.split_once('=').ok_or(Invalid)?;
-            if fields.len() >= 32 || fields.insert(key, value).is_some() {
+            if fields.len() >= 36 || fields.insert(key, value).is_some() {
                 return Err(Invalid);
             }
         }
@@ -403,6 +414,8 @@ impl Settings {
             theme,
             accent,
             onboarded: true,
+            early_access: true,
+            updates: 0, // A missing legacy field never opts an existing user into network access.
             // Legacy files without a clipboard policy previously excluded images.
             clipboard_history: false,
             ..Self::default()
@@ -438,6 +451,10 @@ impl Settings {
                 ("onboarded", &mut settings.onboarded),
                 ("print_screen", &mut settings.print_screen),
                 ("snipping_hook", &mut settings.snipping_hook),
+                (
+                    "snipping_register_only",
+                    &mut settings.snipping_register_only,
+                ),
                 ("action_panel", &mut settings.action_panel),
                 ("remember_action", &mut settings.remember_action),
                 ("remember_auto_save", &mut settings.remember_auto_save),
@@ -495,6 +512,11 @@ impl Settings {
                     _ => return Err(Invalid),
                 };
             }
+            settings.early_access = match fields.remove("update_channel") {
+                None | Some("early-access") => true,
+                Some("stable") => false,
+                _ => return Err(Invalid),
+            };
             if let Some(v) = fields.remove("updates") {
                 settings.updates = v.parse().map_err(|_| Invalid)?;
             }
@@ -1109,7 +1131,9 @@ mod tests {
                 );
             }
         }
-        assert!(Settings::parse(text.replace("updates=0", "updates=3").as_bytes()).is_err());
+        assert_eq!(start.updates, u8::from(cfg!(windows)));
+        let invalid = text.replace(&format!("updates={}", start.updates), "updates=3");
+        assert!(Settings::parse(invalid.as_bytes()).is_err());
     }
     #[test]
     fn shortcuts_are_not_defaults() {
@@ -1124,6 +1148,25 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn stable_for_new_profiles_and_early_access_for_existing_profiles() {
+        let fresh = Settings::default();
+        assert!(!fresh.early_access);
+        let text = fresh.encode().unwrap();
+        let old = text.replace("update_channel=stable\n", "");
+        let mut settings = Settings::parse(old.as_bytes()).unwrap();
+        assert!(settings.early_access);
+        assert_eq!(settings.encode().unwrap(), old);
+        assert!(Settings::parse(text.replace("stable", "unknown").as_bytes()).is_err());
+        settings.snipping_register_only = true;
+        assert_eq!(
+            Settings::parse(settings.encode().unwrap().as_bytes()).unwrap(),
+            settings
+        );
+        settings.snipping_hook = true;
+        assert!(settings.encode().is_err());
+    }
+
     #[test]
     fn defaults_migration_and_unicode_round_trip() {
         let defaults = Settings::default();

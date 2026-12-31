@@ -291,7 +291,7 @@ fn submit(
     publisher: super::Publisher,
     now: SystemTime,
     data: Vec<u8>,
-    message: super::Message,
+    message: super::Message<'_>,
 ) -> Option<()> {
     let id = cache.put(data).ok()?;
     if !publisher.show(&id, now + TTL, message) {
@@ -304,6 +304,7 @@ fn submit(
 pub(crate) enum Entry {
     Image(OwnedImage),
     Recording(Recording),
+    Update { early: bool },
 }
 
 pub(crate) struct Recording {
@@ -350,10 +351,12 @@ fn stamp(file: &File) -> Option<[u8; 40]> {
 const VIDEO: &[u8; 9] = b"\0\0\0\0video"; // zero width cannot be an image
 
 const SAVED: &[u8; 9] = b"\0\0\0\0saved";
+const UPDATE: &[u8; 9] = b"\0\0\0\0check";
 
 fn decode_entry(data: &[u8], now: SystemTime) -> io::Result<Entry> {
     let select = data.get(24..33) == Some(SAVED.as_slice());
-    if !select && data.get(24..33) != Some(VIDEO.as_slice()) {
+    let update = data.get(24..33) == Some(UPDATE.as_slice());
+    if !select && !update && data.get(24..33) != Some(VIDEO.as_slice()) {
         return decode(data, now).map(Entry::Image);
     }
     let seconds = u64::from_le_bytes(data[16..24].try_into().unwrap());
@@ -362,6 +365,12 @@ fn decode_entry(data: &[u8], now: SystemTime) -> io::Result<Entry> {
         .ok_or(INVALID)?;
     if !fresh(now, created) {
         return Err(INVALID.into());
+    }
+    if update {
+        return match &data[33..] {
+            [early @ 0..=1] => Ok(Entry::Update { early: *early == 1 }),
+            _ => Err(INVALID.into()),
+        };
     }
     let stamp = data.get(33..73).ok_or(INVALID)?.try_into().unwrap();
     let path = PathBuf::from(std::str::from_utf8(&data[73..]).map_err(|_| INVALID)?);
@@ -444,7 +453,7 @@ impl Recording {
 }
 
 #[allow(dead_code)] // called only by the recorder companion
-pub(crate) fn recording(path: &Path, file: &File, message: super::Message) -> Option<()> {
+pub(crate) fn recording(path: &Path, file: &File, message: super::Message<'_>) -> Option<()> {
     if !kirizen::config::load().ok()?.notifications {
         return None;
     }
@@ -467,6 +476,28 @@ pub(crate) fn recording(path: &Path, file: &File, message: super::Message) -> Op
     data.extend(stamp(file)?);
     data.extend(path.to_str()?.as_bytes());
     submit(&cache, publisher, now, data, message)
+}
+
+pub(crate) fn update(version: &str, early: bool) -> Option<()> {
+    let cache = Cache::open(directory().ok()?).ok()?;
+    let settings = kirizen::config::load().ok()?;
+    if settings.updates == 0 || settings.early_access != early {
+        return None;
+    }
+    let publisher = super::prepare()?;
+    let now = SystemTime::now();
+    let mut data = vec![0; 16];
+    SystemRandom::new().fill(&mut data).ok()?;
+    data.extend(now.duration_since(UNIX_EPOCH).ok()?.as_secs().to_le_bytes());
+    data.extend(UPDATE);
+    data.push(u8::from(early));
+    submit(
+        &cache,
+        publisher,
+        now,
+        data,
+        super::Message::Update(version),
+    )
 }
 
 pub(crate) fn get(id: &str) -> Option<Entry> {
@@ -495,6 +526,22 @@ pub(crate) fn forget(opt_out: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_activation_accepts_only_an_unexpired_channel() {
+        let mut data = vec![0; 24];
+        data.extend(UPDATE);
+        data.push(1);
+        assert!(matches!(
+            decode_entry(&data, UNIX_EPOCH),
+            Ok(Entry::Update { early: true })
+        ));
+        assert!(decode_entry(&data, UNIX_EPOCH + TTL).is_err());
+        data[33] = 2;
+        assert!(decode_entry(&data, UNIX_EPOCH).is_err());
+        data[33] = 0;
+        data.extend(b"--install");
+        assert!(decode_entry(&data, UNIX_EPOCH).is_err());
+    }
     #[test]
     fn recording_rejects_replaced_media_wrong_types_and_expired_records() {
         let now = SystemTime::now();
