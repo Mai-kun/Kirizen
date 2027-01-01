@@ -12,12 +12,12 @@ Kirizen — бесплатная программа с открытым исхо
 
 | Download · Скачать | Platform · Платформа |
 |---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.2 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-portable.zip) | Windows 11 x64 · v0.2.2 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.2 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.2 |
+| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.3 |
+| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-windows-x64-portable.zip) | Windows 11 x64 · v0.2.3 |
+| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.3 |
+| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.3 |
 
-[Выпуск и проверка файлов](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.2) · [Компоненты и лицензии](docs/research/release_0_2_2/COMPONENTS.md)
+[Выпуск и проверка файлов](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.3) · [Компоненты и лицензии](docs/research/release_0_2_3/COMPONENTS.md)
 
 В Windows запуск Kirizen сразу открывает выделение области. Нажмите **1** для снимка или **2** для записи. Копирование и автосохранение настраиваются отдельно. Нажмите на уведомление, чтобы открыть исходный снимок. После записи вставьте MP4 или GIF в Проводник сочетанием **Ctrl+V**. Двойная стрелка на панели сворачивает и разворачивает её.
 

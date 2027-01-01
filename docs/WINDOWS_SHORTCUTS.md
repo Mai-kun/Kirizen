@@ -2,6 +2,8 @@
 
 For regular use, open **Kirizen Settings → General**, select **Keep hotkeys active in the background** and choose **Apply**. Press **Ctrl+Alt+F8** to capture. You can change this combination under **Hotkeys** without changing any Windows shortcut. **Ctrl+Alt+F9** stops the listener.
 
+To restore saved shortcuts without closing Settings, use **Start listener** in General. **Restart listener** reloads this copy’s saved bindings. **Retry** checks again after a failed start. These actions leave sign-in and unsaved edits alone. Check **Hotkeys** for the effective Win+Shift+S method. Windows Snipping Tool often reserves this shortcut. Optional fallback interception may help.
+
 ## Win+Shift+S in 0.2.1
 
 1. Enable background hotkeys in **General**. Under **Hotkeys**, choose how this copy should handle Win+Shift+S and select **Apply**.

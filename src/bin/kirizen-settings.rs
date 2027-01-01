@@ -62,6 +62,7 @@ const RETHEME: u32 = WM_APP + 2;
 const RESCALE: u32 = WM_APP + 3;
 const REFRESH: u32 = WM_APP + 4;
 const LISTENER_STATE: i32 = 196;
+const RECOVER_LISTENER: i32 = 217;
 const STARTUP_HELP: i32 = 197;
 const GENERAL: i32 = 100;
 const CAPTURE: i32 = 101;
@@ -832,6 +833,8 @@ struct Form {
     relabel_at: Option<usize>,
     fonts: [HFONT; 4],
     initial_resident: bool,
+    resident_edited: bool,
+    retry_listener: bool,
     setup: Option<Setup>,
     slide: Option<(Instant, i32)>,
 }
@@ -1295,8 +1298,11 @@ impl Form {
 
     fn populate(&mut self) -> Result<(), ()> {
         let cfg = self.current.clone();
-        let running = integration::running();
+        let status = integration::listener_status();
+        let running = matches!(status, Ok(Some(_)));
         self.initial_resident = running;
+        self.resident_edited = false;
+        self.retry_listener = status.is_err();
         let pages = [
             tr(key::GENERAL),
             tr(key::CAPTURE),
@@ -1342,13 +1348,17 @@ impl Form {
             GENERAL,
             LISTENER_STATE,
             w!("STATIC"),
-            if running {
-                tr(key::LISTENER_ACTIVE)
-            } else {
-                tr(key::LISTENER_STOPPED)
-            },
+            Self::listener_label(running, status.is_err()),
             0,
             [236, 388, 232, 42],
+        )?;
+        self.child(
+            GENERAL,
+            RECOVER_LISTENER,
+            w!("BUTTON"),
+            self.listener_action(),
+            button,
+            [478, 379, 232, 38],
         )?;
         self.child(
             GENERAL,
@@ -1356,7 +1366,7 @@ impl Form {
             w!("BUTTON"),
             tr(("Run setup again", "Пройти настройку")),
             button,
-            [478, 379, 232, 38],
+            [478, 429, 232, 38],
         )?;
 
         self.action(CAPTURE, &cfg)?;
@@ -1948,10 +1958,12 @@ impl Form {
             action: *ACTIONS.get(self.selected(ACTION)).ok_or(invalid)?,
             delay: *DELAYS.get(self.selected(DELAY)).ok_or(invalid)?,
             hotkey,
-            resident: if self.checked(RESIDENT) == self.initial_resident {
-                integration::running()
+            // A stop while Settings has focus can leave a stale checked box.
+            // An explicit choice still counts when it matches the opening value.
+            resident: if self.resident_edited || self.checked(RESIDENT) != self.initial_resident {
+                self.checked(RESIDENT)
             } else {
-                !self.initial_resident
+                integration::running()
             },
             tray: self.checked(TRAY),
             hints: self.checked(HINTS),
@@ -2038,11 +2050,13 @@ impl Form {
             }
         }
         if let Err(message) = integration::apply(&self.current, &next, startup) {
-            self.refresh_snipping(PAINT.get().section);
-            error(message);
-            if startup.is_some() && self.setup.is_none() {
+            if self.setup.is_none() {
+                self.retry_listener = next.resident;
                 self.refresh_listener();
+            } else {
+                self.refresh_snipping(PAINT.get().section);
             }
+            error(message);
             return Ok(());
         }
         if let Some(enabled) = startup {
@@ -2076,7 +2090,8 @@ impl Form {
         } else {
             // Edits, toggles, and the live appearance preview already show
             // the committed values. Refresh only externally mutable state.
-            self.initial_resident = self.checked(RESIDENT);
+            self.resident_edited = false;
+            self.retry_listener = false;
             self.refresh_listener();
         }
         if PAINT.get().section == BINDINGS {
@@ -2225,6 +2240,8 @@ impl Form {
                     )))
                 }
             }
+            RESIDENT if event == 0 => self.resident_edited = true,
+            RECOVER_LISTENER if event == 0 => self.recover_listener(),
             SETUP if event == 0 => self.open_setup()?,
             RESTORE if event == 0 => self.restore_shortcuts(),
             SELECTION_HELP if event == 0 => {
@@ -2289,6 +2306,57 @@ impl Form {
         Ok(true)
     }
 
+    fn listener_label(running: bool, unavailable: bool) -> &'static str {
+        if unavailable {
+            tr(("Listener unavailable", "Фоновый режим недоступен"))
+        } else if running {
+            tr(key::LISTENER_ACTIVE)
+        } else {
+            tr(key::LISTENER_STOPPED)
+        }
+    }
+
+    fn listener_action(&self) -> &'static str {
+        if self.retry_listener {
+            tr(("Retry", "Повторить"))
+        } else if self.initial_resident {
+            tr(("Restart listener", "Перезапустить"))
+        } else {
+            tr(("Start listener", "Запустить"))
+        }
+    }
+
+    fn recover_listener(&mut self) {
+        // Start and retry are idempotent. Only an explicit restart may stop
+        // a responsive peer belonging to this copy. Leave draft edits alone.
+        let restart = self.initial_resident && !self.retry_listener;
+        let result = (|| {
+            if restart && integration::listener_status()?.is_some() {
+                integration::set_running(false)?;
+            }
+            integration::set_running(true)
+        })();
+        self.retry_listener = true;
+        self.stop_shortcut_test();
+        self.refresh_listener();
+        self.refresh_snipping(BINDINGS);
+        let success = result.is_ok() && self.initial_resident;
+        let message = if success {
+            tr(("Listener active", "Фоновый режим включён"))
+        } else {
+            tr(("Start failed", "Ошибка запуска"))
+        };
+        // SAFETY: the form owns the live feedback label.
+        unsafe { SetDlgItemTextW(self.hwnd, STATUS, wide(message).as_ptr()) };
+        if !success {
+            error(
+                result
+                    .err()
+                    .unwrap_or_else(|| tr(key::CANNOT_CONTACT_THIS_INSTALLATION_S)),
+            );
+        }
+    }
+
     fn refresh_listener(&mut self) {
         self.refresh_snipping(PAINT.get().section);
         // Re-read on activation, without creating a key or generating a click.
@@ -2314,18 +2382,21 @@ impl Form {
                 );
             }
         }
-        let running = integration::running();
-        let label = if running {
-            key::LISTENER_ACTIVE
-        } else {
-            key::LISTENER_STOPPED
-        };
+        let state = integration::listener_status();
+        let running = matches!(state, Ok(Some(_)));
+        self.initial_resident = running;
+        self.retry_listener = state.is_err() || (!running && self.retry_listener);
+        let label = Self::listener_label(running, state.is_err());
         // SAFETY: these are our live General controls. Preserve a pending checkbox edit.
         unsafe {
-            SetDlgItemTextW(self.hwnd, LISTENER_STATE, wide(tr(label)).as_ptr());
-            if self.checked(RESIDENT) == self.initial_resident && running != self.initial_resident {
+            SetDlgItemTextW(self.hwnd, LISTENER_STATE, wide(label).as_ptr());
+            SetDlgItemTextW(
+                self.hwnd,
+                RECOVER_LISTENER,
+                wide(self.listener_action()).as_ptr(),
+            );
+            if !self.resident_edited && state.is_ok() && self.checked(RESIDENT) != running {
                 SendDlgItemMessageW(self.hwnd, RESIDENT, BM_SETCHECK, running as usize, 0);
-                self.initial_resident = running;
             }
         }
     }
@@ -2629,6 +2700,8 @@ fn settings() -> Result<(), ()> {
         relabel_at: None,
         fonts: [null_mut(); 4],
         initial_resident: false,
+        resident_edited: false,
+        retry_listener: false,
         setup: None,
         slide: None,
     }

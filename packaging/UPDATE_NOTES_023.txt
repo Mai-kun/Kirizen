@@ -1,0 +1,1 @@
+Restore saved hotkeys from General Settings without reopening Kirizen. Installed Windows editions require verified manual Setup. Linux is experimental.

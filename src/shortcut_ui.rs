@@ -70,8 +70,8 @@ fn diagnostic(current: SnippingDiagnostic) -> Status {
             Neutral,
             tr(("Listener stopped", "Фоновый режим выключен")),
             tr((
-                "To use shortcuts, enable background mode in General and apply your changes.",
-                "Чтобы использовать сочетания, включите фоновый режим в разделе «Общие» и примените изменения.",
+                "Choose Start listener in General to use your saved shortcuts.",
+                "Чтобы включить сохранённые сочетания, нажмите «Запустить» в разделе «Общие».",
             )),
         ),
         Local(Disabled) => status(
@@ -114,8 +114,8 @@ fn diagnostic(current: SnippingDiagnostic) -> Status {
             Error,
             tr(("Shortcut taken", "Сочетание занято")),
             tr((
-                "Another app or Windows registered Win+Shift+S. Resolve the conflict and apply again, or use your regular shortcut.",
-                "Windows или другая программа заняла Win+Shift+S. Устраните конфликт и примените снова или используйте основное сочетание.",
+                "Windows Snipping Tool often reserves Win+Shift+S. Optional fallback interception may help, or use your regular shortcut.",
+                "«Ножницы» Windows часто занимают Win+Shift+S. Может помочь перехват сочетания. Можно использовать основное сочетание.",
             )),
         ),
         Local(Unavailable) => status(
@@ -416,8 +416,8 @@ impl Form {
         let mut view = diagnostic(current);
         if stopped && preference(&self.current) != 0 {
             view.detail = tr((
-                "Your choice is saved for the next start. Enable background mode in General and apply to use it now.",
-                "Выбор сохранён до следующего запуска. Чтобы включить сейчас, разрешите фоновый режим в разделе «Общие».",
+                "Your choice is saved. Choose Start listener in General to use it now.",
+                "Выбор сохранён. Чтобы включить сейчас, нажмите «Запустить» в разделе «Общие».",
             ));
         }
         if section == BINDINGS {

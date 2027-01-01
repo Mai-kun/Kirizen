@@ -41,3 +41,6 @@ docs/research/release_0_2_1/*.sig binary
 packaging/UPDATE_NOTES_022.txt text eol=lf
 docs/research/release_0_2_2/* text eol=lf
 docs/research/release_0_2_2/*.sig binary
+packaging/UPDATE_NOTES_023.txt text eol=lf
+docs/research/release_0_2_3/* text eol=lf
+docs/research/release_0_2_3/*.sig binary

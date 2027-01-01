@@ -1,0 +1,48 @@
+{
+  "assets": {
+    "kirizen-0.2.3-experimental-linux-x86_64-full.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "e621f0b779b6d3adda117efa9212227319f30dbcf3063d37b56b9c6ec3bfd51e",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "41f330a6b466b674d9a7f72d30c7839093ee7bf99aa8d17031928e43db1514cb",
+        "check-runtime.sh": "777b519f22361789a21925875226a24d6384e16f44cc2a09942801fe89ed6d5d",
+        "kirizen": "ebeb8d753dad10c1197abb9bd2f4d52e86f8a32fb5a744ff14f79dd49dba0858",
+        "kirizen-recorder": "c8b425f6b7e3342f57dede04581251f4c4621ef5874e26c7402fb7f2f9986c41"
+      },
+      "sha256": "6ec33e100b60118b3354355e5a16f39c15393c924319e7274df730ae46cd4426",
+      "size": 1551956
+    },
+    "kirizen-0.2.3-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "28149999558fd8e972dc04dd4d46b2e89f27cc6eb03afff90d34064a692ab836",
+      "size": 3150464
+    },
+    "kirizen-0.2.3-windows-x64-manual-setup.exe": {
+      "files": {},
+      "sha256": "159d0c080e11a82dc08444b085b86335796dea324da63fa4ff2ef50ef34f18d4",
+      "size": 4807703
+    },
+    "kirizen-0.2.3-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "57de3cc49c9992e54b8ac6a6bf00105084ec6d7e0f8b305fb050a969c0e5e00a",
+        "kirizen-listener.exe": "321b3ba1566e970bf60588b2ffbdd5e243f54904aa2dbe00a8205d7a0dac3c09",
+        "kirizen-recorder.exe": "c2139b9da202976aca9c1f30862942cd358c246a6f3e434a02e69b5900407d60",
+        "kirizen-settings.exe": "9fb1548e9ea23c25257e5ca00fb4a2811dfe3774f0d4c8f539567633c4fa91fa",
+        "kirizen.exe": "82b2f68a214bb60c62e49154c9a141f7b26b3c7990c67c48bef2df3069cc86be",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "9383e6568490dc17ff4d3929dfa7f27852ce0300d9a1ace26ddbb6781eb4c4b3",
+      "size": 3238439
+    }
+  },
+  "channel": "stable",
+  "expires": 1814324667,
+  "issued": 1798772667,
+  "notes": "Restore saved hotkeys from General Settings without reopening Kirizen. Installed Windows editions require verified manual Setup. Linux is experimental.",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.2.3"
+}

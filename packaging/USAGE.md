@@ -1,4 +1,6 @@
-# Kirizen for Windows 11 x64 · 0.2.2
+# Kirizen for Windows 11 x64 · 0.2.3
+
+In Settings, open General to start or restart the listener with saved hotkeys. Use Retry after resolving a startup error.
 
 Download only from the Kirizen GitHub release. Compare SHA-256 with the published inventory. Windows executables have no Authenticode signature. Respect Windows security warnings.
 
@@ -6,7 +8,7 @@ Download only from the Kirizen GitHub release. Compare SHA-256 with the publishe
 
 Finish edits and recordings, paste temporary recordings into a permanent folder and exit Kirizen and its listener. Make a private offline backup of the old package, settings, optional history and saved files, including custom destinations. Preserve the original startup and shortcut choices. Use a disposable system snapshot for installation tests.
 
-- **Installer** · Launch the verified 0.2.2 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
+- **Installer** · Launch the verified 0.2.3 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
 - **Portable** · Extract the ZIP into a new, private local folder where you can write files. Keep the four programs and the empty `kirizen.portable` marker together. Open `kirizen.exe` and select the gear for Settings. Preferences live alongside the programs. Keep `recorder.ini` private because it can identify audio devices.
 
 For portable migration, copy only your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` folder into the new directory before launch. Setup uses a separate profile. Run one listener at a time. Check capture, recording, output paths and startup ownership before retiring the old copy.
@@ -59,7 +61,7 @@ In **Hotkeys**, Print Screen and Win+Shift+S are independent. For Win+Shift+S, l
 
 Open **About** in Settings. New profiles use Stable. Profiles from before channel selection migrate to Early Access. Previously saved choices are preserved. Early access includes stable releases. Apply your choice before checking. Switching channels never requests an older version.
 
-Portable 0.1.7 and 0.2.0 look only for prereleases. Update to the 0.2.1 bridge first, reopen Settings, then check for 0.2.2 on either channel. Alternatively, back up your profile and migrate manually using the verified Portable archive. Installed editions use manual Setup.
+Portable 0.1.7 and 0.2.0 look only for prereleases. Update to the 0.2.1 bridge first, reopen Settings, then check for 0.2.3 on either channel. Alternatively, back up your profile and migrate manually using the verified Portable archive. Installed editions use manual Setup.
 
 New Windows profiles check automatically and notify you. A previous manual-only choice stays manual. When automatic checks are enabled, a normal capture launch can notify you of a verified newer release after the capture window closes. Open the notification to reach About. Checks are limited to once a day after success, with an hour before retrying a failed check. Starting the listener alone never requests updates. Manual checks remain available. Checking uses Windows curl.
 

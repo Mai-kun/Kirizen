@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 bin=$(realpath "$1")
 out=$(realpath "$2")
-base=kirizen-0.2.2-experimental-linux-x86_64
+base=kirizen-0.2.3-experimental-linux-x86_64
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 archives=("$base")
@@ -80,7 +80,7 @@ for f in AppRun kirizen.svg; do
 done
 desktop=io.github.kirizen.Kirizen.desktop
 cmp linux/kirizen.svg "$image/.DirIcon"
-{ cat "linux/$desktop"; echo 'X-AppImage-Version=0.2.2-experimental'; } | cmp - "$image/$desktop"
+{ cat "linux/$desktop"; echo 'X-AppImage-Version=0.2.3-experimental'; } | cmp - "$image/$desktop"
 echo "Program files, documents, licenses and AppDir entry assets match"
 env=(env -i HOME="$tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR="$tmp" PULSE_SERVER="unix:$tmp/none")
 if [[ $native != "$bridge" ]]; then

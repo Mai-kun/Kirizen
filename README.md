@@ -12,18 +12,18 @@ New Windows profiles check for updates automatically. Choose Stable or Early acc
 
 | Download · Скачать | Platform · Платформа |
 |---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.2 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-portable.zip) | Windows 11 x64 · v0.2.2 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.2 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.2 |
+| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.3 |
+| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-windows-x64-portable.zip) | Windows 11 x64 · v0.2.3 |
+| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.3 |
+| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.3/kirizen-0.2.3-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.3 |
 
-[Release and verification files](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.2) · [Components and licenses](docs/research/release_0_2_2/COMPONENTS.md)
+[Release and verification files](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.3) · [Components and licenses](docs/research/release_0_2_3/COMPONENTS.md)
 
 Open **Kirizen** to select a screenshot or recording. Hide sensitive content before launch. Press **Ctrl+,** for Settings or **Esc** to cancel. Use **Ctrl+Alt+F8** with the listener running. Click a quick-copy notification to edit that screenshot. Paste a completed recording into Explorer with **Ctrl+V**. Under **Recording → T**, configure copying and permanent saving separately.
 
-**Upgrading to v0.2.2** · Back up settings, history and media. Quit the listener with **Ctrl+Alt+F9** and close all windows. Run manual Setup in the same folder and with the same rights. If interrupted, preserve the folder and rerun that installer. Portable v0.1.7 and v0.2.0 discover the v0.2.1 prerelease bridge first. From v0.2.1, both Stable and Early access can discover v0.2.2. You can also extract to a fresh folder and copy your profile. Linux remains experimental.
+**Upgrading to v0.2.3** · Back up settings, history and media. Quit the listener with **Ctrl+Alt+F9** and close all windows. Run manual Setup in the same folder and with the same rights. If interrupted, preserve the folder and rerun that installer. Portable v0.1.7 and v0.2.0 discover the v0.2.1 prerelease bridge first. From v0.2.1, both Stable and Early access can discover v0.2.3. You can also extract to a fresh folder and copy your profile. Linux remains experimental.
 
-[Signature verification](docs/DISTRIBUTION.md#trust) · Windows binaries lack Authenticode signatures. Review [the release notes and limitations](docs/research/release_0_2_2/RELEASE.md) before upgrading.
+[Signature verification](docs/DISTRIBUTION.md#trust) · Windows binaries lack Authenticode signatures. Review [the release notes and limitations](docs/research/release_0_2_3/RELEASE.md) before upgrading.
 
 ## Edit an image
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 · Stable
+
+[Listener recovery](docs/research/release_0_2_3/RELEASE.md). Restore background shortcuts directly from General Settings on Windows. Apply now respects explicit requests to restart background mode.
+
 ## 0.2.2 · Stable Release and Maintenance
 
 [First stable release](docs/research/release_0_2_2/RELEASE.md). Retains the 0.2.1 capture architecture and recording workflows. Portable users on 0.1.7 and 0.2.0 can upgrade through the 0.2.1 bridge. Installed Windows editions use manual Setup.
