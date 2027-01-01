@@ -1,6 +1,6 @@
-# Kirizen 0.2.1 · Early access
+# Kirizen 0.2.2 · Stable
 
-Read the [release and migration guide](research/release_0_2_1/RELEASE.md) before upgrading. Windows Setup is manual. Portable users can check for updates under About. Use the [signed catalog](research/release_0_2_1/update.json) for all four downloads. Both Linux packages remain experimental.
+Read the [release and migration guide](research/release_0_2_2/RELEASE.md) before upgrading. Windows Setup is manual. Portable users can check for updates under About. Use the [signed catalog](research/release_0_2_2/update.json) for all four downloads. Both Linux packages remain experimental.
 
 ## Trust
 
@@ -12,9 +12,9 @@ Download the catalog and its detached signature unchanged. With OpenSSL 3, verif
 ```sh
 openssl dgst -sha256 release-1.der
 openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey release-1.der -in update.json -sigfile update.json.sig
-openssl dgst -sha256 kirizen-0.2.1-windows-x64-portable.zip
+openssl dgst -sha256 kirizen-0.2.2-windows-x64-portable.zip
 ```
 
-Replace the example package name with the file you downloaded. Compare its exact name, size and digest to the authenticated catalog. Stop on any mismatch. SHA256SUMS.txt also lists the catalog, signature and metadata archive. A checksum alone cannot establish authenticity. Verify the immutable release with GitHub CLI using `gh release verify v0.2.1 -R Mai-kun/Kirizen`.
+Replace the example package name with the file you downloaded. Compare its exact name, size and digest to the authenticated catalog. Stop on any mismatch. SHA256SUMS.txt also lists the catalog, signature and metadata archive. A checksum alone cannot establish authenticity. Verify the immutable release with GitHub CLI using `gh release verify v0.2.2 -R Mai-kun/Kirizen`.
 
-Keep backups of the previous release and your own files for recovery. Never trust a test catalog or share a signing key. See the [component inventory](research/release_0_2_1/COMPONENTS.md).
+Keep backups of the previous release and your own files for recovery. Never trust a test catalog or share a signing key. See the [component inventory](research/release_0_2_2/COMPONENTS.md).

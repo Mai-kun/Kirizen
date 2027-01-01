@@ -8,22 +8,22 @@ Kirizen — бесплатная программа с открытым исхо
 
 В новых профилях Windows включена автоматическая проверка обновлений. Выберите стабильный канал или ранний доступ в разделе «О программе». Сохраняются ранний доступ и прежний выбор ручной проверки.
 
-## Скачать · Ранний доступ
+## Скачать · Стабильный выпуск
 
 | Download · Скачать | Platform · Платформа |
 |---|---|
-| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.1/kirizen-0.2.1-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.1 |
-| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.1/kirizen-0.2.1-windows-x64-portable.zip) | Windows 11 x64 · v0.2.1 |
-| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.1/kirizen-0.2.1-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.1 |
-| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.1/kirizen-0.2.1-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.1 |
+| [Setup · Установщик](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-manual-setup.exe) | Windows 11 x64 · v0.2.2 |
+| [Portable ZIP](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-windows-x64-portable.zip) | Windows 11 x64 · v0.2.2 |
+| [Native archive · Архив](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64-full.tar.xz) | Experimental Linux x86-64 · v0.2.2 |
+| [AppImage](https://github.com/Mai-kun/Kirizen/releases/download/v0.2.2/kirizen-0.2.2-experimental-linux-x86_64.AppImage) | Experimental Linux x86-64 · v0.2.2 |
 
-[Выпуск и проверка файлов](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.1) · [Компоненты и лицензии](docs/research/release_0_2_1/COMPONENTS.md)
+[Выпуск и проверка файлов](https://github.com/Mai-kun/Kirizen/releases/tag/v0.2.2) · [Компоненты и лицензии](docs/research/release_0_2_2/COMPONENTS.md)
 
 В Windows запуск Kirizen сразу открывает выделение области. Нажмите **1** для снимка или **2** для записи. Копирование и автосохранение настраиваются отдельно. Нажмите на уведомление, чтобы открыть исходный снимок. После записи вставьте MP4 или GIF в Проводник сочетанием **Ctrl+V**. Двойная стрелка на панели сворачивает и разворачивает её.
 
-Перед обновлением сделайте резервную копию настроек и истории, закройте окна Kirizen и остановите фоновый режим сочетанием **Ctrl+Alt+F9**. Для установленной версии вручную запустите проверенный установщик с прежними правами в той же папке. Если обновление прервалось, сохраните папку целиком и запустите тот же установщик повторно. В переносных версиях v0.1.7 и v0.2.0 доступна проверка обновлений в разделе «О программе».
+Перед обновлением сделайте резервную копию настроек и истории, закройте окна Kirizen и остановите фоновый режим сочетанием **Ctrl+Alt+F9**. Для установленной версии вручную запустите проверенный установщик с прежними правами в той же папке. Если обновление прервалось, сохраните папку целиком и запустите тот же установщик повторно. В переносных версиях v0.1.7 и v0.2.0 сначала обновитесь до v0.2.1, затем повторите проверку в разделе «О программе». Оба канала в v0.2.1 поддерживают стабильные обновления.
 
-Программы Windows без подписи Authenticode. На тестовой системе запись с курсором достигала около 47 кадров/с. Физический микрофон, совместная запись с реальных устройств, разные масштабы мониторов, отключение питания и смена прав при удалении полностью не проверены. Обе сборки Linux экспериментальные.
+Программы Windows без подписи Authenticode. Стабильные 60 разных кадров в секунду не гарантированы. Физический микрофон, совместная запись с реальных устройств, разные масштабы мониторов, отключение питания и смена прав при удалении полностью не проверены. Обе сборки Linux экспериментальные.
 
 ## Редактор
 

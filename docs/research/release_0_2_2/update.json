@@ -1,0 +1,48 @@
+{
+  "assets": {
+    "kirizen-0.2.2-experimental-linux-x86_64-full.tar.xz": {
+      "files": {
+        "DEPENDENCIES.md": "e621f0b779b6d3adda117efa9212227319f30dbcf3063d37b56b9c6ec3bfd51e",
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "4087cae94160b1fbf1199042b698ec8f2994a8ae7a421d07b2c3890732408654",
+        "USAGE.md": "11788f2c34d1dea9945b06a252bd71e297ac170a17ffcdad86f74c422d52399f",
+        "check-runtime.sh": "777b519f22361789a21925875226a24d6384e16f44cc2a09942801fe89ed6d5d",
+        "kirizen": "ae463ef571af2a897f06ab73a61d9fc12bc1f7fe42289efb1f63b8a5e7598fbf",
+        "kirizen-recorder": "a40f72d85c93c1c9ebd95b4011c19335006a6a8ca15c06b3d5ad53f5799b0289"
+      },
+      "sha256": "6fabb9230e859f7c5f63b65dd74ee0a5ee9f5a2f2f8b4570478b7c61bad2385b",
+      "size": 1551604
+    },
+    "kirizen-0.2.2-experimental-linux-x86_64.AppImage": {
+      "files": {},
+      "sha256": "a7e8122a262ffdf9d81ebdd9e99a9889acfc62a533fcc50fafe57cd125acec8c",
+      "size": 3154560
+    },
+    "kirizen-0.2.2-windows-x64-manual-setup.exe": {
+      "files": {},
+      "sha256": "cbc2876237fe2d6ba0967f308e7b97fee7ef3e60658272b3edf40e541c0c2a21",
+      "size": 4808650
+    },
+    "kirizen-0.2.2-windows-x64-portable.zip": {
+      "files": {
+        "LICENSE": "a75d71b62165b2043992546fa7ad3f8bcbafca0882dbe34af370b73c53412a47",
+        "THIRD_PARTY_NOTICES.txt": "856520aba84c9f82cf3d350ecc8219a9bd49c5993cbbc4049c1a3f2e178862b5",
+        "USAGE.md": "81836ca929b3096082c3366775d64791c1e10aed39108f4a056e38935a5fad4d",
+        "kirizen-listener.exe": "04bc30514581dc8d0e4d2b4c7501471d5288172deb31b6be8ac521908f4962d8",
+        "kirizen-recorder.exe": "50b74b5668192227d60a841c317385dabece6e4aa24f1a071d606ba705deaa88",
+        "kirizen-settings.exe": "c2afbefe5e6ec87f92ad1d6af93a377e7c1e16fd868256d20b151eb56004ee10",
+        "kirizen.exe": "809bf2636998af0b6da422a322f9917388703f82852b23654ae717ce0ba41cee",
+        "kirizen.portable": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sha256": "22dc78abe2c31d88a8a57edc28461f13a1ec2d9a327edd5d3fe71aa12a591827",
+      "size": 3237294
+    }
+  },
+  "channel": "stable",
+  "expires": 1814310009,
+  "issued": 1798758009,
+  "notes": "First stable maintenance release. Keeps the existing capture and recording workflows. Installed Windows editions require verified manual Setup. Linux is experimental.",
+  "project": "Mai-kun/Kirizen",
+  "schema": 1,
+  "version": "0.2.2"
+}

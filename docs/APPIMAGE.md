@@ -12,12 +12,12 @@ Run [image-smoke.sh](../linux/image-smoke.sh) with a verified image on a Linux f
 
 ## Public 0.1.1 baseline
 
-The final file joins a locally compiled Type 2 runtime to a Zstandard SquashFS. The launcher and native tar archive contain the same still-image program. Neither includes the Linux recorder, FFmpeg or codecs for video recording. The runtime depends on the system dynamic linker, libfuse3.so.3, libzstd.so.1, libz.so.1 and libc.so.6. Use an ordinary user account and a trusted directory. If FUSE mounting is unavailable, try `--appimage-extract-and-run --settings` or the native archive. Extraction still needs those libraries. See [GTK and ABI requirements](../linux/DEPENDENCIES.md).
+The final file joins a locally compiled Type 2 runtime to a Zstandard SquashFS. The launcher and native tar archive contain the same still-image program. The full archive and current AppImage include the recorder. Recording requires compatible host FFmpeg. The runtime depends on the system dynamic linker, libfuse3.so.3, libzstd.so.1, libz.so.1 and libc.so.6. Use an ordinary user account and a trusted directory. If FUSE mounting is unavailable, try `--appimage-extract-and-run --settings` or the native archive. Extraction still needs those libraries. See [GTK and ABI requirements](../linux/DEPENDENCIES.md).
 
 ## Provenance and license terms
 
 - [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef) at fedfad51acc2860b2916a1eef32ba4a500ff31ef, [MIT](https://github.com/AppImage/type2-runtime/blob/fedfad51acc2860b2916a1eef32ba4a500ff31ef/LICENSE). Preserve attribution, permission notice and disclaimer. The source also credits a public-domain digest implementation.
-- [Squashfuse 0.5.2](https://github.com/vasi/squashfuse/tree/0.5.2), BSD two-clause, linked into the loader. Retain the copyright, terms and disclaimer. Both notices travel in `usr/share/doc/kirizen/RUNTIME.txt` and release-metadata.zip.
+- [Squashfuse 0.5.2](https://github.com/vasi/squashfuse/tree/0.5.2), BSD two-clause, linked into the loader. Retain the copyright, terms and disclaimer. Both notices travel in `usr/share/doc/kirizen/RUNTIME.txt` inside the AppImage.
 - The system supplies [libfuse3](https://github.com/libfuse/libfuse/tree/fuse-3.14.0) (LGPL 2.1 library), [zstd](https://github.com/facebook/zstd/tree/v1.5.5) (BSD option), [zlib](https://github.com/madler/zlib/tree/v1.3) (zlib) and [glibc](https://sourceware.org/glibc/) (LGPL). Replaceable host libraries are outside the image. No static libfuse or musl copy. The package includes LGPL texts and permits relinking and debugging changes. Obtain corresponding distro sources from the package supplier.
 - Squashfs-tools 4.6.1 creates the filesystem at build time. Its executable and the external appimagetool are absent from this release.
 

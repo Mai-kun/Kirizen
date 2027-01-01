@@ -1,17 +1,17 @@
-# Kirizen for Windows 11 x64 · 0.2.1 candidate
+# Kirizen for Windows 11 x64 · 0.2.2
 
-This candidate is for isolated evaluation. Release and upgrade qualification are pending. It has no production update offer. Verify the source and compare SHA-256 against the independently retained review manifest. Windows executables have no Authenticode signature. Respect Windows security warnings.
+Download only from the Kirizen GitHub release. Compare SHA-256 with the published inventory. Windows executables have no Authenticode signature. Respect Windows security warnings.
 
-## Testing migration from public v0.2.0
+## Upgrading from v0.2.1
 
 Finish edits and recordings, paste temporary recordings into a permanent folder and exit Kirizen and its listener. Make a private offline backup of the old package, settings, optional history and saved files, including custom destinations. Preserve the original startup and shortcut choices. Use a disposable system snapshot for installation tests.
 
-- **Installer** · Launch the verified 0.2.1 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
+- **Installer** · Launch the verified 0.2.2 manual Setup with the same installation scope and directory. Keep the existing registration and leave the portable marker out of this directory. Preferences and optional history live in `%LOCALAPPDATA%\Kirizen`. Open **Kirizen** in Start for capture, or **kirizen-settings.exe** for settings. Use Windows Installed apps for removal.
 - **Portable** · Extract the ZIP into a new, private local folder where you can write files. Keep the four programs and the empty `kirizen.portable` marker together. Open `kirizen.exe` and select the gear for Settings. Preferences live alongside the programs. Keep `recorder.ini` private because it can identify audio devices.
 
 For portable migration, copy only your own `settings.ini`, `recorder.ini` and optional `Kirizen-History-v1` folder into the new directory before launch. Setup uses a separate profile. Run one listener at a time. Check capture, recording, output paths and startup ownership before retiring the old copy.
 
-**Rollback** · Save any new work outside the snapshot. Quit the candidate and its listener. Restore the pre-upgrade snapshot for Setup, or reopen the untouched portable folder with its original profile. Older builds can reject new preferences. Keep the offline backup until you have checked files, shortcuts and settings.
+**Rollback** · Save any new work outside the snapshot. Quit Kirizen and its listener. Restore the pre-upgrade snapshot for Setup, or reopen the untouched portable folder with its original profile. Older builds can reject new preferences. Keep the offline backup until you have checked files, shortcuts and settings.
 
 ## Capture and recording
 
@@ -57,14 +57,20 @@ In **Hotkeys**, Print Screen and Win+Shift+S are independent. For Win+Shift+S, l
 
 ## Updates and recovery
 
-Open **About** in Settings. New profiles use Stable. Existing profiles keep access to prereleases. Early access includes stable releases. Apply your choice before checking. Switching channels never requests an older version.
+Open **About** in Settings. New profiles use Stable. Profiles from before channel selection migrate to Early Access. Previously saved choices are preserved. Early access includes stable releases. Apply your choice before checking. Switching channels never requests an older version.
+
+Portable 0.1.7 and 0.2.0 look only for prereleases. Update to the 0.2.1 bridge first, reopen Settings, then check for 0.2.2 on either channel. Alternatively, back up your profile and migrate manually using the verified Portable archive. Installed editions use manual Setup.
 
 New Windows profiles check automatically and notify you. A previous manual-only choice stays manual. When automatic checks are enabled, a normal capture launch can notify you of a verified newer release after the capture window closes. Open the notification to reach About. Checks are limited to once a day after success, with an hour before retrying a failed check. Starting the listener alone never requests updates. Manual checks remain available. Checking uses Windows curl.
 
 Choose **Update** to download and verify the offered package or **Later** to decline. Use **Cancel** during transfer. An installed copy saves verified manual Setup to Downloads and selects it in Explorer. Close Kirizen and run it yourself, keeping the previous scope. Portable applies verified updates when Settings closes. Only Portable supports the separate option to install without asking on Settings launch.
 
-For this candidate, use only the manual migration procedures above. Future in-app installation requires an eligible signed offer for the exact package and installation scope. Kirizen verifies the release manifest's Ed25519 signature with the embedded public key and checks the package's SHA-256. A checksum alone cannot verify the publisher. For a machine-wide installation or repair, close Kirizen, then run the verified new installer with the same scope and directory. Do not add a portable marker to an installed copy.
+Installed copies use manual Setup. Portable in-app installation requires an eligible signed offer for the exact package and installation scope. Kirizen verifies the release manifest's Ed25519 signature with the embedded public key and checks the package's SHA-256. A checksum alone cannot verify the publisher. For a machine-wide installation or repair, close Kirizen, then run the verified new installer with the same scope and directory. Do not add a portable marker to an installed copy.
 
 Finish captures, edits, exports and recordings, close other Kirizen windows and stop the listener before closing Settings to apply an update. If installation fails, check folder permissions and free space.
 
 After an interruption, close Setup and reopen **Kirizen Settings** from the original installation. Kirizen resumes the pending update before opening your profile. Direct Setup refuses to replace an installation while recovery is pending. Keep the hidden transaction file in place. If recovery still fails, preserve the original folder and profile. To keep working, extract the verified portable ZIP to a separate private folder.
+
+## Limits
+
+Capture uses a temporary GDI desktop snapshot. Timing varies with displays and workload. The tested dual-monitor system showed a selection response around 100 ms. Physical microphone and combined real-device audio remain unqualified. A delayed synthetic frame producer can miss short flashes. Long-session recorder memory behavior remains under investigation.

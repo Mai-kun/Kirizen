@@ -1,0 +1,1 @@
+First stable maintenance release. Keeps the existing capture and recording workflows. Installed Windows editions require verified manual Setup. Linux is experimental.

@@ -11,9 +11,9 @@ import candidate
 import manifest132
 from notices import assemble
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 APPROVED = ["portable", "inno", "full", "appimage"]
-REF = Path("docs/research/release_0_2_1")
+REF = Path("docs/research/release_0_2_2")
 
 
 def build(root):
@@ -21,7 +21,7 @@ def build(root):
     dest.mkdir(exist_ok=True)
     if any(dest.iterdir()) or candidate.VERSION != VERSION:
         raise ValueError("Expected an empty release directory and the selected version")
-    manifest132.verify(source, VERSION, APPROVED)
+    manifest132.verify(source, VERSION, APPROVED, channel="stable")
     pins = json.loads((REF/"manifest.json").read_bytes())["artifacts"]
     if set(pins) != {manifest132.targets(VERSION)[k][2] for k in APPROVED}:
         raise ValueError("Unexpected package names")
@@ -40,10 +40,10 @@ def build(root):
             (p["name"], p["version"], p["checksum"]) for p in lock["package"] if "source" in p}:
         raise ValueError("Refresh the dependency inventory")
     assemble()  # checks the pinned toolchain license input
-    # Retain the exact prequalified metadata ZIP including runtime notices.
+    # Retain the exact prequalified metadata ZIP.
     metadata = root/"release-metadata.zip"
     if hashlib.sha256(metadata.read_bytes()).hexdigest() != (
-            "f5514c60cf49239d0c2056381a2de64716595fca43f352cfa69fc6a97d58275e"):
+            "e5d8f9428abddcbba76a2ebe9761a5607986435cd3146f88607471b678d377e7"):
         raise ValueError("Unexpected metadata archive")
     with zipfile.ZipFile(metadata) as z:
         if z.testzip() or z.read("release-1.der") != manifest132.KEY.read_bytes():

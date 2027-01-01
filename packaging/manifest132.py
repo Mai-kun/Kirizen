@@ -1,13 +1,13 @@
-"""Prepare or independently verify the signed early-access update catalog.
+"""Prepare or independently verify the signed update catalog.
 
 Use an exclusive local staging directory containing ONLY the approved packages.
-Example for the 0.2.1 release
+Example for the 0.2.2 release
 (Python 3.11+, OpenSSL 3):
 
-  python -B packaging/manifest132.py create DIR --version 0.2.1 --approve portable inno full appimage --notes-file NOTES
+  python -B packaging/manifest132.py create DIR --version 0.2.2 --channel stable --approve portable inno full appimage --notes-file NOTES
   # Sign the exact bytes of DIR/update.json externally. Put the raw detached
   # Ed25519 signature in DIR/update.json.sig. Never place a signing key here.
-  python -B packaging/manifest132.py verify DIR --version 0.2.1 --approve portable inno full appimage
+  python -B packaging/manifest132.py verify DIR --version 0.2.2 --channel stable --approve portable inno full appimage
 
 Verify v0.1.6 with --version 0.1.6 --approve portable inno full appimage.
 Verify v0.1.1 with --version 0.1.1 --approve portable inno stills appimage.
@@ -149,7 +149,7 @@ def targets(version):
     platform, arch, name = available['native']
     available['full'] = (platform, arch, name.removesuffix('.tar.xz') + '-full.tar.xz')
     # Keep manual migrations out of the legacy automatic Setup discovery path.
-    if version in ('0.1.7', '0.2.0', '0.2.1'):
+    if version in ('0.1.7', '0.2.0', '0.2.1', '0.2.2'):
         platform, arch, name = available['inno']
         available['inno'] = (platform, arch, name.removesuffix('-setup.exe') + '-manual-setup.exe')
     return available

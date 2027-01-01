@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 · Stable Release and Maintenance
+
+[First stable release](docs/research/release_0_2_2/RELEASE.md). Retains the 0.2.1 capture architecture and recording workflows. Portable users on 0.1.7 and 0.2.0 can upgrade through the 0.2.1 bridge. Installed Windows editions use manual Setup.
+
 ## 0.2.1 · Early access
 
 [Recording, Settings and updates](docs/research/release_0_2_1/RELEASE.md) improves cursor pacing, adds resizable Settings with separate shortcut and activation feedback, and introduces Windows Stable and Early access channels with signed update delivery.

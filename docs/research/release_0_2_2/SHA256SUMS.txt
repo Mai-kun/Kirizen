@@ -1,0 +1,7 @@
+6fabb9230e859f7c5f63b65dd74ee0a5ee9f5a2f2f8b4570478b7c61bad2385b  kirizen-0.2.2-experimental-linux-x86_64-full.tar.xz
+a7e8122a262ffdf9d81ebdd9e99a9889acfc62a533fcc50fafe57cd125acec8c  kirizen-0.2.2-experimental-linux-x86_64.AppImage
+cbc2876237fe2d6ba0967f308e7b97fee7ef3e60658272b3edf40e541c0c2a21  kirizen-0.2.2-windows-x64-manual-setup.exe
+22dc78abe2c31d88a8a57edc28461f13a1ec2d9a327edd5d3fe71aa12a591827  kirizen-0.2.2-windows-x64-portable.zip
+e5d8f9428abddcbba76a2ebe9761a5607986435cd3146f88607471b678d377e7  release-metadata.zip
+4d323719ced4b33d58c5ce6069968ab29e928f85bb77e191f3eac9388def2fd7  update.json
+d6264302abf2fb25773aaedfe933f20843aa99c5191f18f3f771c0efc1638c56  update.json.sig

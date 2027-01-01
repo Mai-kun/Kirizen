@@ -34,12 +34,12 @@ class ReleaseTests(unittest.TestCase):
         return sign
 
     def test_home_setup_is_manual_only(self):
-        for version in ('0.1.6', '0.1.7', '0.2.0', '0.2.1', '0.3.0'):
+        for version in ('0.1.6', '0.1.7', '0.2.0', '0.2.1', '0.2.2', '0.3.0'):
             expected = recipes.targets(version)
             public = release.targets(version)
             for kind in ('portable', 'native', 'appimage'):
                 self.assertEqual(public[kind], expected[kind])
-            if version in ('0.1.7', '0.2.0', '0.2.1'):
+            if version in ('0.1.7', '0.2.0', '0.2.1', '0.2.2'):
                 self.assertEqual(public['inno'][2], f'kirizen-{version}-windows-x64-manual-setup.exe')
                 self.assertNotEqual(public['inno'], expected['inno'])
             else:
